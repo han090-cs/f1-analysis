@@ -663,7 +663,9 @@ async function totalOf(path: string, signal: AbortSignal): Promise<number> {
     try {
       const page = await fetchJson(`${path}?limit=1`, signal);
       return asNum(asObj(page.MRData).total);
-    } catch {
+    } catch (err) {
+      // 404 = endpoint does not exist (e.g. sprint/1 totals) — no retry.
+      if (String(err).includes("404")) return 0;
       // Jolpica rate-limits bursts; back off and retry before giving up.
       await sleep(800 * (attempt + 1));
     }
@@ -684,19 +686,20 @@ async function fetchDriverProfile(
   // Totals endpoints, verified 2026-12-24 (Hamilton: 403/106/70/105/1).
   // Podiums = P1+P2+P3 result totals. Sequential + small delay: Jolpica
   // rate-limits bursts from shared IPs; the bundle is cached afterwards.
-  const totals: number[] = [];
-  for (const path of [
+  const totalPaths = [
     `${base}/results.json`,
     `${base}/results/1.json`,
     `${base}/results/2.json`,
     `${base}/results/3.json`,
     `${base}/fastest/1/results.json`,
     `${base}/grid/1/results.json`,
-    `${base}/sprint/1/results.json`,
-  ]) {
-    totals.push(await totalOf(path, signal));
-    await sleep(120);
+  ];
+  const totals: number[] = [];
+  for (let i = 0; i < totalPaths.length; i += 3) {
+    totals.push(...await Promise.all(totalPaths.slice(i, i + 3).map((path) => totalOf(path, signal))));
+    await sleep(60);
   }
+  totals.push(0); // sprint wins: no totals endpoint in Jolpica (404 verified)
   const [entries = 0, wins = 0, p2 = 0, p3 = 0, fastestLaps = 0, p1Starts = 0, sprintWins = 0] =
     totals;
   const seasonsPage = await fetchJson(`${base}/seasons.json?limit=100`, signal).catch((): Json => ({}));
@@ -712,17 +715,20 @@ async function fetchDriverProfile(
   // Titles: final standings P1 per season raced (driverstandings/1 total is
   // rounds led, NOT titles — verified). Sequential, cached in the bundle.
   const titleSeasons: number[] = [];
-  for (const year of seasons) {
-    try {
-      const page = await fetchJson(`${year}/driverstandings.json?limit=1`, signal);
-      const lists = asArr(asObj(asObj(page.MRData).StandingsTable).StandingsLists);
-      const first = asArr(lists[0]?.DriverStandings)[0];
-      if (first && asStr(asObj(first.Driver).driverId) === driverId) titleSeasons.push(year);
-    } catch {
-      /* skip season on failure; titles may undercount, never overcount */
-    }
-    await sleep(120);
+  for (let i = 0; i < seasons.length; i += 4) {
+    await Promise.all(seasons.slice(i, i + 4).map(async (year) => {
+      try {
+        const page = await fetchJson(`${year}/driverstandings.json?limit=1`, signal);
+        const lists = asArr(asObj(asObj(page.MRData).StandingsTable).StandingsLists);
+        const first = asArr(lists[0]?.DriverStandings)[0];
+        if (first && asStr(asObj(first.Driver).driverId) === driverId) titleSeasons.push(year);
+      } catch {
+        /* skip season on failure; titles may undercount, never overcount */
+      }
+    }));
+    await sleep(80);
   }
+  titleSeasons.sort((a, b) => a - b);
   const family = asStr(info.familyName);
   return {
     driverId,

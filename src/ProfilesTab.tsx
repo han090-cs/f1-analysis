@@ -65,12 +65,12 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
   );
 }
 
-export function ProfilesTab({ season, lang }: { season: SeasonData; lang: Lang }) {
+export function ProfilesTab({ season, lang, initialDriverId, initialConstructorId }: { season: SeasonData; lang: Lang; initialDriverId?: string | null; initialConstructorId?: string | null }) {
   const t = P[lang];
   const drivers = season.driverStandings.map((s) => s.driver);
   const teams = season.constructorStandings;
-  const [driverId, setDriverId] = useState<string | null>(null);
-  const [constructorId, setConstructorId] = useState<string | null>(null);
+  const [driverId, setDriverId] = useState<string | null>(initialDriverId ?? null);
+  const [constructorId, setConstructorId] = useState<string | null>(initialConstructorId ?? null);
   const activeDriver = driverId ?? drivers[0]?.driverId ?? null;
   const activeTeam = constructorId ?? teams[0]?.constructorId ?? null;
 
@@ -118,7 +118,14 @@ export function ProfilesTab({ season, lang }: { season: SeasonData; lang: Lang }
           </select>
         </label>
 
-        {driverQ.isPending && <p className="py-6 text-[var(--dim)]">{t.loading}</p>}
+        {driverQ.isPending && (
+          <div className="py-6" role="status" aria-label={t.loading}>
+            <p className="text-[var(--dim)]">{t.loading}</p>
+            <div className="mt-3 space-y-3" aria-hidden="true">
+              {[84, 68, 76].map((w, i) => <div key={i} className="skeleton-bar" style={{ width: `${w}%` }} />)}
+            </div>
+          </div>
+        )}
         {driverQ.isError && (
           <div className="py-6">
             <p className="text-[var(--dim)]">{t.loadError}</p>

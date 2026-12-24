@@ -29,7 +29,7 @@
   --surface: #16161d;
   --text: #f2f0ea;
   --dim: #9b978c;
-  --faint: #6d6a61;
+  --faint: #8a867c;
   --border: #2c2c35;
   --accent: #e10600;
   --clay: #e10600;
@@ -312,3 +312,68 @@ input[type="range"].scrub::-moz-range-thumb {
   .drive-immersive-on .drive-viewport { min-height: 0; }
 }
 select.u-select { max-width: 100%; }
+
+/* Drive HUD / minimap / icon buttons — phone fixes (2026-12-25, from
+   Ko Han's real-phone screenshot: HUD wrapped to 3 huge rows in
+   landscape, minimap overlapped BRAKE, Exit/Pause buttons huge). */
+.drive-icon-btn {
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.drive-minimap {
+  width: min(104px, 24vw);
+  height: auto;
+  max-height: 34%;
+}
+@media (orientation: landscape) and (max-height: 500px), (max-width: 560px) {
+  .drive-hud {
+    gap: 1px 13px !important;
+    padding: 3px 6px !important;
+    margin-top: 0 !important;
+    font-size: 13px;
+    line-height: 1.2;
+    align-items: center !important;
+  }
+  .drive-hud .hud-optional,
+  .drive-hud .hud-label { display: none !important; }
+  .drive-hud .text-3xl { font-size: 21px !important; line-height: 1.1; }
+  .drive-hud .text-xl { font-size: 15px !important; line-height: 1.1; }
+  .drive-hud .eyebrow { font-size: 10px; letter-spacing: 0.08em; }
+  .drive-hud .hud-shift { gap: 3px !important; }
+  .drive-hud .hud-shift > span { width: 6px !important; height: 6px !important; }
+  .drive-minimap { width: min(84px, 20vw); max-height: 32%; }
+}
+@media (orientation: portrait) and (max-width: 560px) {
+  .drive-hud { gap: 1px 10px !important; }
+  .drive-minimap { width: min(76px, 22vw); max-height: 26%; }
+}
+
+
+/* Accessibility: visible keyboard focus everywhere. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Loading skeletons (never a blank page while data loads). */
+.skeleton-bar {
+  height: 14px;
+  background: linear-gradient(90deg, var(--panel-2) 25%, #26262f 50%, var(--panel-2) 75%);
+  background-size: 200% 100%;
+  animation: skeleton-slide 1.3s ease-in-out infinite;
+}
+@keyframes skeleton-slide {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-bar { animation: none; }
+}

@@ -45,6 +45,16 @@ export class EngineSound {
     return this.running;
   }
 
+  private volume = 0.8;
+  /** Master volume 0..1 (Settings page / Drive sound toggle). */
+  setVolume(v: number): void {
+    this.volume = Math.max(0, Math.min(1, v));
+    if (this.running && this.ctx && this.master) {
+      this.level = 0.085 * (0.25 + this.volume * 1.1);
+      this.master.gain.setTargetAtTime(this.level, this.ctx.currentTime, 0.08);
+    }
+  }
+
   private ensureGraph(): AudioContext {
     if (this.ctx) return this.ctx;
     const ctx = new AudioContext();
@@ -179,7 +189,7 @@ export class EngineSound {
     const ctx = this.ensureGraph();
     void ctx.resume();
     this.running = true;
-    this.level = 0.085;
+    this.level = 0.085 * (0.25 + this.volume * 1.1);
     const t = ctx.currentTime;
     this.master?.gain.cancelScheduledValues(t);
     this.master?.gain.setTargetAtTime(this.level, t, 0.14);

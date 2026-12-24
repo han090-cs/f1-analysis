@@ -68,13 +68,20 @@ Everything runs on free data only — no account, no API key, no card.
   collision thud
   (body colour, livery stripe, wing colour/style, driver number, team
   name, saved on your device). Graphics in both 2D and the Three.js 3D
-  chase-camera view: procedural asphalt/kerbs/runoff/grass, grid slots,
-  pit lane and pit building, grandstands, trees, floodlights,
-  sector/distance/DRS boards, a detailed car (halo, rotating steering
-  wheel and front tyres, compound rings, brake glow, opening DRS flap,
-  rain light), tyre smoke, rain spray and skid marks, day/sunset/night
-  plus rain, and quality settings with FPS auto-scaling (Auto/High/
-  Medium/Low)
+  chase-camera view: Kenney CC0 open-source GLB models (race car with
+  generic recoloured liveries for player/AI/ghost/remote, trees, bushes,
+  rocks, grandstands, pit buildings, barriers, catch fencing, cones,
+  tyre stacks, floodlights, start gantry — rejection-sampled so scenery
+  never lands on another part of the circuit), procedural
+  asphalt/kerbs/runoff/grass fallback until the GLBs load, grid slots,
+  sector/distance/DRS boards, compound rings, brake glow, opening DRS
+  flap, rain light, tyre smoke, rain spray and skid marks,
+  day/sunset/night plus rain, and quality settings with FPS
+  auto-scaling (Auto/High/Medium/Low). Phone layout: single-row compact
+  HUD in landscape, small toggleable rear mirror (default off on
+  phones), minimap capped clear of the pedals, small stacked
+  fullscreen/pause/mirror icon buttons, closer chase camera so the car
+  stays large in frame
 - **Race Weekend (Drive tab)** — full arcade weekend against 19 AI:
   qualifying (set a flying lap; no lap = back of the grid), grid,
   formation lap, 5-light start with jump-start penalty, a 20-car race
@@ -131,6 +138,24 @@ Everything runs on free data only — no account, no API key, no card.
   Bahrain race 2027-03-14 to Abu Dhabi 2027-12-12) — fetched live from
   OpenF1 with session times in Myanmar time and a source label; no dates
   are invented, and the end-of-2026 Elo outlook stays as form guide
+- **Explore tab** — driver comparison (career totals, season points/wins,
+  Elo, shared teams/overlapping seasons), circuit guide (outline, length,
+  season-race laps/winner/fastest lap; official DRS zones, all-time lap
+  records and most corner names are not in the free data and are labelled
+  unknown, famous corners listed only where widely published), auto race
+  recap in English + Myanmar generated from the selected race's data
+  (safety-car periods are not in Jolpica and are not claimed), F1 news
+  headlines from free BBC Sport / Autosport RSS (headlines + link-out
+  only; feeds send no CORS headers, so a dated build-time snapshot is
+  shown with a live-fetch attempt first), and a Myanmar + English
+  beginner guide (flags, DRS, tyres, points, qualifying, pit stops,
+  safety car, penalties)
+- **Global search** — driver / team / circuit search in the masthead,
+  jumping to the profile or circuit guide
+- **Driving coach (Drive tab)** — compact toast advice while driving
+  (braking point/corner speed, under/oversteer, off-track, DRS, tyre
+  wear/pit window, fuel, damage) in English/Myanmar with optional Web
+  Speech voice; toggleable, never blocks the centre view
 - **Profiles** — driver and constructor career totals from Jolpica
 - **Iconic moments** — eight famous races with stories, key numbers, and
   in-app replay links
@@ -229,6 +254,14 @@ as such in the app.
   Telemetry tab, from an estimate elsewhere), not recorded audio. Tyre
   compound in the Jolpica views is not in the free data and is shown as
   unknown rather than guessed (real compounds appear in Telemetry).
+- 3D Drive models (race car, trees, grandstand, pit buildings, barriers,
+  fences, cones, tyres, floodlights, start gantry) are open-source
+  [Kenney](https://kenney.nl) assets — Car Kit 3.1, Racing Kit 2.0 and
+  Nature Kit 2.1, all **CC0 1.0** (public domain; attribution not
+  required, given here anyway). They are bundled as GLB files in
+  `src/models/` (~418 KB total, lazy-loaded with the 3D chunk; the car
+  kit colour texture is embedded into its GLB). Liveries are generic
+  recolours of the one car model — no team liveries or logos.
 - Drive mode and Race Weekend are arcade simulations on the real
   circuit shape, not real car physics or telemetry. DRS zones in Drive
   mode are approximated; Race Weekend qualifying/race pace, flags, pit
@@ -279,4 +312,4 @@ The same build also powers the GitHub Pages site above.
 ## Licence
 
 MIT — see [LICENSE](LICENSE). Circuit outline data keeps its own MIT
-licence and attribution above.
+licence and attribution above; Kenney 3D models are CC0 1.0.

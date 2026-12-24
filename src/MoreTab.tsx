@@ -1,0 +1,230 @@
+// Settings, keyboard shortcuts, credits/licences, changelog, feedback
+// and performance budget. Settings persist on this device (localStorage)
+// and Drive mode reads the same record.
+import { useState } from "react";
+import { loadSettings, saveSettings, type F1Settings } from "./settings";
+import type { Lang } from "./lib";
+
+const M = {
+  en: {
+    title: "Settings & more",
+    settings: "Settings",
+    settingsNote: "Saved on this device only. Drive mode uses the same settings.",
+    units: "Speed units", kmh: "km/h", mph: "mph",
+    sound: "Engine sound", volume: "Sound volume",
+    quality: "Graphics quality (Drive 3D)",
+    language: "Language",
+    mirror: "Rear mirror (Drive)", mirrorAuto: "Auto (off on phones)",
+    coach: "Driving coach", coachVoice: "Coach voice",
+    on: "On", off: "Off",
+    shortcuts: "Keyboard shortcuts",
+    shortcutsNote: "Shortcuts work when you are not typing in a search box or select.",
+    credits: "Credits & licences",
+    creditsNote: "Everything here is free/open-source or free public data. No account, no API key, no paid service.",
+    changelog: "Changelog",
+    changelogNote: "Summarised from the GitHub commit history of han090-cs/f1-analysis.",
+    feedback: "Feedback",
+    feedbackText: "Found a bug or want a feature? Open a GitHub issue — that is the feedback channel for this project.",
+    feedbackBtn: "Open a GitHub issue",
+    perf: "Performance budget",
+    perfNote: "Approximate production sizes (Dec 2026 build). Heavy tabs and 3D models are lazy chunks loaded only when opened, so first load stays the track-map shell.",
+    dataFresh: "Data freshness",
+    dataFreshText: "Season and race data are fetched live from Jolpica for the current season (the season list follows the calendar year automatically, so a new season appears without an app update). Responses are cached in-session and the last season/race are kept on-device for offline use; the masthead shows when data was last fetched, and stale/offline states are labelled instead of showing a blank page.",
+  },
+  my: {
+    title: "Settings နှင့် အခြား",
+    settings: "Settings",
+    settingsNote: "ဒီ device တွင်သာ သိမ်းသည်။ Drive mode က settings အတူတူ သုံးသည်။",
+    units: "အရှိန် unit", kmh: "km/h", mph: "mph",
+    sound: "Engine အသံ", volume: "အသံ volume",
+    quality: "Graphics quality (Drive 3D)",
+    language: "ဘာသာစကား",
+    mirror: "နောက်ကြည့်မှန် (Drive)", mirrorAuto: "Auto (ဖုန်းတွင် ပိတ်)",
+    coach: "Driving coach (နည်းပြ)", coachVoice: "Coach အသံ",
+    on: "ဖွင့်", off: "ပိတ်",
+    shortcuts: "Keyboard shortcut များ",
+    shortcutsNote: "Search box သို့မဟုတ် select တွင် စာရိုက်နေချိန် မဟုတ်လျှင် shortcut များ အလုပ်လုပ်သည်။",
+    credits: "Credits နှင့် licence များ",
+    creditsNote: "ဒီမှာ အားလုံး free/open-source သို့မဟုတ် free public data ဖြစ်သည်။ Account/API key/အခပေးဝန်ဆောင်မှု မလိုပါ။",
+    changelog: "Changelog (ပြောင်းလဲမှု မှတ်တမ်း)",
+    changelogNote: "han090-cs/f1-analysis ၏ GitHub commit history မှ အကျဉ်းချုပ်ထားသည်။",
+    feedback: "Feedback",
+    feedbackText: "Bug တွေ့လား၊ feature လိုချင်လား? GitHub issue ဖွင့်ပါ — ဒီ project ၏ feedback လမ်းကြောင်း ဖြစ်သည်။",
+    feedbackBtn: "GitHub issue ဖွင့်ရန်",
+    perf: "Performance budget",
+    perfNote: "Production size ခန့်မှန်း (Dec 2026 build)။ လေးသော tab များနှင့် 3D model များက ဖွင့်မှသာ load လုပ်သော lazy chunk များဖြစ်သဖြင့် first load က track-map shell သာ ဖြစ်သည်။",
+    dataFresh: "Data freshness",
+    dataFreshText: "Season နှင့် race data ကို လက်ရှိ season အတွက် Jolpica မှ live ယူသည် (season စာရင်းက calendar year အတိုင်း အလိုအလျောက် လိုက်သဖြင့် season အသစ် ရောက်လျှင် app update မလိုဘဲ ပေါ်လာမည်)။ Response များကို session အတွင်း cache သိမ်းပြီး နောက်ဆုံး season/race ကို offline အတွက် device တွင် သိမ်းထားသည်။ Masthead တွင် data နောက်ဆုံးယူချိန် ပြပြီး stale/offline အခြေအနေများကို blank page အစား label ဖြင့် ပြသည်။",
+  },
+} as const;
+
+const SHORTCUTS: [string, string, string][] = [
+  ["Ctrl/Cmd + K", "Focus search", "Search သို့ သွား"],
+  ["[ / ]", "Previous / next tab", "အရင် / နောက် tab"],
+  ["?", "Open Settings & more (shortcuts list)", "Settings & more ဖွင့် (shortcut စာရင်း)"],
+  ["W A S D / Arrow keys", "Drive: throttle, steer, brake", "Drive: throttle၊ steer၊ brake"],
+  ["P or Esc", "Drive: pause / resume", "Drive: pause / resume"],
+  ["C", "Drive: cockpit camera", "Drive: cockpit camera"],
+  ["F", "Drive: fullscreen", "Drive: fullscreen"],
+  ["M", "Drive: rear mirror on/off", "Drive: နောက်ကြည့်မှန် ဖွင့်/ပိတ်"],
+  ["Space", "Track map: play / pause replay", "Track map: replay play / pause"],
+];
+
+const CREDITS: [string, string, string][] = [
+  ["Kenney — Car Kit 3.1, Racing Kit 2.0, Nature Kit 2.1 (3D car & trackside GLB models, kenney.nl)", "CC0 1.0 (public domain)", "CC0 1.0 (public domain)"],
+  ["bacinger/f1-circuits — circuit outlines/GeoJSON", "MIT", "MIT"],
+  ["Jolpica / Ergast F1 API — race, standings, profiles data", "CC BY-NC-SA 4.0 (data)", "CC BY-NC-SA 4.0 (data)"],
+  ["OpenF1 — telemetry & session data (unofficial, not affiliated with F1)", "Free public API", "Free public API"],
+  ["Open-Meteo — circuit weather", "CC BY 4.0", "CC BY 4.0"],
+  ["RainViewer — rain radar tiles", "Free public tiles, link/attribution in app", "Free public tiles"],
+  ["BBC Sport F1 / Autosport F1 RSS — news headlines, link-out only", "Free public RSS feeds", "Free public RSS feeds"],
+  ["Three.js, React, TanStack Query, Tailwind CSS, Bun", "MIT / open-source", "MIT / open-source"],
+  ["This app (han090-cs/f1-analysis)", "MIT — unofficial fan project, not affiliated with Formula 1, the FIA or any team", "MIT — unofficial fan project"],
+];
+
+const CHANGELOG: [string, string, string][] = [
+  ["2026-12-25", "Drive phone fixes (compact HUD, small toggleable mirror, closer chase camera, minimap clear of pedals), Kenney CC0 open-source 3D car + trackside models with generic liveries, Explore tab (driver comparison, circuit guide, auto recap EN/MM, news headlines, beginner guide), global search, driving coach with optional voice, Settings/credits/changelog/shortcuts/feedback, skeletons + clearer error states.", "Drive ဖုန်း ပြင်ဆင်မှုများ၊ Kenney CC0 3D model များ၊ Explore tab၊ global search၊ driving coach၊ Settings/credits/changelog/shortcut/feedback၊ skeleton + error state ရှင်းလင်းမှု။"],
+  ["2026-12-24", "Drive overhaul: Race Weekend vs 19 AI, 3D chase/cockpit, fullscreen, P2P rooms, save codes, 2027 calendar from OpenF1, Vercel track-map fix (service-worker cache root cause).", "Drive အကြီးစား upgrade: Race Weekend၊ 3D၊ fullscreen၊ P2P room၊ save code၊ 2027 calendar၊ Vercel track-map ပြင်ဆင်မှု။"],
+  ["2026-12-24", "Code-split build + CI, telemetry compare, championship what-if, sprint, circuit weather/radar, ML prediction with honest backtests, Elo ratings.", "Code-split build + CI၊ telemetry compare၊ what-if၊ sprint၊ weather/radar၊ ML prediction၊ Elo rating။"],
+  ["2026-12-24", "Game rooms/leaderboard/career, Monte Carlo simulator, fantasy picker, era comparison, PWA + Android shell, profiles, iconic moments.", "Game room/leaderboard/career၊ Monte Carlo simulator၊ fantasy၊ era comparison၊ PWA + Android၊ profile၊ iconic moment။"],
+  ["2026-12-24", "First public version: track-map replay, race analysis, Drive mode, English/Myanmar, GitHub Pages + Vercel deploy.", "ပထမဆုံး public version: track-map replay၊ race analysis၊ Drive mode၊ English/မြန်မာ၊ GitHub Pages + Vercel။"],
+];
+
+const PERF: [string, string][] = [
+  ["index.html", "~3 KB"],
+  ["First-load JS (track map + race shell)", "~430 KB"],
+  ["First-load CSS", "~36 KB"],
+  ["Drive 3D chunk (Three.js + game, lazy)", "~620 KB"],
+  ["3D models (17 GLB, lazy with Drive 3D)", "~418 KB total"],
+  ["Prediction / ML chunks (lazy)", "~450 KB + data"],
+  ["Explore / Settings chunks (lazy)", "~40 KB"],
+  ["Total assets/ (all chunks + models)", "~2.55 MB"],
+];
+
+export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
+  const t = M[lang];
+  const [settings, setSettings] = useState<F1Settings>(() => loadSettings());
+  const update = (patch: Partial<F1Settings>) => setSettings(saveSettings(patch));
+  const toggle = (label: string, value: boolean, onChange: (v: boolean) => void) => (
+    <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
+      <span className="min-w-52 font-bold">{label}</span>
+      <button type="button" className="driver-toggle" aria-pressed={value} aria-label={`${label} ${t.on}`} onClick={() => onChange(true)}>{t.on}</button>
+      <button type="button" className="driver-toggle" aria-pressed={!value} aria-label={`${label} ${t.off}`} onClick={() => onChange(false)}>{t.off}</button>
+    </div>
+  );
+  const choice = <T extends string>(label: string, value: T, options: [T, string][], onChange: (v: T) => void) => (
+    <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
+      <span className="min-w-52 font-bold">{label}</span>
+      {options.map(([v, label2]) => (
+        <button key={v} type="button" className="driver-toggle" aria-pressed={value === v} aria-label={`${label} ${label2}`} onClick={() => onChange(v)}>
+          {label2}
+        </button>
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="space-y-10">
+      <h3 className="serif text-2xl font-bold">{t.title}</h3>
+
+      <section>
+        <h4 className="serif text-xl font-bold">{t.settings}</h4>
+        <p className="mt-1 text-sm text-[var(--dim)]">{t.settingsNote}</p>
+        <div className="mt-2">
+          {choice(t.units, settings.units, [["kmh", t.kmh], ["mph", t.mph]], (v) => update({ units: v }))}
+          {toggle(t.sound, settings.sound, (v) => update({ sound: v }))}
+          <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
+            <label className="min-w-52 font-bold" htmlFor="f1-volume">{t.volume}</label>
+            <input
+              id="f1-volume" type="range" min={0} max={100} value={Math.round(settings.volume * 100)}
+              aria-label={t.volume}
+              onChange={(e) => update({ volume: Number(e.target.value) / 100 })}
+              className="scrub w-56"
+            />
+            <span className="tnum font-bold">{Math.round(settings.volume * 100)}%</span>
+          </div>
+          {choice(t.quality, settings.quality, [["auto", "Auto"], ["high", "High"], ["medium", "Med"], ["low", "Low"]], (v) => update({ quality: v }))}
+          {choice(t.language, lang, [["en", "English"], ["my", "မြန်မာ"]], (v) => setLang(v))}
+          <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
+            <span className="min-w-52 font-bold">{t.mirror}</span>
+            <button type="button" className="driver-toggle" aria-pressed={settings.mirror === null} onClick={() => update({ mirror: null })}>{t.mirrorAuto}</button>
+            <button type="button" className="driver-toggle" aria-pressed={settings.mirror === true} aria-label={`${t.mirror} ${t.on}`} onClick={() => update({ mirror: true })}>{t.on}</button>
+            <button type="button" className="driver-toggle" aria-pressed={settings.mirror === false} aria-label={`${t.mirror} ${t.off}`} onClick={() => update({ mirror: false })}>{t.off}</button>
+          </div>
+          {toggle(t.coach, settings.coach, (v) => update({ coach: v }))}
+          {toggle(t.coachVoice, settings.coachVoice, (v) => update({ coachVoice: v }))}
+        </div>
+      </section>
+
+      <section className="rule pt-6">
+        <h4 className="serif text-xl font-bold">{t.shortcuts}</h4>
+        <p className="mt-1 text-sm text-[var(--dim)]">{t.shortcutsNote}</p>
+        <dl className="mt-3 space-y-2">
+          {SHORTCUTS.map(([keys, en, my]) => (
+            <div key={keys} className="flex flex-wrap gap-x-4">
+              <dt className="tnum min-w-44 font-bold">{keys}</dt>
+              <dd className="text-[var(--dim)]">{lang === "my" ? my : en}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <section className="rule pt-6">
+        <h4 className="serif text-xl font-bold">{t.credits}</h4>
+        <p className="mt-1 text-sm text-[var(--dim)]">{t.creditsNote}</p>
+        <ul className="mt-3 space-y-3">
+          {CREDITS.map(([name, en, my]) => (
+            <li key={name}>
+              <div className="font-bold">{name}</div>
+              <div className="text-sm text-[var(--dim)]">{lang === "my" ? my : en}</div>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="rule pt-6">
+        <h4 className="serif text-xl font-bold">{t.dataFresh}</h4>
+        <p className="mt-1 max-w-3xl leading-relaxed text-[var(--dim)]">{t.dataFreshText}</p>
+      </section>
+
+      <section className="rule pt-6">
+        <h4 className="serif text-xl font-bold">{t.changelog}</h4>
+        <p className="mt-1 text-sm text-[var(--dim)]">{t.changelogNote}</p>
+        <div className="mt-3 space-y-4">
+          {CHANGELOG.map(([date, en, my]) => (
+            <div key={date + en.slice(0, 12)}>
+              <div className="tnum eyebrow">{date}</div>
+              <p className="mt-0.5 max-w-3xl leading-relaxed">{lang === "my" ? my : en}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="rule pt-6">
+        <h4 className="serif text-xl font-bold">{t.perf}</h4>
+        <p className="mt-1 text-sm text-[var(--dim)]">{t.perfNote}</p>
+        <dl className="mt-3 space-y-2">
+          {PERF.map(([label, size]) => (
+            <div key={label} className="flex flex-wrap gap-x-4">
+              <dt className="min-w-72 text-[var(--dim)]">{label}</dt>
+              <dd className="tnum font-bold">{size}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
+      <section className="rule pt-6">
+        <h4 className="serif text-xl font-bold">{t.feedback}</h4>
+        <p className="mt-1 max-w-3xl text-[var(--dim)]">{t.feedbackText}</p>
+        <a
+          href="https://github.com/han090-cs/f1-analysis/issues/new"
+          target="_blank" rel="noreferrer"
+          className="driver-toggle mt-3 inline-flex font-bold"
+          style={{ color: "var(--text)", textDecoration: "none" }}
+        >
+          {t.feedbackBtn}
+        </a>
+      </section>
+    </div>
+  );
+}

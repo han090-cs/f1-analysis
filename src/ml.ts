@@ -165,7 +165,8 @@ export function withGrid(
 // test 2024-2026, 71 races): base30 top1 53.5% / finish MAE 3.149;
 // +Elo top1 54.9% / MAE 3.127; +weather+Elo top1 53.5% / MAE 3.198.
 // Weather alone does not clearly help — shown honestly in the UI.
-import { ELO_RATINGS, LATEST_WEATHER_FEATURES, WEATHER_ELO_MODEL } from "./ml-upgrade-data";
+import { LATEST_WEATHER_FEATURES, WEATHER_ELO_MODEL } from "./ml-upgrade-data";
+import { ELO_RATINGS } from "./elo-data";
 
 export interface WeatherFeatureRow {
   season: number;

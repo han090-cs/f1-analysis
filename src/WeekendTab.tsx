@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { teamColor, type Lang, type SeasonData } from "./lib";
-import { ELO_RATINGS } from "./ml-upgrade-data";
+import { ELO_RATINGS } from "./elo-data";
 import { CircuitWeather, SprintWeekends } from "./quality";
 import { openF1 } from "./openf1";
 

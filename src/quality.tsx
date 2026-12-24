@@ -29,6 +29,7 @@ const GUIDE = {
       ["Season", "Standings, points chart, calendar — plus a championship what-if calculator."],
       ["Weekend", "Session times in Myanmar time, reminders, sprint results and circuit weather + rain radar."],
       ["Profiles / Moments", "Driver and team profiles, and iconic races explained."],
+      ["Explore", "Driver comparison, circuit guide, auto race recap, F1 news headlines and a Myanmar + English beginner guide. Search (top) jumps to any driver, team or circuit."],
     ] as [string, string][],
     honesty:
       "Labels matter here: real data, computed values and estimates are marked as such, and anything the free data cannot show is said plainly instead of faked.",
@@ -50,6 +51,7 @@ const GUIDE = {
       ["Season", "Standings၊ points chart၊ calendar — championship what-if calculator ပါဝင်သည်။"],
       ["Weekend", "Session အချိန်များ မြန်မာအချိန်ဖြင့်၊ reminder၊ sprint ရလဒ်နှင့် circuit weather + မိုးရွာ radar။"],
       ["Profiles / Moments", "Driver/team profile များနှင့် iconic race ရှင်းလင်းချက်များ။"],
+      ["Explore (လေ့လာရန်)", "Driver နှိုင်းယှဉ်ချက်၊ circuit လမ်းညွှန်၊ auto race recap၊ F1 သတင်း ခေါင်းစဉ်များနှင့် မြန်မာ + English beginner လမ်းညွှန်။ အပေါ်က search ဖြင့် driver/team/circuit သို့ တိုက်ရိုက် သွားနိုင်သည်။"],
     ] as [string, string][],
     honesty:
       "ဒီမှာ label များ အရေးကြီးသည် — data အစစ်၊ တွက်ချက်ထားသောတန်ဖိုးနှင့် ခန့်မှန်းချက်များကို ခွဲပြထားပြီး free data က မပြနိုင်တာကို အတုမလုပ်ဘဲ ပွင့်ပွင့်လင်းလင်း ပြောထားသည်။",

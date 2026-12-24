@@ -16,6 +16,8 @@ const WeekendTab = lazy(() => import("./WeekendTab").then((m) => ({ default: m.W
 const ProfilesTab = lazy(() => import("./ProfilesTab").then((m) => ({ default: m.ProfilesTab })));
 const GameTab = lazy(() => import("./GameTab").then((m) => ({ default: m.GameTab })));
 const SimTab = lazy(() => import("./SimTab").then((m) => ({ default: m.SimTab })));
+const ExploreTab = lazy(() => import("./ExploreTab").then((m) => ({ default: m.ExploreTab })));
+const MoreTab = lazy(() => import("./MoreTab").then((m) => ({ default: m.MoreTab })));
 import { MOMENTS } from "./moments";
 import {
   STR,
@@ -30,8 +32,10 @@ import {
   type Strings,
 } from "./lib";
 
-type Tab = "race" | "track" | "telemetry" | "analysis" | "prediction" | "drive" | "game" | "simulator" | "compare" | "season" | "weekend" | "profiles" | "moments";
-const CURRENT_YEAR = 2026;
+type Tab = "race" | "track" | "telemetry" | "analysis" | "prediction" | "drive" | "game" | "simulator" | "compare" | "season" | "weekend" | "profiles" | "moments" | "explore" | "more";
+// Season list follows the calendar year: a new season appears
+// automatically when Jolpica publishes it, no app update needed.
+const CURRENT_YEAR = Math.max(2026, new Date().getFullYear());
 const SEASONS = Array.from({ length: CURRENT_YEAR - 1950 + 1 }, (_, i) => CURRENT_YEAR - i);
 
 export function App() {
@@ -48,6 +52,10 @@ export function App() {
   };
   const t: Strings = STR[lang];
   const [tab, setTab] = useState<Tab>("track");
+  const [searchQ, setSearchQ] = useState("");
+  const [profileDriver, setProfileDriver] = useState<string | null>(null);
+  const [profileTeam, setProfileTeam] = useState<string | null>(null);
+  const [exploreCircuit, setExploreCircuit] = useState<string | null>(null);
   const [guideOpen, setGuideOpen] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem("f1-guide-seen") !== "1";
@@ -230,7 +238,34 @@ export function App() {
     { id: "weekend", label: t.tabWeekend },
     { id: "profiles", label: t.tabProfiles },
     { id: "moments", label: t.tabMoments },
+    { id: "explore", label: lang === "my" ? "လေ့လာရန်" : "Explore" },
+    { id: "more", label: lang === "my" ? "Settings" : "Settings" },
   ];
+
+  // Global keyboard shortcuts (listed in Settings & more).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing = target && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA");
+      if ((e.ctrlKey || e.metaKey) && e.code === "KeyK") {
+        e.preventDefault();
+        document.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+        return;
+      }
+      if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "?") { setTab("more"); window.scrollTo({ top: 0 }); return; }
+      if (e.key === "[" || e.key === "]") {
+        const ids = tabs.map((x) => x.id);
+        const idx = ids.indexOf(tab);
+        const next = ids[(idx + (e.key === "]" ? 1 : -1) + ids.length) % ids.length] as Tab;
+        setTab(next);
+        window.scrollTo({ top: 0 });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   return (
     <div className="min-h-screen" style={{ background: "var(--bg)", color: "var(--text)" }}>
@@ -318,12 +353,61 @@ export function App() {
                 ))}
               </select>
             </label>
+            <div className="relative flex min-w-48 flex-col">
+              <span className="eyebrow">{lang === "my" ? "ရှာဖွေရန် (driver/team/circuit)" : "Search driver / team / circuit"}</span>
+              <input
+                type="search"
+                aria-label={lang === "my" ? "ရှာဖွေရန်" : "Search driver, team or circuit"}
+                placeholder={lang === "my" ? "ဥပမာ Verstappen, McLaren, Spa…" : "e.g. Verstappen, McLaren, Spa…"}
+                value={searchQ}
+                onChange={(e) => setSearchQ(e.target.value)}
+                className="u-select font-bold"
+                style={{ minHeight: 44 }}
+              />
+              {searchQ.trim().length >= 2 && seasonData && (
+                <div className="absolute left-0 top-full z-30 mt-1 w-72 max-w-[86vw] border" style={{ background: "var(--panel-2)", borderColor: "var(--border)" }} role="listbox" aria-label="Search results">
+                  {(() => {
+                    const q = searchQ.trim().toLowerCase();
+                    const hits: { label: string; kind: string; go: () => void }[] = [];
+                    for (const d of seasonData.driverStandings) {
+                      if (`${d.driver.name} ${d.driver.code}`.toLowerCase().includes(q)) {
+                        hits.push({ label: `${d.driver.code} — ${d.driver.name}`, kind: lang === "my" ? "Driver profile" : "Driver profile", go: () => { setProfileDriver(d.driver.driverId); setTab("profiles"); } });
+                      }
+                    }
+                    for (const c of seasonData.constructorStandings) {
+                      if (c.constructorName.toLowerCase().includes(q)) {
+                        hits.push({ label: c.constructorName, kind: lang === "my" ? "Team profile" : "Team profile", go: () => { setProfileTeam(c.constructorId); setTab("profiles"); } });
+                      }
+                    }
+                    for (const r of seasonData.races) {
+                      if (`${r.circuitName} ${r.raceName} ${r.locality} ${r.country}`.toLowerCase().includes(q)) {
+                        hits.push({ label: `${r.circuitName} — ${r.raceName}`, kind: lang === "my" ? "Circuit လမ်းညွှန်" : "Circuit guide", go: () => { setExploreCircuit(r.circuitId); setTab("explore"); } });
+                      }
+                    }
+                    if (hits.length === 0) {
+                      return <p className="px-3 py-2 text-sm text-[var(--dim)]">{lang === "my" ? "မတွေ့ပါ — ဒီ season ထဲက driver/team/circuit သာ ရှာနိုင်သည်။" : "No match — search covers this season's drivers, teams and circuits."}</p>;
+                    }
+                    return hits.slice(0, 9).map((h, i) => (
+                      <button
+                        key={i} type="button" role="option" aria-selected="false"
+                        className="block w-full px-3 py-2 text-left hover:underline"
+                        style={{ minHeight: 40 }}
+                        onClick={() => { h.go(); setSearchQ(""); window.scrollTo({ top: 0 }); }}
+                      >
+                        <span className="font-bold">{h.label}</span>{" "}
+                        <span className="text-xs text-[var(--dim)]">{h.kind}</span>
+                      </button>
+                    ));
+                  })()}
+                </div>
+              )}
+            </div>
           </div>
           {(race?.fetchedAt ?? seasonData?.fetchedAt) && (
             <p className="mt-1 text-sm text-[var(--dim)]">
               {refresh.isPending
                 ? (lang === "my" ? "ဒေတာ အသစ်ယူနေသည်…" : "Refreshing…")
-                : `${lang === "my" ? "နောက်ဆုံးယူချိန်" : "Last updated"} ${new Date((race?.fetchedAt ?? seasonData?.fetchedAt) as string).toLocaleString(lang === "my" ? "my" : "en")}`}
+                : `${lang === "my" ? "နောက်ဆုံးယူချိန်" : "Last updated"} ${new Date((race?.fetchedAt ?? seasonData?.fetchedAt) as string).toLocaleString(lang === "my" ? "my" : "en")}${Date.now() - new Date((race?.fetchedAt ?? seasonData?.fetchedAt) as string).getTime() > 24 * 3600 * 1000 ? (lang === "my" ? " · stale (အဟောင်း) — Refresh နှိပ်ပါ" : " · stale — press Refresh") : ""}`}
             </p>
           )}
         </header>
@@ -338,7 +422,14 @@ export function App() {
           </p>
         )}
         {(latest.isPending || seasonQ.isPending || raceQ.isPending) && !race && (
-          <p className="py-16 text-center text-[var(--dim)]">{t.loading}</p>
+          <div className="py-10" role="status" aria-label={t.loading}>
+            <p className="text-center text-[var(--dim)]">{t.loading}</p>
+            <div className="mx-auto mt-6 max-w-2xl space-y-3" aria-hidden="true">
+              {[92, 78, 86, 64, 74].map((w, i) => (
+                <div key={i} className="skeleton-bar" style={{ width: `${w}%` }} />
+              ))}
+            </div>
+          </div>
         )}
         {(latest.isError || seasonQ.isError || raceQ.isError) && !race && (
           <div className="py-16 text-center">
@@ -402,6 +493,7 @@ export function App() {
                   type="button"
                   role="tab"
                   aria-selected={tab === tb.id}
+                  aria-current={tab === tb.id ? "page" : undefined}
                   className="text-tab"
                   onClick={() => setTab(tb.id)}
                 >
@@ -431,7 +523,9 @@ export function App() {
               {tab === "prediction" && <PredictionTab lang={lang} race={race} series={series} />}
               {tab === "telemetry" && <TelemetryTab race={race} lang={lang} />}
               {tab === "weekend" && seasonData && <WeekendTab season={seasonData} lang={lang} />}
-              {tab === "profiles" && seasonData && <ProfilesTab season={seasonData} lang={lang} />}
+              {tab === "profiles" && seasonData && <ProfilesTab key={`${profileDriver ?? ""}-${profileTeam ?? ""}`} season={seasonData} lang={lang} initialDriverId={profileDriver} initialConstructorId={profileTeam} />}
+              {tab === "explore" && seasonData && <ExploreTab season={seasonData} race={race} lang={lang} initialCircuitId={exploreCircuit} />}
+              {tab === "more" && <MoreTab lang={lang} setLang={setLang} />}
               {tab === "drive" && <DriveMode race={race} lang={lang} />}
               {tab === "game" && <GameTab race={race} lang={lang} />}
               {tab === "simulator" && seasonData && <SimTab season={seasonData} lang={lang} />}
@@ -466,8 +560,8 @@ export function App() {
 
         <footer className="rule mt-14 pt-3 text-sm text-[var(--dim)]">
           {lang === "my"
-            ? "ဒေတာ: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, F1 နှင့် မသက်ဆိုင်) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outline: bacinger/f1-circuits (MIT) · Highlights: official F1 YouTube link-out သာ · ဒါက unofficial fan project ဖြစ်ပြီး Formula 1၊ FIA သို့မဟုတ် အသင်းများနှင့် မသက်ဆိုင်ပါ။"
-            : "Data: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, not affiliated with F1) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outlines: bacinger/f1-circuits (MIT) · Highlights: official F1 YouTube link-out only · Unofficial fan project — not affiliated with Formula 1, the FIA or any team."}
+            ? "ဒေတာ: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, F1 နှင့် မသက်ဆိုင်) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outline: bacinger/f1-circuits (MIT) · 3D models: Kenney (CC0) · News headlines: BBC Sport / Autosport RSS (link-out) · Highlights: official F1 YouTube link-out သာ · ဒါက unofficial fan project ဖြစ်ပြီး Formula 1၊ FIA သို့မဟုတ် အသင်းများနှင့် မသက်ဆိုင်ပါ။"
+            : "Data: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, not affiliated with F1) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outlines: bacinger/f1-circuits (MIT) · 3D models: Kenney (CC0) · News headlines: BBC Sport / Autosport RSS (link-out) · Highlights: official F1 YouTube link-out only · Unofficial fan project — not affiliated with Formula 1, the FIA or any team."}
           {race?.fetchedAt && (
             <>
               {" · "}

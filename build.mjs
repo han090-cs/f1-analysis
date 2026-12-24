@@ -24,6 +24,7 @@ const result = await Bun.build({
   publicPath: "./",
   naming: "[name]-[hash].[ext]",
   define: { "process.env.NODE_ENV": '"production"' },
+  loader: { ".glb": "file" },
   plugins: [tailwind],
 });
 if (!result.success) {
