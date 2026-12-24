@@ -1,0 +1,1284 @@
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "./api";
+import { LineChart, type ChartSeries } from "./charts";
+import { TrackMap } from "./TrackMap";
+import { AnalysisTab } from "./AnalysisTab";
+import { MOMENTS } from "./moments";
+import {
+  STR,
+  buildSeries,
+  fmtLap,
+  regress,
+  teamColor,
+  type DriverSeries,
+  type Lang,
+  type RaceData,
+  type SeasonData,
+  type Strings,
+} from "./lib";
+
+
+// Standalone replacements for the hosted-space chrome components.
+function SafeAreaTopScrim(_props: { backgroundColor?: string }) {
+  return null;
+}
+function RefreshStatusLine(props: {
+  status?: { lastSuccessAt?: string | null } | null;
+  mutation?: { isPending?: boolean };
+  className?: string;
+  locale?: string;
+  text?: { refreshing?: string; updated?: string; lastUpdated?: string };
+}) {
+  const time = props.status?.lastSuccessAt
+    ? new Date(props.status.lastSuccessAt).toLocaleString(props.locale === "my" ? "my-MM" : "en-GB")
+    : null;
+  const label = props.mutation?.isPending
+    ? (props.text?.refreshing ?? "Refreshing data…")
+    : time
+      ? (props.text?.updated ?? "Last fetched {time}").replace("{time}", time)
+      : null;
+  if (!label) return null;
+  return <p className={props.className}>{label}</p>;
+}
+
+type Tab = "race" | "track" | "analysis" | "compare" | "season" | "moments";
+const CURRENT_YEAR = 2026;
+const SEASONS = Array.from({ length: CURRENT_YEAR - 1950 + 1 }, (_, i) => CURRENT_YEAR - i);
+
+export function App() {
+  const [lang, setLang] = useState<Lang>("en");
+  const t: Strings = STR[lang];
+  const [tab, setTab] = useState<Tab>("race");
+  const [seasonSel, setSeasonSel] = useState<number | null>(null);
+  const [roundSel, setRoundSel] = useState<number | null>(null);
+  const [soundOn, setSoundOn] = useState(false);
+  const [favouriteId, setFavouriteId] = useState<string | null>(() => {
+    try {
+      return window.localStorage.getItem("f1-favourite-driver");
+    } catch {
+      return null;
+    }
+  });
+  const setFavourite = (id: string | null) => {
+    setFavouriteId(id);
+    try {
+      if (id) window.localStorage.setItem("f1-favourite-driver", id);
+      else window.localStorage.removeItem("f1-favourite-driver");
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const queryClient = useQueryClient();
+
+  const latest = useQuery({ queryKey: ["latest"], queryFn: () => api.latestRace({}) });
+  const season = seasonSel ?? latest.data?.season ?? CURRENT_YEAR;
+
+  const seasonQ = useQuery({
+    queryKey: ["season", season],
+    queryFn: () => api.getSeason({ season, force: false }),
+    enabled: latest.isSuccess || seasonSel !== null,
+  });
+  const seasonData = seasonQ.data;
+  const defaultRound =
+    seasonSel === null && latest.data
+      ? latest.data.round
+      : seasonData
+        ? Math.max(1, seasonData.completedRounds || seasonData.races.length)
+        : 1;
+  const round = roundSel ?? defaultRound;
+
+  const raceQ = useQuery({
+    queryKey: ["race", season, round],
+    queryFn: () => api.getRace({ season, round, force: false }),
+    enabled: Boolean(seasonData),
+  });
+  const race = raceQ.data;
+
+  const refresh = useMutation({
+    mutationFn: async () => {
+      await api.getSeason({ season, force: true });
+      await api.getRace({ season, round, force: true });
+      await api.getSeasonAnalysis({ season, force: true }).catch(() => null);
+    },
+    onError: () => {},
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["season", season] });
+      void queryClient.invalidateQueries({ queryKey: ["race", season, round] });
+      void queryClient.invalidateQueries({ queryKey: ["season-analysis", season] });
+    },
+  });
+
+  const series = useMemo(() => (race ? buildSeries(race) : new Map<string, DriverSeries>()), [race]);
+  const [selected, setSelected] = useState<string[]>([]);
+  useEffect(() => {
+    if (race) {
+      const top = race.results.slice(0, 5).map((r) => r.driver.driverId);
+      if (
+        favouriteId &&
+        race.results.some((r) => r.driver.driverId === favouriteId) &&
+        !top.includes(favouriteId)
+      ) {
+        top.push(favouriteId);
+      }
+      setSelected(top);
+    }
+  }, [race?.race.season, race?.race.round]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const toggleDriver = (id: string) =>
+    setSelected((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : prev.length >= 8 ? prev : [...prev, id],
+    );
+
+  const winner = race?.results[0];
+  const fastest = race?.results.find((r) => r.fastestLapRank === 1);
+  const totalLaps = race ? Math.max(0, ...race.results.map((r) => r.laps)) : 0;
+
+  const tabs: { id: Tab; label: string }[] = [
+    { id: "race", label: t.tabRace },
+    { id: "track", label: `${t.tabTrack}${lang === "my" ? " / Track map" : ""}` },
+    { id: "analysis", label: t.tabAnalysis },
+    { id: "compare", label: t.tabCompare },
+    { id: "season", label: t.tabSeason },
+    { id: "moments", label: t.tabMoments },
+  ];
+
+  return (
+    <div className="min-h-screen" style={{ background: "var(--bg)", color: "var(--text)" }}>
+      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <main className="mx-auto w-full max-w-5xl px-4 pb-16 sm:px-6">
+        {/* Masthead */}
+        <header className="pt-6">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="eyebrow">{t.eyebrow}</div>
+              <h1 className="serif text-3xl font-bold leading-tight">{t.title}</h1>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="text-link"
+                aria-label={lang === "my" ? "Switch to English" : "မြန်မာဘာသာ ပြောင်းရန်"}
+                onClick={() => setLang(lang === "my" ? "en" : "my")}
+              >
+                {lang === "my" ? "EN" : "မြန်မာ"}
+              </button>
+              <button
+                type="button"
+                className="text-link"
+                disabled={refresh.isPending}
+                onClick={() => refresh.mutate()}
+              >
+                {refresh.isPending ? t.refreshing : t.refresh}
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-2">
+            <label className="flex flex-col">
+              <span className="eyebrow">{t.season}</span>
+              <select
+                className="u-select tnum text-lg font-bold"
+                aria-label={t.season}
+                value={season}
+                onChange={(e) => {
+                  setSeasonSel(Number(e.target.value));
+                  setRoundSel(null);
+                }}
+              >
+                {SEASONS.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex min-w-0 flex-col">
+              <span className="eyebrow">{t.race}</span>
+              <select
+                className="u-select text-lg font-bold"
+                aria-label={t.race}
+                value={round}
+                onChange={(e) => setRoundSel(Number(e.target.value))}
+              >
+                {(seasonData?.races ?? []).map((r) => (
+                  <option key={r.round} value={r.round}>
+                    {r.round}. {r.raceName}
+                    {r.completed ? "" : ` (${t.notYet})`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <RefreshStatusLine
+            status={race?.status ?? seasonData?.status}
+            mutation={refresh}
+            className="mt-1 text-sm text-[var(--dim)]"
+            locale={lang === "my" ? "my" : "en"}
+            text={
+              lang === "my"
+                ? {
+                    refreshing: "ဒေတာ အသစ်ယူနေသည်…",
+                    updated: "နောက်ဆုံးယူချိန် {time}",
+                    lastUpdated: "နောက်ဆုံးယူချိန် {time}",
+                    failed: "အသစ်ယူမရပါ — သိမ်းထားသော ဒေတာ ပြထားသည်။",
+                    slow: "ကြာနေသည်…",
+                  }
+                : undefined
+            }
+          />
+        </header>
+
+        {(latest.isPending || seasonQ.isPending || raceQ.isPending) && !race && (
+          <p className="py-16 text-center text-[var(--dim)]">{t.loading}</p>
+        )}
+        {(latest.isError || seasonQ.isError || raceQ.isError) && !race && (
+          <div className="py-16 text-center">
+            <p className="text-[var(--dim)]">{t.loadError}</p>
+            <button
+              type="button"
+              className="text-link font-bold"
+              onClick={() => {
+                void latest.refetch();
+                void seasonQ.refetch();
+                void raceQ.refetch();
+              }}
+            >
+              {t.retry}
+            </button>
+          </div>
+        )}
+
+        {race && (
+          <>
+            {/* Race headline + key figures */}
+            <section className="rule-strong mt-5 pt-4">
+              <h2 className="serif text-2xl font-bold leading-snug">
+                {race.race.season} {race.race.raceName}
+              </h2>
+              <p className="mt-1 text-[var(--dim)]">
+                {race.race.circuitName} · {race.race.locality}, {race.race.country} ·{" "}
+                <span className="tnum">{race.race.date}</span>
+              </p>
+              <dl className="mt-4 grid grid-cols-2 gap-x-6 sm:grid-cols-5">
+                <KeyFigure
+                  label={t.winner}
+                  value={winner ? winner.driver.name : "—"}
+                  sub={winner ? winner.driver.constructorName : undefined}
+                  color={winner ? teamColor(winner.driver.constructorId) : undefined}
+                />
+                <KeyFigure
+                  label={t.fastestLap}
+                  value={fastest?.fastestLapTime ?? "—"}
+                  sub={
+                    fastest
+                      ? `${fastest.driver.code} · ${t.lap} ${fastest.fastestLapLap ?? "—"}`
+                      : undefined
+                  }
+                  color={fastest ? teamColor(fastest.driver.constructorId) : undefined}
+                />
+                <KeyFigure label={t.laps} value={String(totalLaps)} />
+                <KeyFigure label={t.pitStops} value={String(race.pitStops.length)} />
+                <KeyFigure label={t.drivers} value={String(race.results.length)} />
+              </dl>
+            </section>
+
+            {/* Tabs */}
+            <nav className="rule mt-2 flex flex-wrap gap-x-5 gap-y-0" role="tablist" aria-label="Sections">
+              {tabs.map((tb) => (
+                <button
+                  key={tb.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === tb.id}
+                  className="text-tab"
+                  onClick={() => setTab(tb.id)}
+                >
+                  {tb.label}
+                </button>
+              ))}
+            </nav>
+
+            <div className="pt-6">
+              {tab === "race" && (
+                <RaceTab
+                  race={race}
+                  series={series}
+                  selected={selected}
+                  onToggleDriver={toggleDriver}
+                  favouriteId={favouriteId}
+                  onFavourite={setFavourite}
+                  t={t}
+                />
+              )}
+              {tab === "track" && (
+                <TrackMap race={race} series={series} t={t} soundOn={soundOn} onSoundChange={setSoundOn} favouriteId={favouriteId} />
+              )}
+              {tab === "analysis" && <AnalysisTab race={race} series={series} lang={lang} />}
+              {tab === "compare" && <CompareTab race={race} series={series} t={t} />}
+              {tab === "moments" && (
+                <MomentsTab
+                  lang={lang}
+                  t={t}
+                  onOpen={(seasonYear, roundNum, dest) => {
+                    setSeasonSel(seasonYear);
+                    setRoundSel(roundNum);
+                    setTab(dest);
+                    window.scrollTo({ top: 0 });
+                  }}
+                />
+              )}
+              {tab === "season" && seasonData && (
+                <SeasonTab
+                  season={seasonData}
+                  t={t}
+                  onPickRace={(r) => {
+                    setRoundSel(r);
+                    setTab("race");
+                  }}
+                />
+              )}
+            </div>
+          </>
+        )}
+
+        <footer className="rule mt-14 pt-3 text-sm text-[var(--dim)]">
+          {t.source}
+          {race?.fetchedAt && (
+            <>
+              {" · "}
+              {t.asOf}{" "}
+              <span className="tnum">{new Date(race.fetchedAt).toLocaleString(lang === "my" ? "my-MM" : "en-GB")}</span>
+            </>
+          )}
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+function KeyFigure({
+  label,
+  value,
+  sub,
+  color,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  color?: string;
+}) {
+  return (
+    <div className="rule py-2">
+      <dt className="eyebrow">{label}</dt>
+      <dd className="mt-1 flex items-center gap-2 text-lg font-bold leading-snug">
+        {color && <span className="team-bar" style={{ background: color }} />}
+        <span className="tnum">{value}</span>
+      </dd>
+      {sub && <dd className="text-sm text-[var(--dim)]">{sub}</dd>}
+    </div>
+  );
+}
+
+function SectionTitle({ children, note }: { children: string; note?: string }) {
+  return (
+    <div className="mb-3">
+      <h3 className="serif text-xl font-bold">{children}</h3>
+      {note && <p className="mt-1 max-w-3xl text-sm text-[var(--dim)]">{note}</p>}
+    </div>
+  );
+}
+
+// ---------------- Race tab ----------------
+
+function RaceTab({
+  race,
+  series,
+  selected,
+  onToggleDriver,
+  favouriteId,
+  onFavourite,
+  t,
+}: {
+  race: RaceData;
+  series: Map<string, DriverSeries>;
+  selected: string[];
+  onToggleDriver: (id: string) => void;
+  favouriteId: string | null;
+  onFavourite: (id: string | null) => void;
+  t: Strings;
+}) {
+  const [clean, setClean] = useState(true);
+  const hasLaps = race.laps.length > 0;
+  const maxLap = Math.max(0, ...race.laps.map((l) => l.lap));
+
+  const chartSeries = (pick: (s: DriverSeries, lap: number) => number | null): ChartSeries[] =>
+    selected
+      .map((id) => series.get(id))
+      .filter((s): s is DriverSeries => Boolean(s))
+      .map((s) => ({
+        id: s.ref.driverId,
+        code: s.ref.code,
+        color: teamColor(s.ref.constructorId),
+        points: Array.from({ length: maxLap }, (_, i) => ({
+          x: i + 1,
+          y: pick(s, i + 1),
+        })),
+      }));
+
+  const leaderCum = useMemo(() => {
+    const arr: (number | null)[] = [];
+    for (let lap = 1; lap <= maxLap; lap++) {
+      let best: number | null = null;
+      for (const s of series.values()) {
+        const c = s.cumulative[lap - 1];
+        if (c !== undefined && (best === null || c < best)) best = c;
+      }
+      arr.push(best);
+    }
+    return arr;
+  }, [series, maxLap]);
+
+  const lapSeries = chartSeries((s, lap) => {
+    const v = s.lapTimes.get(lap);
+    if (v === undefined) return null;
+    if (!clean) return v;
+    const cleanSet = new Set(s.cleanLaps.map((c) => c.lap));
+    return cleanSet.has(lap) ? v : null;
+  });
+  const gapSeries = chartSeries((s, lap) => {
+    const c = s.cumulative[lap - 1];
+    const lead = leaderCum[lap - 1];
+    return c === undefined || lead === null || lead === undefined ? null : c - lead;
+  });
+  const posSeries = chartSeries((s, lap) => s.positions.get(lap) ?? null);
+
+  return (
+    <div className="space-y-12">
+      <section>
+        <div className="mb-3 flex flex-wrap items-end gap-x-6 gap-y-2">
+          <label className="flex flex-col">
+            <span className="eyebrow">{t.favourite}</span>
+            <select
+              className="u-select font-bold"
+              aria-label={t.favourite}
+              value={favouriteId ?? ""}
+              onChange={(e) => onFavourite(e.target.value || null)}
+            >
+              <option value="">{t.favouriteNone}</option>
+              {race.results.map((r) => (
+                <option key={r.driver.driverId} value={r.driver.driverId}>
+                  {r.driver.code} — {r.driver.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="max-w-md text-sm text-[var(--dim)]">{t.favouriteNote}</p>
+        </div>
+        <div className="eyebrow mb-2">{t.selectDrivers}</div>
+        <div className="flex flex-wrap gap-2">
+          {race.results.map((r) => (
+            <button
+              key={r.driver.driverId}
+              type="button"
+              className="driver-toggle"
+              aria-pressed={selected.includes(r.driver.driverId)}
+              aria-label={`${r.driver.code} ${r.driver.name}`}
+              onClick={() => onToggleDriver(r.driver.driverId)}
+            >
+              <span className="team-bar" style={{ background: teamColor(r.driver.constructorId) }} />
+              {r.driver.code}
+              {favouriteId === r.driver.driverId && (
+                <span className="text-xs font-bold" style={{ color: "var(--clay)" }}>
+                  {t.favMark}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {!hasLaps && <p className="text-[var(--dim)]">{t.noLapData}</p>}
+
+      {hasLaps && (
+        <>
+          <section>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <SectionTitle note={t.lapTimesNote}>{t.lapTimes}</SectionTitle>
+              <div className="flex gap-1" role="group" aria-label="Clean / Raw">
+                <button type="button" className="text-link" aria-pressed={clean} onClick={() => setClean(true)}>
+                  {t.clean}
+                </button>
+                <button type="button" className="text-link" aria-pressed={!clean} onClick={() => setClean(false)}>
+                  {t.raw}
+                </button>
+              </div>
+            </div>
+            <LineChart series={lapSeries} yFormat={fmtLap} xLabel={t.lap} ariaLabel={t.lapTimes} exportName={`f1-lap-times-${race.race.season}-${race.race.round}`} exportLabel={t.exportPng} />
+          </section>
+
+          <section>
+            <SectionTitle note={t.gapNote}>{t.gapChart}</SectionTitle>
+            <LineChart
+              series={gapSeries}
+              yFormat={(v) => `+${v.toFixed(0)}s`}
+              xLabel={t.lap}
+              yMin={0}
+              ariaLabel={t.gapChart}
+              exportName={`f1-gap-${race.race.season}-${race.race.round}`}
+              exportLabel={t.exportPng}
+            />
+          </section>
+
+          <section>
+            <SectionTitle note={t.positionNote}>{t.positionChart}</SectionTitle>
+            <LineChart
+              series={posSeries}
+              yFormat={(v) => `P${Math.round(v)}`}
+              xLabel={t.lap}
+              reversedY
+              ariaLabel={t.positionChart}
+              exportName={`f1-positions-${race.race.season}-${race.race.round}`}
+              exportLabel={t.exportPng}
+            />
+          </section>
+        </>
+      )}
+
+      <Stints race={race} series={series} t={t} />
+      <PitAnalysis race={race} series={series} t={t} />
+      <PitRanking race={race} t={t} />
+      <Degradation race={race} series={series} selected={selected} t={t} />
+      <FastestLaps race={race} t={t} />
+      <GainLoss race={race} t={t} />
+      <ResultsTable race={race} t={t} />
+    </div>
+  );
+}
+
+function stintRanges(s: DriverSeries, totalLaps: number): [number, number][] {
+  const cuts = [...s.pitLaps].sort((a, b) => a - b).filter((l) => l >= 1 && l < totalLaps);
+  const ranges: [number, number][] = [];
+  let start = 1;
+  for (const cut of cuts) {
+    ranges.push([start, cut]);
+    start = cut + 1;
+  }
+  ranges.push([start, totalLaps]);
+  return ranges.filter(([a, b]) => b >= a);
+}
+
+function Stints({ race, series, t }: { race: RaceData; series: Map<string, DriverSeries>; t: Strings }) {
+  const totalLaps = Math.max(0, ...race.results.map((r) => r.laps));
+  if (totalLaps === 0) return null;
+  return (
+    <section>
+      <SectionTitle note={t.stintsNote}>{t.stints}</SectionTitle>
+      <div className="space-y-1">
+        {race.results.map((r) => {
+          const s = series.get(r.driver.driverId);
+          if (!s) return null;
+          const ranges = stintRanges(s, Math.max(r.laps, 1));
+          const color = teamColor(r.driver.constructorId);
+          return (
+            <div key={r.driver.driverId} className="flex items-center gap-3">
+              <span className="w-12 flex-none font-bold">{r.driver.code}</span>
+              <div className="flex h-6 flex-1" style={{ width: `${(r.laps / totalLaps) * 100}%` }}>
+                {ranges.map(([a, b], i) => (
+                  <div
+                    key={i}
+                    className="flex items-center justify-center overflow-hidden whitespace-nowrap border text-xs"
+                    style={{
+                      width: `${((b - a + 1) / Math.max(r.laps, 1)) * 100}%`,
+                      background: color,
+                      opacity: [0.9, 0.62, 0.42, 0.28, 0.2][i] ?? 0.2,
+                      borderColor: "var(--bg)",
+                      color: "#fff",
+                    }}
+                    title={`${t.lap} ${a}–${b} · ${t.unknown}`}
+                  >
+                    {b - a + 1 >= 4 ? `${a}–${b}` : ""}
+                  </div>
+                ))}
+              </div>
+              <span className="tnum w-14 flex-none text-right text-sm text-[var(--dim)]">
+                {r.laps} {t.lap}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function PitAnalysis({ race, series, t }: { race: RaceData; series: Map<string, DriverSeries>; t: Strings }) {
+  if (race.pitStops.length === 0) {
+    return (
+      <section>
+        <SectionTitle>{t.pitAnalysis}</SectionTitle>
+        <p className="text-[var(--dim)]">{t.noPitData}</p>
+      </section>
+    );
+  }
+  const byDriver = new Map<string, typeof race.pitStops>();
+  for (const p of race.pitStops) {
+    const arr = byDriver.get(p.driverId) ?? [];
+    arr.push(p);
+    byDriver.set(p.driverId, arr);
+  }
+  return (
+    <section>
+      <SectionTitle note={t.pitNote}>{t.pitAnalysis}</SectionTitle>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left text-sm sm:text-base">
+          <thead>
+            <tr className="eyebrow">
+              <th className="rule py-2 pr-3 font-normal">{t.drivers}</th>
+              <th className="rule py-2 pr-3 font-normal">{t.totalStops}</th>
+              <th className="rule py-2 pr-3 font-normal">
+                {t.lap} · {t.duration}
+              </th>
+              <th className="rule py-2 pr-3 text-right font-normal">{t.duration}</th>
+              <th className="rule py-2 text-right font-normal">{t.timeLoss}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {race.results
+              .filter((r) => byDriver.has(r.driver.driverId))
+              .map((r) => {
+                const stops = byDriver.get(r.driver.driverId) ?? [];
+                const s = series.get(r.driver.driverId);
+                const totalDur = stops.reduce((a, p) => a + (p.durationSec ?? 0), 0);
+                const loss =
+                  s && s.medianClean !== null
+                    ? stops.reduce((a, p) => {
+                        const lapTime = s.lapTimes.get(p.lap);
+                        return lapTime === undefined
+                          ? a
+                          : a + Math.max(0, lapTime - (s.medianClean ?? lapTime));
+                      }, 0)
+                    : null;
+                return (
+                  <tr key={r.driver.driverId} className="border-b" style={{ borderColor: "var(--border)" }}>
+                    <td className="py-2 pr-3">
+                      <span className="flex items-center gap-2 font-bold">
+                        <span className="team-bar" style={{ background: teamColor(r.driver.constructorId) }} />
+                        {r.driver.code}
+                      </span>
+                    </td>
+                    <td className="tnum py-2 pr-3">{stops.length}</td>
+                    <td className="tnum py-2 pr-3 text-[var(--dim)]">
+                      {stops
+                        .map((p) => `L${p.lap} · ${p.durationSec?.toFixed(1) ?? "—"}s`)
+                        .join("  |  ")}
+                    </td>
+                    <td className="tnum py-2 pr-3 text-right">{totalDur.toFixed(1)}s</td>
+                    <td className="tnum py-2 text-right">{loss === null ? "—" : `~${loss.toFixed(1)}s`}</td>
+                  </tr>
+                );
+              })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Degradation({
+  race,
+  series,
+  selected,
+  t,
+}: {
+  race: RaceData;
+  series: Map<string, DriverSeries>;
+  selected: string[];
+  t: Strings;
+}) {
+  const rows: { code: string; color: string; range: string; slope: number; r2: number; n: number }[] = [];
+  for (const id of selected) {
+    const s = series.get(id);
+    const result = race.results.find((r) => r.driver.driverId === id);
+    if (!s || !result) continue;
+    for (const [a, b] of stintRanges(s, Math.max(result.laps, 1))) {
+      const pts = s.cleanLaps.filter((c) => c.lap >= a && c.lap <= b);
+      const reg = regress(
+        pts.map((p) => p.lap),
+        pts.map((p) => p.timeSec),
+      );
+      if (reg && pts.length >= 6) {
+        rows.push({
+          code: s.ref.code,
+          color: teamColor(s.ref.constructorId),
+          range: `${a}–${b}`,
+          slope: reg.slope,
+          r2: reg.r2,
+          n: pts.length,
+        });
+      }
+    }
+  }
+  if (rows.length === 0) return null;
+  return (
+    <section>
+      <SectionTitle note={t.degradationNote}>{t.degradation}</SectionTitle>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left text-sm sm:text-base">
+          <thead>
+            <tr className="eyebrow">
+              <th className="rule py-2 pr-3 font-normal">{t.drivers}</th>
+              <th className="rule py-2 pr-3 font-normal">{t.stintLaps}</th>
+              <th className="rule py-2 pr-3 text-right font-normal">{t.slope}</th>
+              <th className="rule py-2 text-right font-normal">{t.r2}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i} className="border-b" style={{ borderColor: "var(--border)" }}>
+                <td className="py-2 pr-3">
+                  <span className="flex items-center gap-2 font-bold">
+                    <span className="team-bar" style={{ background: r.color }} />
+                    {r.code}
+                  </span>
+                </td>
+                <td className="tnum py-2 pr-3">
+                  {r.range} <span className="text-[var(--dim)]">(n={r.n})</span>
+                </td>
+                <td className="tnum py-2 pr-3 text-right">
+                  {r.slope >= 0 ? "+" : ""}
+                  {r.slope.toFixed(3)}
+                </td>
+                <td className="tnum py-2 text-right">{r.r2.toFixed(2)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function ResultsTable({ race, t }: { race: RaceData; t: Strings }) {
+  return (
+    <section>
+      <SectionTitle>{t.results}</SectionTitle>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left text-sm sm:text-base">
+          <thead>
+            <tr className="eyebrow">
+              <th className="rule py-2 pr-3 font-normal">#</th>
+              <th className="rule py-2 pr-3 font-normal">{t.drivers}</th>
+              <th className="rule hidden py-2 pr-3 font-normal sm:table-cell">{t.grid}</th>
+              <th className="rule py-2 pr-3 font-normal">{t.laps}</th>
+              <th className="rule py-2 pr-3 font-normal">{t.status}</th>
+              <th className="rule hidden py-2 pr-3 font-normal sm:table-cell">{t.fastestLap}</th>
+              <th className="rule py-2 text-right font-normal">{t.points}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {race.results.map((r) => (
+              <tr key={r.driver.driverId} className="border-b" style={{ borderColor: "var(--border)" }}>
+                <td className="tnum py-2 pr-3 text-[var(--dim)]">{r.positionText}</td>
+                <td className="py-2 pr-3">
+                  <span className="flex items-center gap-2">
+                    <span className="team-bar" style={{ background: teamColor(r.driver.constructorId) }} />
+                    <span className="font-bold">{r.driver.code}</span>
+                    <span className="hidden sm:inline">{r.driver.name}</span>
+                    <span className="hidden text-sm text-[var(--dim)] md:inline">{r.driver.constructorName}</span>
+                  </span>
+                </td>
+                <td className="tnum hidden py-2 pr-3 sm:table-cell">{r.grid === 0 ? "PL" : r.grid}</td>
+                <td className="tnum py-2 pr-3">{r.laps}</td>
+                <td className="tnum py-2 pr-3">{r.timeText ?? r.status}</td>
+                <td className="tnum hidden py-2 pr-3 sm:table-cell">{r.fastestLapTime ?? "—"}</td>
+                <td className="tnum py-2 text-right font-bold">{r.points}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+// ---------------- Compare tab ----------------
+
+function CompareTab({ race, series, t }: { race: RaceData; series: Map<string, DriverSeries>; t: Strings }) {
+  const teams = new Map<string, typeof race.results>();
+  for (const r of race.results) {
+    const arr = teams.get(r.driver.constructorId) ?? [];
+    arr.push(r);
+    teams.set(r.driver.constructorId, arr);
+  }
+  const qualiByDriver = new Map(race.qualifying.map((q) => [q.driver.driverId, q]));
+  return (
+    <div className="space-y-12">
+      <HeadToHead race={race} series={series} t={t} />
+    <section>
+      <SectionTitle note={t.compareNote}>{t.compareTitle}</SectionTitle>
+      {race.qualifying.length === 0 && <p className="mb-4 text-[var(--dim)]">{t.noQuali}</p>}
+      <div className="space-y-0">
+        {[...teams.entries()].map(([constructorId, drivers]) => {
+          const [a, b] = drivers;
+          if (!a) return null;
+          const qa = qualiByDriver.get(a.driver.driverId);
+          const qb = b ? qualiByDriver.get(b.driver.driverId) : undefined;
+          const pa = series.get(a.driver.driverId)?.medianClean ?? null;
+          const pb = b ? (series.get(b.driver.driverId)?.medianClean ?? null) : null;
+          const cell = (r: (typeof drivers)[number] | undefined, q: typeof qa, pace: number | null) =>
+            r ? (
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 font-bold">
+                  <span className="team-bar" style={{ background: teamColor(constructorId) }} />
+                  {r.driver.code}
+                  <span className="truncate font-normal text-[var(--dim)]">{r.driver.name}</span>
+                </div>
+                <div className="tnum mt-1 text-sm">
+                  {t.qualifying}: {q?.bestSec ? fmtLap(q.bestSec) : "—"}
+                  {q ? ` (P${q.position})` : ""}
+                </div>
+                <div className="tnum text-sm">
+                  {t.racePace}: {pace ? fmtLap(pace) : "—"}
+                </div>
+              </div>
+            ) : (
+              <div />
+            );
+          return (
+            <div key={constructorId} className="rule py-4">
+              <div className="eyebrow mb-2">{a.driver.constructorName}</div>
+              <div className="grid grid-cols-2 gap-4">
+                {cell(a, qa, pa)}
+                {cell(b, qb, pb)}
+              </div>
+              {b && qa?.bestSec && qb?.bestSec && (
+                <p className="tnum mt-2 text-sm text-[var(--dim)]">
+                  {t.qualifying} {t.gap}:{" "}
+                  <span className="font-bold text-[var(--text)]">
+                    {(qa.bestSec < qb.bestSec ? a : b).driver.code} −
+                    {Math.abs(qa.bestSec - qb.bestSec).toFixed(3)}s
+                  </span>
+                  {pa && pb && (
+                    <>
+                      {" · "}
+                      {t.racePace} {t.gap}:{" "}
+                      <span className="font-bold text-[var(--text)]">
+                        {(pa < pb ? a : b).driver.code} −{Math.abs(pa - pb).toFixed(3)}s
+                      </span>
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+    </div>
+  );
+}
+
+// ---------------- Season tab ----------------
+
+function SeasonTab({
+  season,
+  t,
+  onPickRace,
+}: {
+  season: SeasonData;
+  t: Strings;
+  onPickRace: (round: number) => void;
+}) {
+  const pointsSeries: ChartSeries[] = season.pointsProgression.slice(0, 6).map((p) => ({
+    id: p.driverId,
+    code: p.code,
+    color: teamColor(p.constructorId),
+    points: p.pointsByRound.map((y, i) => ({ x: i + 1, y })),
+  }));
+  return (
+    <div className="space-y-12">
+      <div className="grid gap-10 lg:grid-cols-2">
+        <section>
+          <SectionTitle>{`${season.season} ${t.standings}`}</SectionTitle>
+          {season.driverStandings.map((s) => (
+            <div
+              key={s.driver.driverId}
+              className="flex items-center gap-3 border-b py-2"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <span className="tnum w-7 text-[var(--dim)]">{s.position}</span>
+              <span className="team-bar" style={{ background: teamColor(s.driver.constructorId) }} />
+              <span className="font-bold">{s.driver.code}</span>
+              <span className="truncate text-[var(--dim)]">{s.driver.name}</span>
+              <span className="tnum ml-auto text-sm text-[var(--dim)]">
+                {s.wins} {t.wins}
+              </span>
+              <span className="tnum w-16 text-right text-lg font-bold">{s.points}</span>
+            </div>
+          ))}
+        </section>
+        <section>
+          <SectionTitle>{`${season.season} ${t.constructorStandings}`}</SectionTitle>
+          {season.constructorStandings.map((s) => (
+            <div
+              key={s.constructorId}
+              className="flex items-center gap-3 border-b py-2"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <span className="tnum w-7 text-[var(--dim)]">{s.position}</span>
+              <span className="team-bar" style={{ background: teamColor(s.constructorId) }} />
+              <span className="font-bold">{s.constructorName}</span>
+              <span className="tnum ml-auto text-sm text-[var(--dim)]">
+                {s.wins} {t.wins}
+              </span>
+              <span className="tnum w-16 text-right text-lg font-bold">{s.points}</span>
+            </div>
+          ))}
+        </section>
+      </div>
+
+      {pointsSeries.length > 0 && (
+        <section>
+          <SectionTitle note={t.pointsNote}>{t.pointsChart}</SectionTitle>
+          <LineChart
+            series={pointsSeries}
+            yFormat={(v) => `${Math.round(v)}`}
+            xLabel={t.round}
+            yMin={0}
+            ariaLabel={t.pointsChart}
+            exportName={`f1-points-${season.season}`}
+            exportLabel={t.exportPng}
+          />
+        </section>
+      )}
+
+      <section>
+        <SectionTitle>{`${season.season} ${t.calendar}`}</SectionTitle>
+        <div>
+          {season.races.map((r) => (
+            <button
+              key={r.round}
+              type="button"
+              disabled={!r.completed}
+              onClick={() => onPickRace(r.round)}
+              className="flex w-full items-baseline gap-3 border-b py-2 text-left disabled:cursor-default"
+              style={{ borderColor: "var(--border)", opacity: r.completed ? 1 : 0.55 }}
+              aria-label={`${r.round}. ${r.raceName}`}
+            >
+              <span className="tnum w-8 flex-none text-[var(--dim)]">{r.round}</span>
+              <span className="tnum w-24 flex-none text-sm text-[var(--dim)]">{r.date}</span>
+              <span className="min-w-0">
+                <span className="font-bold">{r.raceName}</span>{" "}
+                <span className="text-sm text-[var(--dim)]">
+                  {r.circuitName} · {r.locality}, {r.country}
+                </span>
+              </span>
+              <span className="ml-auto flex-none text-sm">
+                {r.completed ? (
+                  <>
+                    <span className="text-[var(--dim)]">{t.winner} </span>
+                    <span className="font-bold">{r.winnerCode}</span>
+                  </>
+                ) : (
+                  <span className="text-[var(--dim)]">{t.notYet}</span>
+                )}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+// ---------------- Extra race sections ----------------
+
+function parseLapTime(text: string | null): number | null {
+  if (!text) return null;
+  const parts = text.split(":").map(Number);
+  if (parts.some((n) => Number.isNaN(n))) return null;
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+function FastestLaps({ race, t }: { race: RaceData; t: Strings }) {
+  const rows = race.results
+    .map((r) => ({ r, sec: parseLapTime(r.fastestLapTime) }))
+    .filter((x): x is { r: (typeof race.results)[number]; sec: number } => x.sec !== null)
+    .sort((a, b) => a.sec - b.sec)
+    .slice(0, 10);
+  if (rows.length === 0) return null;
+  const best = rows[0]?.sec ?? 0;
+  return (
+    <section>
+      <SectionTitle note={t.fastestLapsNote}>{t.fastestLapsTable}</SectionTitle>
+      <div>
+        {rows.map(({ r, sec }, i) => (
+          <div
+            key={r.driver.driverId}
+            className="flex items-center gap-3 border-b py-2"
+            style={{ borderColor: "var(--border)" }}
+          >
+            <span className="tnum w-7 text-[var(--dim)]">{i + 1}</span>
+            <span className="team-bar" style={{ background: teamColor(r.driver.constructorId) }} />
+            <span className="w-12 font-bold">{r.driver.code}</span>
+            <span className="hidden truncate text-[var(--dim)] sm:inline">{r.driver.name}</span>
+            <span className="tnum ml-auto text-sm text-[var(--dim)]">
+              {t.lap} {r.fastestLapLap ?? "—"}
+            </span>
+            <span className="tnum w-24 text-right font-bold">{r.fastestLapTime}</span>
+            <span className="tnum w-20 text-right text-sm text-[var(--dim)]">
+              {i === 0 ? "—" : `+${(sec - best).toFixed(3)}`}
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function GainLoss({ race, t }: { race: RaceData; t: Strings }) {
+  const rows = race.results
+    .map((r) => ({
+      r,
+      delta: r.grid === 0 ? null : r.grid - r.position,
+    }))
+    .sort((a, b) => (b.delta ?? -99) - (a.delta ?? -99));
+  const maxAbs = Math.max(1, ...rows.map((x) => Math.abs(x.delta ?? 0)));
+  return (
+    <section>
+      <SectionTitle note={t.gainLossNote}>{t.gainLoss}</SectionTitle>
+      <div className="space-y-1">
+        {rows.map(({ r, delta }) => (
+          <div key={r.driver.driverId} className="flex items-center gap-3">
+            <span className="flex w-24 flex-none items-center gap-2">
+              <span className="team-bar" style={{ background: teamColor(r.driver.constructorId) }} />
+              <span className="font-bold">{r.driver.code}</span>
+            </span>
+            <span className="tnum w-20 flex-none text-sm text-[var(--dim)]">
+              {r.grid === 0 ? "PL" : `P${r.grid}`} → P{r.position}
+            </span>
+            <span className="relative h-4 flex-1">
+              <span
+                className="absolute top-0 h-full"
+                style={{
+                  left: delta !== null && delta < 0 ? `${50 - (Math.abs(delta) / maxAbs) * 50}%` : "50%",
+                  width: delta === null ? 0 : `${(Math.abs(delta) / maxAbs) * 50}%`,
+                  background: delta !== null && delta < 0 ? "var(--clay)" : "var(--accent)",
+                  opacity: 0.85,
+                }}
+              />
+              <span
+                className="absolute top-0 h-full w-px"
+                style={{ left: "50%", background: "var(--dim)" }}
+              />
+            </span>
+            <span className="tnum w-24 flex-none text-right text-sm">
+              {delta === null
+                ? "PL"
+                : delta > 0
+                  ? `+${delta} ${t.gained}`
+                  : delta < 0
+                    ? `${delta} ${t.lost}`
+                    : "0"}
+            </span>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function PitRanking({ race, t }: { race: RaceData; t: Strings }) {
+  const byId = new Map(race.results.map((r) => [r.driver.driverId, r]));
+  const rows = race.pitStops
+    .filter((p) => p.durationSec !== null)
+    .sort((a, b) => (a.durationSec ?? 0) - (b.durationSec ?? 0))
+    .slice(0, 10);
+  if (rows.length === 0) return null;
+  return (
+    <section>
+      <SectionTitle note={t.pitRankingNote}>{t.pitRanking}</SectionTitle>
+      <div>
+        {rows.map((p, i) => {
+          const r = byId.get(p.driverId);
+          return (
+            <div
+              key={`${p.driverId}-${p.stop}-${p.lap}`}
+              className="flex items-center gap-3 border-b py-2"
+              style={{ borderColor: "var(--border)" }}
+            >
+              <span className="tnum w-7 text-[var(--dim)]">{i + 1}</span>
+              <span
+                className="team-bar"
+                style={{ background: teamColor(r?.driver.constructorId ?? "") }}
+              />
+              <span className="w-12 font-bold">{r?.driver.code ?? p.driverId}</span>
+              <span className="hidden truncate text-[var(--dim)] sm:inline">
+                {r?.driver.constructorName}
+              </span>
+              <span className="tnum ml-auto text-sm text-[var(--dim)]">
+                {t.lap} {p.lap} · {t.stop} {p.stop}
+              </span>
+              <span className="tnum w-20 text-right font-bold">
+                {p.durationSec?.toFixed(3)}s
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function HeadToHead({
+  race,
+  series,
+  t,
+}: {
+  race: RaceData;
+  series: Map<string, DriverSeries>;
+  t: Strings;
+}) {
+  const ids = race.results.map((r) => r.driver.driverId);
+  const [aId, setAId] = useState<string>(ids[0] ?? "");
+  const [bId, setBId] = useState<string>(ids[1] ?? "");
+  useEffect(() => {
+    setAId(ids[0] ?? "");
+    setBId(ids[1] ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [race.race.season, race.race.round]);
+  const maxLap = Math.max(0, ...race.laps.map((l) => l.lap));
+  if (maxLap === 0 || ids.length < 2) return null;
+  const mk = (id: string): ChartSeries | null => {
+    const s = series.get(id);
+    if (!s) return null;
+    const cleanSet = new Set(s.cleanLaps.map((c) => c.lap));
+    return {
+      id,
+      code: s.ref.code,
+      color: teamColor(s.ref.constructorId),
+      points: Array.from({ length: maxLap }, (_, i) => ({
+        x: i + 1,
+        y: cleanSet.has(i + 1) ? (s.lapTimes.get(i + 1) ?? null) : null,
+      })),
+    };
+  };
+  const chartSeries = [mk(aId), mk(bId)].filter((x): x is ChartSeries => x !== null);
+  const medA = series.get(aId)?.medianClean ?? null;
+  const medB = series.get(bId)?.medianClean ?? null;
+  const codeOf = (id: string) => series.get(id)?.ref.code ?? id;
+  const picker = (value: string, set: (v: string) => void, label: string) => (
+    <label className="flex flex-col">
+      <span className="eyebrow">{label}</span>
+      <select
+        className="u-select font-bold"
+        aria-label={label}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+      >
+        {race.results.map((r) => (
+          <option key={r.driver.driverId} value={r.driver.driverId}>
+            {r.driver.code} — {r.driver.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  return (
+    <section>
+      <SectionTitle note={t.headToHeadNote}>{t.headToHead}</SectionTitle>
+      <div className="mb-3 flex flex-wrap items-end gap-x-6 gap-y-2">
+        {picker(aId, setAId, `${t.drivers} A`)}
+        {picker(bId, setBId, `${t.drivers} B`)}
+        {medA !== null && medB !== null && (
+          <p className="tnum text-sm text-[var(--dim)]">
+            {t.racePace}: {codeOf(aId)} {fmtLap(medA)} · {codeOf(bId)} {fmtLap(medB)} ·{" "}
+            {t.vsMedian}{" "}
+            <span className="font-bold text-[var(--text)]">
+              {medA < medB ? codeOf(aId) : codeOf(bId)} −{Math.abs(medA - medB).toFixed(3)}s
+            </span>
+          </p>
+        )}
+      </div>
+      <LineChart
+        series={chartSeries}
+        yFormat={fmtLap}
+        xLabel={t.lap}
+        ariaLabel={t.headToHead}
+        exportName={`f1-head-to-head-${race.race.season}-${race.race.round}`}
+        exportLabel={t.exportPng}
+      />
+    </section>
+  );
+}
+
+// ---------------- Iconic moments tab ----------------
+
+function MomentsTab({
+  lang,
+  t,
+  onOpen,
+}: {
+  lang: Lang;
+  t: Strings;
+  onOpen: (season: number, round: number, dest: "track" | "race") => void;
+}) {
+  return (
+    <section>
+      <SectionTitle note={t.momentsNote}>{t.momentsTitle}</SectionTitle>
+      <div>
+        {MOMENTS.map((m) => (
+          <article key={m.id} className="rule py-6">
+            <div className="eyebrow tnum">
+              {m.season} · {t.round} {m.round}
+            </div>
+            <h3 className="serif mt-1 text-2xl font-bold leading-snug">
+              {lang === "my" ? m.titleMy : m.titleEn}
+            </h3>
+            <p className="mt-1 text-sm text-[var(--dim)]">{lang === "my" ? m.metaMy : m.metaEn}</p>
+            <p className="mt-3 max-w-3xl leading-relaxed">
+              {lang === "my" ? m.storyMy : m.storyEn}
+            </p>
+            <p className="mt-2 max-w-3xl text-[var(--dim)]">
+              <span className="font-bold text-[var(--text)]">{t.whyIconic}: </span>
+              {lang === "my" ? m.whyMy : m.whyEn}
+            </p>
+            <div className="mt-3">
+              <div className="eyebrow">{t.keyNumbers}</div>
+              <ul className="mt-1 space-y-0.5">
+                {(lang === "my" ? m.numbersMy : m.numbersEn).map((n) => (
+                  <li key={n} className="tnum">
+                    {n}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
+              {m.hasReplay ? (
+                <button
+                  type="button"
+                  className="text-link font-bold"
+                  aria-label={`${t.replayThis} — ${lang === "my" ? m.titleMy : m.titleEn}`}
+                  onClick={() => onOpen(m.season, m.round, "track")}
+                >
+                  {t.replayThis} →
+                </button>
+              ) : (
+                <span className="text-sm text-[var(--dim)]">{t.noReplayOld}</span>
+              )}
+              <button
+                type="button"
+                className="text-link"
+                aria-label={`${t.raceDataBtn} — ${lang === "my" ? m.titleMy : m.titleEn}`}
+                onClick={() => onOpen(m.season, m.round, "race")}
+              >
+                {t.raceDataBtn}
+              </button>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
