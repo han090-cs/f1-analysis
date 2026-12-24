@@ -1,0 +1,301 @@
+// Synthesized F1 engine sound via Web Audio — no audio files, no external
+// assets. Layered oscillators (fundamental + harmonics + sub), a waveshaper
+// for exhaust grit, filtered noise for intake/exhaust hiss, stereo spread,
+// and a throttle model: on-throttle is loud and bright, lift-off/braking is
+// darker and quieter, upshifts cut briefly, downshifts blip. Pitch follows
+// an estimated rpm/gear model from lap data (see TrackMap). This is a
+// teaching-model sound, not a recording and not real telemetry audio.
+
+export interface DriveState {
+  rpm: number;
+  gear: number;
+  /** 0 = full lift-off / braking, 1 = full throttle (estimated). */
+  throttle: number;
+  /** Replay speed multiplier; <1 is slow motion (pitch drops, labelled). */
+  replaySpeed: number;
+}
+
+export class EngineSound {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private oscBus: GainNode | null = null;
+  private shaper: WaveShaperNode | null = null;
+  private filter: BiquadFilterNode | null = null;
+  private presence: BiquadFilterNode | null = null;
+  private oscA: OscillatorNode | null = null;
+  private oscB: OscillatorNode | null = null;
+  private harm2: OscillatorNode | null = null;
+  private harm3: OscillatorNode | null = null;
+  private sub: OscillatorNode | null = null;
+  private harm2Gain: GainNode | null = null;
+  private harm3Gain: GainNode | null = null;
+  private subGain: GainNode | null = null;
+  private noiseGain: GainNode | null = null;
+  private noiseFilter: BiquadFilterNode | null = null;
+  private rumbleGain: GainNode | null = null;
+  private running = false;
+  private lastGear = 0;
+  private level = 0; // current master target, for smooth envelopes
+
+  get isRunning(): boolean {
+    return this.running;
+  }
+
+  private ensureGraph(): AudioContext {
+    if (this.ctx) return this.ctx;
+    const ctx = new AudioContext();
+    this.ctx = ctx;
+
+    // Master -> gentle compressor (limiter-ish) -> destination.
+    this.master = ctx.createGain();
+    this.master.gain.value = 0;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.knee.value = 18;
+    comp.ratio.value = 8;
+    comp.attack.value = 0.003;
+    comp.release.value = 0.18;
+    this.master.connect(comp);
+    comp.connect(ctx.destination);
+
+    // Tone shaping: lowpass tracking rpm/throttle + presence peak.
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = "lowpass";
+    this.filter.frequency.value = 1100;
+    this.filter.Q.value = 1.1;
+    this.presence = ctx.createBiquadFilter();
+    this.presence.type = "peaking";
+    this.presence.frequency.value = 2600;
+    this.presence.Q.value = 0.9;
+    this.presence.gain.value = 4;
+    this.filter.connect(this.presence);
+    this.presence.connect(this.master);
+
+    // Waveshaper: soft saturation so the stack growls instead of beeping.
+    this.shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(512);
+    for (let i = 0; i < 512; i++) {
+      const x = (i / 511) * 2 - 1;
+      curve[i] = Math.tanh(2.4 * x) * 0.82;
+    }
+    this.shaper.curve = curve;
+    this.shaper.oversample = "2x";
+    this.shaper.connect(this.filter);
+
+    this.oscBus = ctx.createGain();
+    this.oscBus.gain.value = 0.9;
+    this.oscBus.connect(this.shaper);
+
+    const mk = (
+      type: OscillatorType,
+      gain: number,
+      pan: number,
+    ): { osc: OscillatorNode; g: GainNode } => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.value = 220;
+      const g = ctx.createGain();
+      g.gain.value = gain;
+      osc.connect(g);
+      if (typeof ctx.createStereoPanner === "function" && pan !== 0) {
+        const p = ctx.createStereoPanner();
+        p.pan.value = pan;
+        g.connect(p);
+        p.connect(this.oscBus as GainNode);
+      } else {
+        g.connect(this.oscBus as GainNode);
+      }
+      osc.start();
+      return { osc, g };
+    };
+
+    // Two detuned saws = firing tone, spread slightly in stereo.
+    const a = mk("sawtooth", 0.42, -0.16);
+    const b = mk("sawtooth", 0.3, 0.16);
+    b.osc.detune.value = 11;
+    this.oscA = a.osc;
+    this.oscB = b.osc;
+    // Harmonics: 2x adds scream at high rpm, 3x adds edge under load.
+    const h2 = mk("sawtooth", 0.1, 0.08);
+    const h3 = mk("square", 0.035, -0.08);
+    this.harm2 = h2.osc;
+    this.harm2Gain = h2.g;
+    this.harm3 = h3.osc;
+    this.harm3Gain = h3.g;
+    // Sub-octave square for body on small speakers.
+    const s = mk("square", 0.16, 0);
+    this.sub = s.osc;
+    this.subGain = s.g;
+
+    // Noise: band-passed hiss (exhaust/intake) + low rumble.
+    const len = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      last = last * 0.72 + white * 0.28; // pinkish
+      data[i] = last * 1.9;
+    }
+    const mkNoise = (type: BiquadFilterType, freq: number, q: number) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      src.connect(f);
+      f.connect(g);
+      g.connect(this.master as GainNode);
+      src.start();
+      return { f, g };
+    };
+    const hiss = mkNoise("bandpass", 3200, 0.55);
+    this.noiseFilter = hiss.f;
+    this.noiseGain = hiss.g;
+    const rumble = mkNoise("lowpass", 240, 0.4);
+    this.rumbleGain = rumble.g;
+
+    return ctx;
+  }
+
+  /** Start (or resume) the sound. Must be called from a user gesture. */
+  start(): void {
+    const ctx = this.ensureGraph();
+    void ctx.resume();
+    this.running = true;
+    this.level = 0.085;
+    const t = ctx.currentTime;
+    this.master?.gain.cancelScheduledValues(t);
+    this.master?.gain.setTargetAtTime(this.level, t, 0.14);
+  }
+
+  /** Fade out and suspend; nodes are kept for a clean restart. */
+  stop(): void {
+    if (!this.ctx || !this.running) return;
+    this.running = false;
+    this.lastGear = 0;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    this.master?.gain.cancelScheduledValues(t);
+    this.master?.gain.setTargetAtTime(0, t, 0.055);
+    window.setTimeout(() => {
+      if (!this.running) void ctx.suspend();
+    }, 320);
+  }
+
+  dispose(): void {
+    this.stop();
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.master = null;
+    this.oscBus = null;
+    this.shaper = null;
+    this.filter = null;
+    this.presence = null;
+    this.oscA = this.oscB = this.harm2 = this.harm3 = this.sub = null;
+    this.harm2Gain = this.harm3Gain = this.subGain = null;
+    this.noiseGain = this.rumbleGain = null;
+    this.noiseFilter = null;
+    if (ctx) window.setTimeout(() => void ctx.close().catch(() => undefined), 380);
+  }
+
+  /**
+   * Drive the sound from estimated rpm + gear + throttle. Smooth ramps only
+   * (setTargetAtTime), so no clicks or pops. Upshift = brief ignition-cut
+   * dip; downshift = throttle blip (pitch + brightness chirp).
+   */
+  setDrive({ rpm, gear, throttle, replaySpeed }: DriveState): void {
+    if (!this.ctx || !this.running) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const thr = Math.min(1, Math.max(0, throttle));
+    // Slow motion: pitch drops with replay speed, but not below half, so it
+    // stays audible and clearly slow-mo rather than subsonic.
+    const pitchScale = replaySpeed < 1 ? Math.max(0.5, Math.sqrt(replaySpeed)) : 1;
+    // V6 four-stroke firing frequency = rpm/60 * 3; the fundamental sits an
+    // octave below that so phone speakers reproduce the body of the note.
+    const firing = (rpm / 60) * 3;
+    const fundamental = Math.max(48, (firing / 2) * pitchScale);
+    const rpmFrac = Math.min(1, Math.max(0, (rpm - 7000) / 7000));
+    const tau = 0.04;
+
+    this.oscA?.frequency.setTargetAtTime(fundamental, t, tau);
+    this.oscB?.frequency.setTargetAtTime(fundamental * 1.004, t, tau);
+    this.harm2?.frequency.setTargetAtTime(fundamental * 2, t, tau);
+    this.harm3?.frequency.setTargetAtTime(fundamental * 3.01, t, tau);
+    this.sub?.frequency.setTargetAtTime(fundamental / 2, t, tau);
+
+    // Harmonic balance: scream grows with rpm and load; sub dominates at
+    // low rpm / lift-off.
+    this.harm2Gain?.gain.setTargetAtTime(0.05 + rpmFrac * 0.13 * (0.4 + 0.6 * thr), t, 0.07);
+    this.harm3Gain?.gain.setTargetAtTime(0.012 + thr * rpmFrac * 0.05, t, 0.07);
+    this.subGain?.gain.setTargetAtTime(0.2 - rpmFrac * 0.07, t, 0.07);
+
+    // Brightness: wide open under load, muffled on lift-off.
+    const cutoff = (650 + rpm * 0.34) * (0.45 + 0.75 * thr) * pitchScale;
+    this.filter?.frequency.setTargetAtTime(Math.min(7200, cutoff), t, 0.06);
+    this.presence?.frequency.setTargetAtTime(1800 + rpmFrac * 2200, t, 0.09);
+    this.presence?.gain.setTargetAtTime(2 + thr * 5, t, 0.09);
+
+    // Hiss and rumble follow load; lift-off keeps a whisper of overrun.
+    this.noiseGain?.gain.setTargetAtTime(0.002 + thr * (0.008 + rpmFrac * 0.03), t, 0.08);
+    this.noiseFilter?.frequency.setTargetAtTime((2400 + rpmFrac * 2600) * pitchScale, t, 0.09);
+    this.rumbleGain?.gain.setTargetAtTime(0.006 + (1 - rpmFrac) * 0.014 + thr * 0.006, t, 0.09);
+
+    // Volume envelope: louder on throttle, quieter coasting/braking and in
+    // slow motion.
+    const target = (0.052 + thr * 0.05 + rpmFrac * 0.018) * (replaySpeed < 1 ? 0.8 : 1);
+    if (Math.abs(target - this.level) > 0.004) {
+      this.level = target;
+      this.master?.gain.setTargetAtTime(target, t, 0.09);
+    }
+
+    if (gear !== this.lastGear && this.lastGear !== 0) {
+      const down = gear < this.lastGear;
+      if (down) {
+        // Downshift blip: quick pitch + brightness chirp.
+        for (const osc of [this.oscA, this.oscB]) {
+          if (!osc) continue;
+          const base = osc === this.oscB ? 11 : 0;
+          osc.detune.cancelScheduledValues(t);
+          osc.detune.setValueAtTime(base, t);
+          osc.detune.linearRampToValueAtTime(base + 340, t + 0.045);
+          osc.detune.setTargetAtTime(base, t + 0.055, 0.055);
+        }
+        this.filter?.frequency.cancelScheduledValues(t);
+        this.filter?.frequency.setTargetAtTime(Math.min(7600, cutoff * 1.7), t, 0.02);
+        this.filter?.frequency.setTargetAtTime(Math.min(7200, cutoff), t + 0.09, 0.07);
+      } else {
+        // Upshift ignition cut: momentary level dip, pitch falls via rpm.
+        this.master?.gain.cancelScheduledValues(t);
+        this.master?.gain.setTargetAtTime(this.level * 0.45, t, 0.012);
+        this.master?.gain.setTargetAtTime(this.level, t + 0.05, 0.045);
+      }
+    }
+    this.lastGear = gear;
+  }
+}
+
+/**
+ * Estimated gear + rpm from estimated speed (km/h). Teaching model: 8 gears,
+ * rpm sweeps ~8,600 at the bottom of a gear to ~13,600 at the top, so an
+ * upshift drops the pitch audibly and braking downshifts blip back up.
+ */
+const GEAR_TOPS = [0, 98, 132, 165, 198, 230, 262, 294, 338];
+export function gearAndRpm(speedKmh: number): { gear: number; rpm: number } {
+  const v = Math.max(0, speedKmh);
+  let gear = 1;
+  for (let g = 1; g < GEAR_TOPS.length; g++) {
+    if (v > (GEAR_TOPS[g] ?? 0)) gear = Math.min(8, g + 1);
+  }
+  const lo = GEAR_TOPS[gear - 1] ?? 0;
+  const hi = GEAR_TOPS[gear] ?? 338;
+  const frac = Math.min(1, Math.max(0, (v - lo) / Math.max(1, hi - lo)));
+  // Slight curve so rpm hangs high near the top of the gear.
+  const rpm = 8600 + Math.pow(frac, 0.85) * 5000;
+  return { gear, rpm };
+}
