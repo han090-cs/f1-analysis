@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CIRCUITS } from "./circuits-data";
 import { EngineSound, gearAndRpm } from "./audio";
 import { CIRCUIT_OUTLINE, type Lang, type RaceData } from "./lib";
+import { Drive3D } from "./Drive3D";
 
 const D = {
   en: {
@@ -48,6 +49,22 @@ const D = {
     teamName: "Team / car name",
     credit: "Circuit outlines: bacinger/f1-circuits (MIT licence)",
     length: "Length",
+    opponents: "AI opponents",
+    ghost: "Ghost (best lap)",
+    rain: "Rain",
+    on: "On",
+    off: "Off",
+    tyreWear: "Tyre wear",
+    fuel: "Fuel",
+    pitReset: "Pit: new tyres + fuel",
+    drs: "DRS",
+    drsNote: "DRS zones are approximated from the longest fast sections of the outline (official zones are not in the free data). Boost applies on throttle in a zone.",
+    aiNote: "AI cars follow the centreline at a curvature-based pace — arcade opponents, not real drivers. Ghost replays your best lap of this session.",
+    gamepad: "Gamepad supported (left stick steer, RT/LT pedals).",
+    view2d: "2D view",
+    view3d: "3D view",
+    view3dNote: "3D chase camera (Three.js) on the same arcade physics and real circuit outline. Same controls: WASD/arrows, touch pedals, gamepad.",
+    rival: "Rival ghost",
   },
   my: {
     title: "မောင်းရန် (Drive)",
@@ -89,6 +106,22 @@ const D = {
     teamName: "အသင်း / ကား နာမည်",
     credit: "Circuit ပုံစံ: bacinger/f1-circuits (MIT licence)",
     length: "အရှည်",
+    opponents: "AI ပြိုင်ဘက်များ",
+    ghost: "Ghost (best lap)",
+    rain: "မိုး",
+    on: "ဖွင့်",
+    off: "ပိတ်",
+    tyreWear: "Tyre wear",
+    fuel: "ဆီ",
+    pitReset: "Pit: tyre အသစ် + ဆီ",
+    drs: "DRS",
+    drsNote: "DRS zone များကို outline ၏ အရှည်ဆုံး fast section များမှ ခန့်မှန်းထားသည် (တရားဝင် zone က free data တွင် မပါ)။ Zone အတွင်း throttle နင်းလျှင် boost ရမည်။",
+    aiNote: "AI ကားများက centreline အတိုင်း curvature အခြေခံ pace ဖြင့် မောင်းသည် — arcade ပြိုင်ဘက်များဖြစ်ပြီး driver အစစ် မဟုတ်ပါ။ Ghost က ဒီ session ၏ best lap ကို ပြန်ပြသည်။",
+    gamepad: "Gamepad သုံးနိုင်သည် (left stick steer, RT/LT pedal)။",
+    view2d: "2D view",
+    view3d: "3D view",
+    view3dNote: "3D chase camera (Three.js) — arcade physics နှင့် circuit outline အစစ်ပေါ်မှာပဲ။ Control အတူတူ: WASD/arrows၊ touch pedal၊ gamepad။",
+    rival: "ပြိုင်ဘက် ghost",
   },
 } as const;
 
@@ -170,6 +203,8 @@ interface Geom {
   pts: [number, number][]; // metres
   cum: number[]; // cumulative metres at each sample
   total: number;
+  aiSpeed: number[]; // m/s target pace per sample (curvature based)
+  drsZone: boolean[]; // approximated DRS sections per sample
   lengthM: number;
   bounds: { minX: number; minY: number; w: number; h: number };
   path: string;
@@ -214,6 +249,29 @@ function buildGeom(outlineId: string): Geom | null {
     const b = pts[i % SAMPLES] as [number, number];
     cum.push((cum[i - 1] ?? 0) + Math.hypot(b[0] - a[0], b[1] - a[1]));
   }
+  // Curvature-based pace profile + approximated DRS (fast, straight) sections.
+  const rawSpeed: number[] = [];
+  for (let i = 0; i < SAMPLES; i++) {
+    const a = pts[(i - 6 + SAMPLES) % SAMPLES] as [number, number];
+    const b = pts[i] as [number, number];
+    const c = pts[(i + 6) % SAMPLES] as [number, number];
+    const v1 = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const v2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+    let turn = Math.abs(v2 - v1);
+    if (turn > Math.PI) turn = 2 * Math.PI - turn;
+    rawSpeed.push(Math.max(16, Math.min(88, 88 - turn * 260)));
+  }
+  const aiSpeed = rawSpeed.map((_, i) => {
+    let m = Infinity;
+    for (let k = -14; k <= 30; k++) m = Math.min(m, rawSpeed[(i + k + SAMPLES) % SAMPLES] ?? 88);
+    return m;
+  });
+  const drsZone = aiSpeed.map((v, i) => {
+    if (v < 72) return false;
+    let run = 0;
+    for (let k = 0; k < 60; k++) if ((aiSpeed[(i + k) % SAMPLES] ?? 0) >= 72) run++;
+    return run >= 45;
+  });
   const xs = pts.map((p) => p[0]);
   const ys = pts.map((p) => p[1]);
   const pad = 60;
@@ -223,6 +281,8 @@ function buildGeom(outlineId: string): Geom | null {
     pts,
     cum,
     total: cum[SAMPLES] ?? lengthM,
+    aiSpeed,
+    drsZone,
     lengthM,
     bounds: { minX, minY, w: Math.max(...xs) - Math.min(...xs) + pad * 2, h: Math.max(...ys) - Math.min(...ys) + pad * 2 },
     path: pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ") + " Z",
@@ -257,9 +317,35 @@ interface CarState {
   lapStart: number | null; sectorStart: number | null; sector: number;
   lastLap: number | null; bestLap: number | null;
   sectors: (number | null)[]; lapCount: number;
+  tyreWear: number; fuel: number; drsOpen: boolean;
 }
 
-export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
+export interface LapSample { t: number; x: number; y: number; h: number }
+export interface CompletedLap {
+  outlineId: string;
+  circuitName: string;
+  lapTime: number;
+  samples: LapSample[];
+}
+export interface RivalGhost {
+  name: string;
+  best: number;
+  samples: LapSample[];
+}
+
+export function DriveMode({
+  race,
+  lang,
+  forceOutlineId,
+  rivalGhost,
+  onLapComplete,
+}: {
+  race: RaceData;
+  lang: Lang;
+  forceOutlineId?: string | null;
+  rivalGhost?: RivalGhost | null;
+  onLapComplete?: (lap: CompletedLap) => void;
+}) {
   const t = D[lang];
   const circuitOptions = useMemo(() => {
     const seen = new Map<string, string>();
@@ -270,7 +356,14 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
     return [...seen.entries()].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, []);
   const defaultOutline = CIRCUIT_OUTLINE[race.race.circuitId] ?? "ae-2009";
-  const [outlineId, setOutlineId] = useState(defaultOutline);
+  const [outlineId, setOutlineId] = useState(forceOutlineId ?? defaultOutline);
+  useEffect(() => {
+    if (forceOutlineId) setOutlineId(forceOutlineId);
+  }, [forceOutlineId]);
+  const [view3d, setView3d] = useState(false);
+  const onLapRef = useRef(onLapComplete);
+  onLapRef.current = onLapComplete;
+  const lapClockRef = useRef<number | null>(null);
   const geom = useMemo(() => buildGeom(outlineId), [outlineId]);
 
   const [design, setDesign] = useState<CarDesign>(() => {
@@ -289,9 +382,17 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
   };
 
   const [followCam, setFollowCam] = useState(true);
+  const [opponentsOn, setOpponentsOn] = useState(true);
+  const [ghostOn, setGhostOn] = useState(true);
+  const [rainOn, setRainOn] = useState(false);
+  const optsRef = useRef({ opponents: true, ghost: true, rain: false });
+  optsRef.current = { opponents: opponentsOn, ghost: ghostOn, rain: rainOn };
+  const aiRef = useRef<{ arc: number; speed: number; skill: number; lane: number; code: string; color: string }[]>([]);
+  const ghostRef = useRef<{ samples: { t: number; x: number; y: number; h: number }[]; best: number } | null>(null);
+  const lapSamplesRef = useRef<{ t: number; x: number; y: number; h: number }[]>([]);
   const [zoomW, setZoomW] = useState(210);
   const [soundOn, setSoundOn] = useState(false);
-  const inputRef = useRef({ throttle: false, brake: false, left: false, right: false });
+  const inputRef = useRef({ throttle: false, brake: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false });
   const engineRef = useRef<EngineSound | null>(null);
   const camRef = useRef<{ cx: number; cy: number; w: number } | null>(null);
   const [, setFrame] = useState(0);
@@ -305,6 +406,7 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
       arc, nearest: Math.floor(arc * SAMPLES) % SAMPLES, offTrack: false,
       lapStart: null, sectorStart: null, sector: 0,
       lastLap: null, bestLap: null, sectors: [null, null, null], lapCount: 0,
+      tyreWear: 0, fuel: 100, drsOpen: false,
     };
   };
   if (geom && (!carRef.current || (carRef.current as CarState & { _g?: string })._g !== outlineId)) {
@@ -331,7 +433,7 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
-      inputRef.current = { throttle: false, brake: false, left: false, right: false };
+      inputRef.current = { throttle: false, brake: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false };
     };
   }, []);
 
@@ -358,12 +460,29 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
       const car = carRef.current;
       if (car && dt > 0) {
         const inp = inputRef.current;
+        // Gamepad: left stick steer, RT/LT pedals, d-pad fallback.
+        try {
+          const gp = navigator.getGamepads?.().find((g) => g && g.connected);
+          if (gp) {
+            const ax = gp.axes[0] ?? 0;
+            inp.analogSteer = Math.abs(ax) > 0.12 ? ax : 0;
+            inp.analogThrottle = gp.buttons[7]?.value ?? 0;
+            inp.analogBrake = gp.buttons[6]?.value ?? 0;
+            inp.padLeft = gp.buttons[14]?.pressed ?? false;
+            inp.padRight = gp.buttons[15]?.pressed ?? false;
+          } else {
+            inp.analogSteer = 0; inp.analogThrottle = 0; inp.analogBrake = 0; inp.padLeft = false; inp.padRight = false;
+          }
+        } catch { /* gamepad unavailable */ }
+        const throttleIn = inp.throttle || inp.analogThrottle > 0.08;
+        const brakeIn = inp.brake || inp.analogBrake > 0.08;
+        const rain = optsRef.current.rain;
         const speed = Math.hypot(car.vx, car.vy);
         const fx = Math.cos(car.heading);
         const fy = Math.sin(car.heading);
         const fwdSpeed = car.vx * fx + car.vy * fy;
         // Steering: smoothed input, less lock at high speed
-        const steerTarget = (inp.left ? -1 : 0) + (inp.right ? 1 : 0);
+        const steerTarget = Math.max(-1, Math.min(1, (inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0) + inp.analogSteer));
         car.steer += (steerTarget - car.steer) * Math.min(1, dt * 10);
         const maxYaw = 1.9 / (1 + Math.abs(fwdSpeed) * 0.045);
         if (Math.abs(fwdSpeed) > 0.5) {
@@ -374,12 +493,15 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
         // Grip: kill lateral velocity (less grip off track / at speed)
         let fwd = car.vx * nfx + car.vy * nfy;
         let lat = -car.vx * nfy + car.vy * nfx;
-        const grip = car.offTrack ? 3.2 : 7.5;
+        const grip = (car.offTrack ? 3.2 : 7.5) * (rain ? 0.45 : 1) * (1 - car.tyreWear * 0.004);
         lat *= Math.exp(-grip * dt);
         // Longitudinal forces
-        const topSpeed = car.offTrack ? 30 : 92;
-        if (inp.throttle) fwd += 16 * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
-        if (inp.brake) {
+        const inDrs = geom.drsZone[car.nearest] ?? false;
+        car.drsOpen = inDrs && throttleIn && !rain && fwd > 40;
+        const topSpeed = car.offTrack ? 30 : (rain ? 74 : 92) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05;
+        const fuelFactor = car.fuel <= 0 ? 0.25 : 1 + (100 - car.fuel) * 0.0012;
+        if (throttleIn) fwd += 16 * fuelFactor * Math.max(inp.analogThrottle, inp.throttle ? 1 : 0) * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
+        if (brakeIn) {
           if (fwd > 0.5) fwd -= 17 * dt;
           else fwd = Math.max(-9, fwd - 6 * dt); // reverse
         }
@@ -391,6 +513,32 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
         car.vy = nfy * fwd + nfx * lat;
         car.x += car.vx * dt;
         car.y += car.vy * dt;
+        // Tyre wear + fuel burn (arcade model)
+        const load = Math.abs(fwd) / 90;
+        car.tyreWear = Math.min(100, car.tyreWear + dt * (0.12 + load * 0.35 + Math.abs(car.steer) * load * 0.8 + (car.offTrack ? 0.6 : 0)) * (rain ? 0.6 : 1));
+        if (throttleIn) car.fuel = Math.max(0, car.fuel - dt * (0.10 + load * 0.22));
+        // Ghost recording for the current lap
+        if (car.lapStart !== null) {
+          lapSamplesRef.current.push({ t: nowRef.current - car.lapStart, x: car.x, y: car.y, h: car.heading });
+        }
+        // AI opponents advance along the centreline pace profile
+        if (optsRef.current.opponents) {
+          if (aiRef.current.length === 0) {
+            const defs: [string, string, number][] = [
+              ["VER", "#3671c6", 0.995], ["NOR", "#f47600", 0.985], ["LEC", "#c8102e", 0.975],
+              ["RUS", "#27a79c", 0.965], ["HAM", "#c8102e", 0.955], ["PIA", "#f47600", 0.945],
+            ];
+            aiRef.current = defs.map(([code, color, skill], i) => ({
+              arc: 0.03 + i * 0.055, speed: 30, skill, lane: (i % 2 === 0 ? -1 : 1) * 2.6, code, color,
+            }));
+          }
+          for (const ai of aiRef.current) {
+            const idx = Math.floor(ai.arc * SAMPLES) % SAMPLES;
+            const target = (geom.aiSpeed[idx] ?? 60) * ai.skill * (rain ? 0.82 : 1);
+            ai.speed += Math.max(-22 * dt, Math.min(13 * dt, target - ai.speed));
+            ai.arc = (ai.arc + (ai.speed * dt) / geom.total) % 1;
+          }
+        }
         void speed;
         // Nearest centreline sample (windowed search)
         let best = car.nearest;
@@ -416,7 +564,26 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
             const lapTime = nowS - car.lapStart;
             if (lapTime > 20) {
               car.lastLap = lapTime;
-              if (car.bestLap === null || lapTime < car.bestLap) car.bestLap = lapTime;
+              if (car.bestLap === null || lapTime < car.bestLap) {
+                car.bestLap = lapTime;
+                if (lapSamplesRef.current.length > 50) {
+                  ghostRef.current = { samples: [...lapSamplesRef.current], best: lapTime };
+                }
+              }
+              if (onLapRef.current && lapSamplesRef.current.length > 20) {
+                const raw = lapSamplesRef.current;
+                const step = Math.max(1, Math.floor(raw.length / 420));
+                const samples = raw
+                  .filter((_, i) => i % step === 0)
+                  .map((sm) => ({
+                    t: Math.round(sm.t * 100) / 100,
+                    x: Math.round(sm.x * 10) / 10,
+                    y: Math.round(sm.y * 10) / 10,
+                    h: Math.round(sm.h * 1000) / 1000,
+                  }));
+                onLapRef.current({ outlineId, circuitName: geom.name, lapTime, samples });
+              }
+              lapSamplesRef.current = [];
               if (car.sectorStart !== null) car.sectors[2] = nowS - car.sectorStart;
               car.lapCount += 1;
             }
@@ -433,14 +600,15 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
           car.sectorStart = nowS;
           car.sector = 2;
         }
+        lapClockRef.current = car.lapStart !== null ? nowS - car.lapStart : null;
         // Engine sound from speed
         if (soundOn && engineRef.current) {
           const kmh = Math.abs(fwd) * 3.6;
           const { gear, rpm } = gearAndRpm(kmh);
           engineRef.current.setDrive({
-            rpm: inp.throttle && kmh < 5 ? 9500 : rpm,
+            rpm: throttleIn && kmh < 5 ? 9500 : rpm,
             gear,
-            throttle: inp.throttle ? 1 : inp.brake ? 0.05 : 0.25,
+            throttle: throttleIn ? 1 : brakeIn ? 0.05 : 0.25,
             replaySpeed: 1,
           });
         }
@@ -450,7 +618,7 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [geom, soundOn]);
+  }, [geom, soundOn, outlineId]);
 
   if (!geom || !carRef.current) return <p className="py-8 text-[var(--dim)]">—</p>;
   const car = carRef.current;
@@ -501,15 +669,19 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
       aria-label={label}
       className="flex select-none items-center justify-center border font-bold"
       style={{
-        width: 72, height: 72, touchAction: "none",
+        width: 78, height: 78, touchAction: "none", WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none",
         background: accent ? "var(--accent)" : "rgba(22,22,29,0.88)",
         color: "#fff", borderColor: "var(--border)",
         fontFamily: "'Barlow Condensed', sans-serif", fontSize: 15, letterSpacing: "0.08em",
       }}
-      onPointerDown={(e) => { e.preventDefault(); inputRef.current[key] = true; }}
-      onPointerUp={() => { inputRef.current[key] = false; }}
-      onPointerLeave={() => { inputRef.current[key] = false; }}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
+        inputRef.current[key] = true;
+      }}
+      onPointerUp={(e) => { e.preventDefault(); inputRef.current[key] = false; }}
       onPointerCancel={() => { inputRef.current[key] = false; }}
+      onLostPointerCapture={() => { inputRef.current[key] = false; }}
       onContextMenu={(e) => e.preventDefault()}
     >
       {symbol}
@@ -555,10 +727,10 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
               {t.length} {(geom.lengthM / 1000).toFixed(3)} km · {design.team} #{design.number}
             </p>
           </div>
-          <label className="flex min-w-0 max-w-full flex-col">
+          <label className="flex flex-col">
             <span className="eyebrow">{t.circuit}</span>
             <select
-              className="u-select max-w-full font-bold"
+              className="u-select font-bold"
               aria-label={t.circuit}
               value={outlineId}
               onChange={(e) => setOutlineId(e.target.value)}
@@ -584,13 +756,36 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
           <span className="tnum text-sm text-[var(--dim)]">
             S1 {fmtTime(car.sectors[0] ?? null)} · S2 {fmtTime(car.sectors[1] ?? null)} · S3 {fmtTime(car.sectors[2] ?? null)}
           </span>
+          <span className="tnum"><span className="eyebrow mr-2">{t.tyreWear}</span><span className="font-bold" style={{ color: car.tyreWear > 70 ? "var(--accent)" : undefined }}>{Math.round(car.tyreWear)}%</span></span>
+          <span className="tnum"><span className="eyebrow mr-2">{t.fuel}</span><span className="font-bold" style={{ color: car.fuel < 15 ? "var(--accent)" : undefined }}>{Math.round(car.fuel)}%</span></span>
+          <span className="tnum font-bold" style={{ color: car.drsOpen ? "var(--good)" : "var(--faint)" }}>{t.drs}{car.drsOpen ? " OPEN" : ""}</span>
           <span className="ml-auto px-2 font-bold" style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
             {car.offTrack ? t.offTrack : t.onTrack}
           </span>
         </div>
 
-        <div className="relative" style={{ background: "#101216" }}>
-          <svg viewBox={viewBox} className="block w-full" style={{ aspectRatio: "1 / 0.62" }} role="img" aria-label={`${geom.name} drive track`}>
+        <div
+          className="relative"
+          style={{ background: rainOn ? "#0c1016" : "#101216", touchAction: "none", overscrollBehavior: "contain" }}
+          onTouchMove={(e) => e.preventDefault()}
+        >
+          {view3d ? (
+            <div style={{ height: "min(62vw, 82dvh)", minHeight: 280 }}>
+              <Drive3D
+                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}`}
+                geom={geom}
+                carRef={carRef}
+                aiRef={aiRef}
+                ghostRef={rivalGhost ? { current: { samples: rivalGhost.samples, best: rivalGhost.best } } : ghostRef}
+                lapClockRef={lapClockRef}
+                design={design}
+                rain={rainOn}
+                showAi={opponentsOn}
+                showGhost={ghostOn || Boolean(rivalGhost)}
+              />
+            </div>
+          ) : (
+          <svg viewBox={viewBox} className="block w-full" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${geom.name} drive track`}>
             {/* kerbs */}
             <path d={geom.path} fill="none" stroke="#e8e4da" strokeWidth={ROAD_HALF * 2 + 3.4} strokeLinejoin="round" />
             <path d={geom.path} fill="none" stroke="#c8102e" strokeWidth={ROAD_HALF * 2 + 3.4} strokeDasharray="14 14" strokeLinejoin="round" />
@@ -639,11 +834,72 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
                 </g>
               );
             })()}
+            {/* approximated DRS zones */}
+            {geom.drsZone.map((z, i) => {
+              if (!z || i % 6 !== 0) return null;
+              const p = pointAtArc(geom, i / SAMPLES);
+              return <circle key={`drs${i}`} cx={p.x} cy={p.y} r={1.6} fill="#2fbf71" opacity={0.55} />;
+            })}
+            {/* ghost of best lap */}
+            {ghostOn && ghostRef.current && car.lapStart !== null && (() => {
+              const elapsed = nowRef.current - car.lapStart;
+              const samples = ghostRef.current.samples;
+              let g = samples[samples.length - 1];
+              for (const sm of samples) { if (sm.t <= elapsed) g = sm; else break; }
+              if (!g) return null;
+              return (
+                <g opacity={0.45}>
+                  <g transform={`translate(${g.x} ${g.y}) rotate(${(g.h * 180) / Math.PI}) scale(2.1)`}>
+                    <CarShape design={{ ...design, body: "#9b978c", stripe: "#f2f0ea", wing: "#3a3a44" }} />
+                  </g>
+                  <text x={g.x} y={g.y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#c9c5ba" textAnchor="middle">GHOST</text>
+                </g>
+              );
+            })()}
+            {/* rival ghost (room opponent lap trace) */}
+            {rivalGhost && car.lapStart !== null && (() => {
+              const elapsed = (nowRef.current - car.lapStart) % rivalGhost.best;
+              const samples = rivalGhost.samples;
+              let g = samples[samples.length - 1];
+              for (const sm of samples) { if (sm.t <= elapsed) g = sm; else break; }
+              if (!g) return null;
+              return (
+                <g opacity={0.75}>
+                  <g transform={`translate(${g.x} ${g.y}) rotate(${(g.h * 180) / Math.PI}) scale(2.1)`}>
+                    <CarShape design={{ body: "#ffd12e", stripe: "#16161d", wing: "#16161d", wingStyle: "standard", number: "", team: rivalGhost.name }} />
+                  </g>
+                  <text x={g.x} y={g.y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#ffd12e" textAnchor="middle">{rivalGhost.name}</text>
+                </g>
+              );
+            })()}
+            {/* AI opponents */}
+            {opponentsOn && aiRef.current.map((ai) => {
+              const p = pointAtArc(geom, ai.arc);
+              const nx = -Math.sin(p.heading);
+              const ny = Math.cos(p.heading);
+              const x = p.x + nx * ai.lane;
+              const y = p.y + ny * ai.lane;
+              return (
+                <g key={ai.code}>
+                  <g transform={`translate(${x} ${y}) rotate(${(p.heading * 180) / Math.PI}) scale(2.1)`}>
+                    <CarShape design={{ body: ai.color, stripe: "#f2f0ea", wing: "#16161d", wingStyle: "standard", number: "", team: ai.code }} />
+                  </g>
+                  <text x={x} y={y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#f2f0ea" textAnchor="middle">{ai.code}</text>
+                </g>
+              );
+            })}
+            {/* rain streaks */}
+            {rainOn && Array.from({ length: 60 }, (_, i) => {
+              const rx = cam.cx - cam.w / 2 + ((i * 137.5 + nowRef.current * 260) % cam.w);
+              const ry = cam.cy - camH / 2 + ((i * 89.3 + nowRef.current * 420) % camH);
+              return <line key={`rain${i}`} x1={rx} y1={ry} x2={rx - cam.w * 0.008} y2={ry + camH * 0.03} stroke="#7aa7c7" strokeWidth={Math.max(0.4, cam.w / 500)} opacity={0.5} />;
+            })}
             {/* the car */}
             <g transform={`translate(${car.x} ${car.y}) rotate(${(car.heading * 180) / Math.PI}) scale(2.1)`}>
               <CarShape design={design} />
             </g>
           </svg>
+          )}
           {/* minimap */}
           <svg
             viewBox={`${geom.bounds.minX} ${geom.bounds.minY} ${geom.bounds.w} ${geom.bounds.h}`}
@@ -652,6 +908,10 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
             aria-hidden="true"
           >
             <path d={geom.path} fill="none" stroke="#9b978c" strokeWidth={geom.bounds.w / 90} />
+            {opponentsOn && aiRef.current.map((ai) => {
+              const p = pointAtArc(geom, ai.arc);
+              return <circle key={ai.code} cx={p.x} cy={p.y} r={geom.bounds.w / 80} fill={ai.color} />;
+            })}
             <circle cx={car.x} cy={car.y} r={geom.bounds.w / 55} fill="var(--accent)" stroke="#fff" strokeWidth={geom.bounds.w / 220} />
           </svg>
           {/* touch controls */}
@@ -670,6 +930,10 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
         <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
           <button type="button" className="text-link font-bold" onClick={resetToTrack}>{t.resetCar}</button>
           <button type="button" className="text-link" onClick={backToStart}>{t.restartLap}</button>
+          <span className="flex items-center gap-1" role="group" aria-label="View">
+            <button type="button" className="text-link font-bold" aria-pressed={!view3d} aria-label={t.view2d} onClick={() => setView3d(false)}>{t.view2d}</button>
+            <button type="button" className="text-link font-bold" aria-pressed={view3d} aria-label={t.view3d} onClick={() => setView3d(true)}>{t.view3d}</button>
+          </span>
           <span className="flex items-center gap-1" role="group" aria-label="Camera">
             <button type="button" className="text-link" aria-pressed={followCam} onClick={() => setFollowCam(true)}>{t.cameraFollow}</button>
             <button type="button" className="text-link" aria-pressed={!followCam} onClick={() => setFollowCam(false)}>{t.cameraFull}</button>
@@ -692,7 +956,25 @@ export function DriveMode({ race, lang }: { race: RaceData; lang: Lang }) {
             {t.sound} — {soundOn ? t.soundOn : t.soundOff}
           </button>
         </div>
-        <p className="mt-2 max-w-3xl text-sm text-[var(--dim)]">{t.note}</p>
+        <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">
+          <button type="button" className="text-link" aria-pressed={opponentsOn} aria-label={`${t.opponents} ${opponentsOn ? t.on : t.off}`} onClick={() => setOpponentsOn(!opponentsOn)}>
+            {t.opponents} — {opponentsOn ? t.on : t.off}
+          </button>
+          <button type="button" className="text-link" aria-pressed={ghostOn} aria-label={`${t.ghost} ${ghostOn ? t.on : t.off}`} onClick={() => setGhostOn(!ghostOn)}>
+            {t.ghost} — {ghostOn ? t.on : t.off}
+          </button>
+          <button type="button" className="text-link" aria-pressed={rainOn} aria-label={`${t.rain} ${rainOn ? t.on : t.off}`} onClick={() => setRainOn(!rainOn)}>
+            {t.rain} — {rainOn ? t.on : t.off}
+          </button>
+          <button
+            type="button"
+            className="text-link font-bold"
+            onClick={() => { car.tyreWear = 0; car.fuel = 100; }}
+          >
+            {t.pitReset}
+          </button>
+        </div>
+        <p className="mt-2 max-w-3xl text-sm text-[var(--dim)]">{t.note} {t.view3dNote} {t.aiNote} {t.drsNote} {t.gamepad}{rivalGhost ? ` ${t.rival}: ${rivalGhost.name} (${fmtTime(rivalGhost.best)}).` : ""}</p>
         <p className="text-sm text-[var(--dim)]">{t.credit} — {geom.name}</p>
       </section>
 

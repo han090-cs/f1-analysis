@@ -1,43 +1,87 @@
 # F1 Analysis
 
 Formula 1 race data analysis in a single page — ML race predictions, a
-driveable car on real circuit outlines, track-map race replay with
-synthesized engine sound, lap/pit/tyre analysis, iconic moments, and
-season-wide statistics. English first, with a Myanmar language toggle in
-the app.
+driveable car on real circuit outlines (2D + Three.js 3D chase camera),
+track-map race replay with synthesized engine sound and Myanmar/English
+commentary, OpenF1 telemetry, lap/pit/tyre analysis, iconic moments,
+season statistics, driver/team profiles, a race-weekend calendar, and a
+game layer: async ghost rooms, a per-circuit lap leaderboard, career
+mode, a championship Monte Carlo simulator, a fantasy picker and an
+era comparison. English first, with a Myanmar language toggle in the app.
+Dark broadcast timing-screen design.
 
 **Live:** https://han090-cs.github.io/f1-analysis/
 
+Everything runs on free data only — no account, no API key, no card.
+
 ## Features
 
-- **Track map replay** (first tab) — real circuit outlines with one
-  labelled dot per driver, play/pause/restart, 0.25x–8x speeds including
-  slow motion, lap scrubber, timing tower, camera follow, and
-  synthesized engine sound (Web Audio, off by default)
+- **Track map replay** — real circuit outlines with one labelled dot per
+  driver, play/pause/restart, 0.25x–8x speeds including slow motion, lap
+  scrubber, timing tower, camera follow, synthesized engine sound
+  (Web Audio, off by default), and a Myanmar/English commentary ticker
+  with optional Web Speech voice (Myanmar voice depends on the device)
 - **Race view** — lap-time chart (clean/raw), gap to leader computed from
   cumulative lap times, position chart, stint bars, pit-stop analysis,
   fastest-lap table, grid-to-finish gain/loss, head-to-head driver
   compare, favourite-driver pin, chart PNG export
+- **Telemetry (OpenF1, 2023+)** — real speed/throttle/brake/gear/RPM
+  traces, sector times and real tyre compounds from the free historical
+  OpenF1 API
 - **Analysis tab** — median clean-lap pace, consistency (SD/IQR, box
   plot), stint degradation slopes with R², fuel-corrected pace estimate,
-  undercut/overcut gap swing, pit strategy classification, qualifying
-  gap-to-pole, grid-vs-finish correlation, closest battles, and a
-  transparent app-defined driver rating
+  undercut/overcut gap swing, pit strategy classification and pit
+  optimizer, qualifying gap-to-pole, grid-vs-finish correlation, closest
+  battles, and a transparent app-defined driver rating
 - **Prediction tab (ML)** — win %, podium %, predicted finish and DNF
   risk per driver for every 2026 race, plus a grid what-if that re-runs
-  the model live in the browser when you change a driver's grid slot
-- **Drive mode** — drive a top-down F1 car around the real circuit
-  outline (keyboard WASD/arrows or on-screen touch pedals and steering),
-  lap/sector/best-lap timing, camera follow, engine sound tied to RPM,
-  and a car customizer: body colour, livery stripe, wing colour/style,
-  driver number and team name, saved on your device
-- **Iconic moments** — eight famous races with stories, key numbers, and
-  in-app replay links
+  the model live in the browser when you change a driver's grid slot.
+  Weather (Open-Meteo, training time) and Elo features included
+- **Drive mode** — drive an F1 car around the real circuit outline
+  (keyboard WASD/arrows or on-screen touch pedals and steering), AI
+  opponents, ghost car, tyre wear, fuel, rain, DRS, lap/sector/best-lap
+  timing, camera follow, engine sound tied to RPM, a car customizer
+  (body colour, livery stripe, wing colour/style, driver number, team
+  name, saved on your device), and a Three.js 3D chase-camera view
+- **Game tab** — async ghost-race rooms with 6-letter room codes,
+  per-circuit lap leaderboard, and an 8-round career-mode championship
+  against 19 AI benchmark drivers (progress saved on this device).
+  See the standalone limit below
+- **Simulator tab** — championship Monte Carlo simulator (2,000–20,000 simulated seasons; a 20,000-run at the
+  default car factors gave Verstappen the title in about 69.17% of runs), fantasy picker from the ML
+  probabilities (exhaustive 5-driver search under a $100m budget,
+  captain scores double; the default optimum is ANT + VER + HAD + PIA +
+  LIN with captain ANT, expected 68.84 points), and a Senna-vs-
+  Verstappen era comparison (rates per entry, because points systems
+  differ across eras)
 - **Season view** — standings, points progression, calendar,
   wins/podiums/poles/DNF reliability table, teammate head-to-head
   scorecards, constructor qualifying pace ranking
-- Season selector 1950–2026 and race selector; English/Myanmar toggle;
-  dark F1 timing-tower design
+- **Weekend tab** — session times (Myanmar time first), countdown,
+  session-aware live-status panel, `.ics` calendar reminders with alarms
+  and in-page notifications while the tab is open. Real-time live
+  timing is paid (OpenF1 real-time / F1 TV), so it is deliberately not
+  faked: historical timing/telemetry becomes free about 30 minutes
+  after a session ends, in the Telemetry tab
+- **Profiles** — driver and constructor career totals from Jolpica
+- **Iconic moments** — eight famous races with stories, key numbers, and
+  in-app replay links
+- **PWA** — installable (`manifest.webmanifest` + `sw.js` + icons):
+  app shell cache-first, API network-first with cache fallback, so
+  Drive/Game/Simulator and the last saved data work offline
+- Season selector 1950–2026 and race selector; English/Myanmar toggle
+
+## Standalone limit (rooms & leaderboard)
+
+This repo is the standalone static export (GitHub Pages / Vercel). It
+calls the free Jolpica and OpenF1 APIs directly from the browser (both
+allow CORS) and has **no backend**. Rooms, leaderboard laps, ghost
+traces and career progress are therefore stored in this browser's
+`localStorage` only: a room code created here opens on this
+device/browser and does **not** sync to a friend's device. The app
+labels this in the Game tab. Cross-device async rooms need a server
+(the Muse Space version has one); real-time wheel-to-wheel racing
+would need a paid always-on server and is not faked anywhere.
 
 ## ML model
 
@@ -59,31 +103,47 @@ Honest backtest (train 2014–2023, test 2024–2026, 71 races):
 - Winner top-1 pick: model **53.5%** vs pole-sitter baseline **59.2%** —
   for picking one winner, simply picking pole beats the model. The
   model's value is the full probability distribution for every driver,
-  and it is well calibrated (predicted 13.8% → actual 13.4%;
-  predicted 49.6% → actual 50.0%)
+  and it is well calibrated (predicted 13.8% → actual 13.4%; predicted
+  49.6% → actual 50.0%)
 - Podium precision@3: 67.1%, the same as the grid top-3 baseline
 - Finishing-position MAE: model **3.15** places vs grid-order baseline
   **3.27**
 - On 2026 alone (23 races, out-of-sample): model top-1 **69.6%** vs
   pole 65.2%
 
-Limitations: free data has no weather, tyre compound or telemetry, and
-safety cars and DNFs are largely unpredictable. Probabilities are model
-estimates, not certainties.
+Limitations: free data has no live weather or telemetry for prediction,
+and safety cars and DNFs are largely unpredictable. Probabilities are
+model estimates, not certainties. Monte Carlo car factors and fantasy
+prices are illustrative formulas on top of the ML/Elo inputs, labelled
+as such in the app.
 
 ## Data and honesty notes
 
 - Race data: free [Jolpica/Ergast API](https://api.jolpi.ca/ergast/f1/),
   fetched directly from the browser — no account, no API key
+- Telemetry: free historical [OpenF1 API](https://api.openf1.org/v1/)
+  (2023+; real-time is paid there and is skipped, free-only)
 - Circuit outlines: [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits)
   (MIT, © Tomislav Bacinger)
 - Intra-lap car position and speed on the track map are constant-speed
   estimates from lap timing, labelled as such in the app — not GPS
-  telemetry. Engine sound is synthesized from estimated speed/RPM, not
-  recorded audio. Tyre compound is not in the free data and is shown as
-  unknown rather than guessed.
-- Drive mode is an arcade simulation on the real circuit shape, not real
-  car physics or telemetry.
+  telemetry. Engine sound is synthesized (from real RPM in the
+  Telemetry tab, from an estimate elsewhere), not recorded audio. Tyre
+  compound in the Jolpica views is not in the free data and is shown as
+  unknown rather than guessed (real compounds appear in Telemetry).
+- Drive mode is an arcade simulation on the real circuit shape, not
+  real car physics or telemetry. DRS zones in Drive mode are
+  approximated. Career AI benchmark laps are arcade targets derived
+  from circuit length, not real F1 times.
+
+## Android
+
+`releases/F1-Analysis-v1.0-debug.apk` (16,959 bytes) is a minimal
+WebView shell that opens the live GitHub Pages site full-screen, with a
+bundled offline page when there is no connection. It is a debug build
+and has **not been tested on a real phone** yet. `android/` holds its
+source; `capacitor.config.ts` + [ANDROID.md](ANDROID.md) describe the
+fully bundled offline Capacitor path.
 
 ## Run it
 

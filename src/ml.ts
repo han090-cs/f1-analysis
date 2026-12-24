@@ -159,3 +159,110 @@ export function withGrid(
     grid_x_qgap: grid * qgap,
   };
 }
+
+// ---- Weather + Elo model (44 features, trained 2014-2026) ----
+// Same ensemble/inference rules as above. Backtest (train 2014-2023,
+// test 2024-2026, 71 races): base30 top1 53.5% / finish MAE 3.149;
+// +Elo top1 54.9% / MAE 3.127; +weather+Elo top1 53.5% / MAE 3.198.
+// Weather alone does not clearly help — shown honestly in the UI.
+import { ELO_RATINGS, LATEST_WEATHER_FEATURES, WEATHER_ELO_MODEL } from "./ml-upgrade-data";
+
+export interface WeatherFeatureRow {
+  season: number;
+  round: number;
+  raceName: string;
+  code: string;
+  driverId: string;
+  driverName: string;
+  constructorId: string;
+  constructorName: string;
+  grid: number;
+  actual_finish: number;
+  features: Record<string, number | null>;
+}
+export const latestWeatherFeatures = LATEST_WEATHER_FEATURES as unknown as WeatherFeatureRow[];
+export const eloRatings = ELO_RATINGS as unknown as {
+  driverId: string; code: string; name: string; constructorId: string; elo: number;
+}[];
+
+const wModel = WEATHER_ELO_MODEL as unknown as typeof model;
+
+function predictOneWith(
+  m: typeof model,
+  feat: Record<string, number | null>,
+): RawPrediction {
+  const x = m.features.map((f) => {
+    const v = feat[f];
+    return v === null || v === undefined ? (m.medians[f] ?? 0) : v;
+  });
+  const xs = x.map((v, i) => (v - (m.scaler_mean[i] ?? 0)) / (m.scaler_scale[i] ?? 1));
+  const lr = (mm: LrModel) =>
+    sigmoid(mm.intercept + mm.coef.reduce((s, c, i) => s + c * (xs[i] ?? 0), 0));
+  const hgb = (mm: HgbModel) => {
+    let raw = mm.baseline;
+    for (const tree of mm.trees) {
+      let node = tree[0] as TreeNode;
+      while (!node.leaf) {
+        const v = feat[m.features[node.f] as string];
+        if (v === null || v === undefined) node = tree[node.ml ? node.l : node.r] as TreeNode;
+        else node = tree[v <= node.t ? node.l : node.r] as TreeNode;
+      }
+      raw += node.v;
+    }
+    return sigmoid(raw);
+  };
+  const gb = (mm: GbModel) => {
+    let raw = Math.log(mm.prior / (1 - mm.prior));
+    for (const tree of mm.trees) {
+      let node = tree[0] as TreeNode;
+      while (!node.leaf) node = tree[(x[node.f] ?? 0) <= node.t ? node.l : node.r] as TreeNode;
+      raw += mm.learning_rate * node.v;
+    }
+    return sigmoid(raw);
+  };
+  return {
+    win: 0.5 * lr(m.win_lr) + 0.5 * hgb(m.win_hgb),
+    pod: 0.5 * lr(m.pod_lr) + 0.5 * hgb(m.pod_hgb),
+    dnf: 0.5 * lr(m.dnf_lr) + 0.5 * gb(m.dnf_gb),
+    fin: m.fin_ridge.intercept + m.fin_ridge.coef.reduce((s, c, i) => s + c * (xs[i] ?? 0), 0),
+  };
+}
+
+export function predictWeatherField(
+  featureRows: Record<string, number | null>[],
+): NormalizedPrediction[] {
+  const outs = featureRows.map((f) => predictOneWith(wModel, f));
+  const winSum = outs.reduce((s, o) => s + o.win, 0) || 1;
+  const podSum = outs.reduce((s, o) => s + o.pod, 0) || 1;
+  return outs.map((o) => ({
+    ...o,
+    winP: o.win / winSum,
+    podP: Math.min((o.pod / podSum) * 3, 0.98),
+  }));
+}
+
+/**
+ * Copy a feature vector with forecast weather: updates every weather-derived
+ * feature exactly as the training pipeline defines them (wx_is_wet at
+ * >=0.5mm race-window rain; interactions with grid and driver wet delta).
+ */
+export function withWeather(
+  feat: Record<string, number | null>,
+  rainMm: number,
+  tempC: number,
+): Record<string, number | null> {
+  const grid = feat["grid_eff"] ?? 10;
+  const wet = rainMm >= 0.5 ? 1 : 0;
+  const wetDelta = feat["driver_wet_delta"] ?? 0;
+  return {
+    ...feat,
+    wx_precip_day_mm: rainMm,
+    wx_precip_race_mm: rainMm,
+    wx_temp_start_c: tempC,
+    wx_temp_max_c: tempC + 3,
+    wx_is_wet: wet,
+    wx_wet_x_grid: wet * grid,
+    wx_wet_x_driver_delta: wet * wetDelta,
+    wx_precip_x_inv_grid: rainMm / grid,
+  };
+}

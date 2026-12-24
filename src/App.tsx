@@ -6,6 +6,11 @@ import { TrackMap } from "./TrackMap";
 import { AnalysisTab } from "./AnalysisTab";
 import { PredictionTab } from "./PredictionTab";
 import { DriveMode } from "./DriveMode";
+import { TelemetryTab } from "./TelemetryTab";
+import { WeekendTab } from "./WeekendTab";
+import { ProfilesTab } from "./ProfilesTab";
+import { GameTab } from "./GameTab";
+import { SimTab } from "./SimTab";
 import { MOMENTS } from "./moments";
 import {
   STR,
@@ -20,31 +25,7 @@ import {
   type Strings,
 } from "./lib";
 
-
-// Standalone replacements for the hosted-space chrome components.
-function SafeAreaTopScrim(_props: { backgroundColor?: string }) {
-  return null;
-}
-function RefreshStatusLine(props: {
-  status?: { lastSuccessAt?: string | null } | null;
-  mutation?: { isPending?: boolean };
-  className?: string;
-  locale?: string;
-  text?: { refreshing?: string; updated?: string; lastUpdated?: string; failed?: string; slow?: string };
-}) {
-  const time = props.status?.lastSuccessAt
-    ? new Date(props.status.lastSuccessAt).toLocaleString(props.locale === "my" ? "my-MM" : "en-GB")
-    : null;
-  const label = props.mutation?.isPending
-    ? (props.text?.refreshing ?? "Refreshing data…")
-    : time
-      ? (props.text?.updated ?? "Last fetched {time}").replace("{time}", time)
-      : null;
-  if (!label) return null;
-  return <p className={props.className}>{label}</p>;
-}
-
-type Tab = "race" | "track" | "analysis" | "prediction" | "drive" | "compare" | "season" | "moments";
+type Tab = "race" | "track" | "telemetry" | "analysis" | "prediction" | "drive" | "game" | "simulator" | "compare" | "season" | "weekend" | "profiles" | "moments";
 const CURRENT_YEAR = 2026;
 const SEASONS = Array.from({ length: CURRENT_YEAR - 1950 + 1 }, (_, i) => CURRENT_YEAR - i);
 
@@ -61,7 +42,7 @@ export function App() {
     try { window.localStorage.setItem("f1-lang", next); } catch { /* ignore */ }
   };
   const t: Strings = STR[lang];
-  const [tab, setTab] = useState<Tab>("track");
+  const [tab, setTab] = useState<Tab>("race");
   const [seasonSel, setSeasonSel] = useState<number | null>(null);
   const [roundSel, setRoundSel] = useState<number | null>(null);
   const [soundOn, setSoundOn] = useState(false);
@@ -82,6 +63,35 @@ export function App() {
     }
   };
   const queryClient = useQueryClient();
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null);
+  const [isOffline, setIsOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
+  useEffect(() => {
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as unknown as { prompt: () => Promise<void> });
+    };
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener("beforeinstallprompt", onPrompt);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    // Service worker only where a same-scope sw.js can exist (static
+    // Vercel/GitHub Pages export). Inside the Space iframe it is skipped.
+    try {
+      if (
+        "serviceWorker" in navigator &&
+        window.location.protocol === "https:" &&
+        !window.location.pathname.includes("/spaces/")
+      ) {
+        void navigator.serviceWorker.register("./sw.js").catch(() => undefined);
+      }
+    } catch { /* ignore */ }
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   const latest = useQuery({ queryKey: ["latest"], queryFn: () => api.latestRace({}) });
   const season = seasonSel ?? latest.data?.season ?? CURRENT_YEAR;
@@ -90,6 +100,15 @@ export function App() {
     queryKey: ["season", season],
     queryFn: () => api.getSeason({ season, force: false }),
     enabled: latest.isSuccess || seasonSel !== null,
+    placeholderData: () => {
+      try {
+        const raw = window.localStorage.getItem("f1-offline-season");
+        const parsed = raw ? (JSON.parse(raw) as SeasonData) : undefined;
+        return parsed?.season === season ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    },
   });
   const seasonData = seasonQ.data;
   const defaultRound =
@@ -104,6 +123,15 @@ export function App() {
     queryKey: ["race", season, round],
     queryFn: () => api.getRace({ season, round, force: false }),
     enabled: Boolean(seasonData),
+    placeholderData: () => {
+      try {
+        const raw = window.localStorage.getItem("f1-offline-race");
+        const parsed = raw ? (JSON.parse(raw) as RaceData) : undefined;
+        return parsed?.race.season === season && parsed.race.round === round ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    },
   });
   const race = raceQ.data;
 
@@ -121,6 +149,12 @@ export function App() {
     },
   });
 
+  useEffect(() => {
+    try {
+      if (seasonData) window.localStorage.setItem("f1-offline-season", JSON.stringify(seasonData));
+      if (race) window.localStorage.setItem("f1-offline-race", JSON.stringify(race));
+    } catch { /* storage full/unavailable */ }
+  }, [seasonData, race]);
   const series = useMemo(() => (race ? buildSeries(race) : new Map<string, DriverSeries>()), [race]);
   const [selected, setSelected] = useState<string[]>([]);
   useEffect(() => {
@@ -147,19 +181,23 @@ export function App() {
   const totalLaps = race ? Math.max(0, ...race.results.map((r) => r.laps)) : 0;
 
   const tabs: { id: Tab; label: string }[] = [
-    { id: "track", label: `${t.tabTrack}${lang === "my" ? " / Track map" : ""}` },
     { id: "race", label: t.tabRace },
+    { id: "track", label: t.tabTrack },
+    { id: "telemetry", label: t.tabTelemetry },
     { id: "analysis", label: t.tabAnalysis },
     { id: "prediction", label: t.tabPrediction },
     { id: "drive", label: t.tabDrive },
+    { id: "game", label: lang === "my" ? "Game" : "Game" },
+    { id: "simulator", label: lang === "my" ? "Simulator" : "Simulator" },
     { id: "compare", label: t.tabCompare },
     { id: "season", label: t.tabSeason },
+    { id: "weekend", label: t.tabWeekend },
+    { id: "profiles", label: t.tabProfiles },
     { id: "moments", label: t.tabMoments },
   ];
 
   return (
     <div className="min-h-screen" style={{ background: "var(--bg)", color: "var(--text)" }}>
-      <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6">
         {/* Masthead */}
         <div className="checker" aria-hidden="true" />
@@ -187,6 +225,16 @@ export function App() {
               >
                 {refresh.isPending ? t.refreshing : t.refresh}
               </button>
+              {installPrompt && (
+                <button
+                  type="button"
+                  className="text-link font-bold"
+                  aria-label={lang === "my" ? "App install လုပ်ရန်" : "Install app"}
+                  onClick={() => void installPrompt.prompt()}
+                >
+                  {lang === "my" ? "Install" : "Install app"}
+                </button>
+              )}
             </div>
           </div>
 
@@ -226,25 +274,22 @@ export function App() {
               </select>
             </label>
           </div>
-          <RefreshStatusLine
-            status={race?.status ?? seasonData?.status}
-            mutation={refresh}
-            className="mt-1 text-sm text-[var(--dim)]"
-            locale={lang === "my" ? "my" : "en"}
-            text={
-              lang === "my"
-                ? {
-                    refreshing: "ဒေတာ အသစ်ယူနေသည်…",
-                    updated: "နောက်ဆုံးယူချိန် {time}",
-                    lastUpdated: "နောက်ဆုံးယူချိန် {time}",
-                    failed: "အသစ်ယူမရပါ — သိမ်းထားသော ဒေတာ ပြထားသည်။",
-                    slow: "ကြာနေသည်…",
-                  }
-                : undefined
-            }
-          />
+          {(race?.fetchedAt ?? seasonData?.fetchedAt) && (
+            <p className="mt-1 text-sm text-[var(--dim)]">
+              {refresh.isPending
+                ? (lang === "my" ? "ဒေတာ အသစ်ယူနေသည်…" : "Refreshing…")
+                : `${lang === "my" ? "နောက်ဆုံးယူချိန်" : "Last updated"} ${new Date((race?.fetchedAt ?? seasonData?.fetchedAt) as string).toLocaleString(lang === "my" ? "my" : "en")}`}
+            </p>
+          )}
         </header>
 
+        {isOffline && (
+          <p className="mt-3 border px-3 py-2 font-bold" style={{ borderColor: "var(--border)", background: "var(--panel)" }} role="status">
+            {lang === "my"
+              ? "Offline ဖြစ်နေသည် — နောက်ဆုံး သိမ်းထားသော data ကို ပြထားသည်။ Drive/Game/Simulator က offline ရသည်။"
+              : "You are offline — showing the last saved data. Drive, Game and Simulator work offline."}
+          </p>
+        )}
         {(latest.isPending || seasonQ.isPending || raceQ.isPending) && !race && (
           <p className="py-16 text-center text-[var(--dim)]">{t.loading}</p>
         )}
@@ -328,11 +373,16 @@ export function App() {
                 />
               )}
               {tab === "track" && (
-                <TrackMap race={race} series={series} t={t} soundOn={soundOn} onSoundChange={setSoundOn} favouriteId={favouriteId} />
+                <TrackMap race={race} series={series} t={t} soundOn={soundOn} onSoundChange={setSoundOn} favouriteId={favouriteId} lang={lang} />
               )}
               {tab === "analysis" && <AnalysisTab race={race} series={series} lang={lang} />}
-              {tab === "prediction" && <PredictionTab lang={lang} />}
+              {tab === "prediction" && <PredictionTab lang={lang} race={race} series={series} />}
+              {tab === "telemetry" && <TelemetryTab race={race} lang={lang} />}
+              {tab === "weekend" && seasonData && <WeekendTab season={seasonData} lang={lang} />}
+              {tab === "profiles" && seasonData && <ProfilesTab season={seasonData} lang={lang} />}
               {tab === "drive" && <DriveMode race={race} lang={lang} />}
+              {tab === "game" && <GameTab race={race} lang={lang} />}
+              {tab === "simulator" && seasonData && <SimTab season={seasonData} lang={lang} />}
               {tab === "compare" && <CompareTab race={race} series={series} t={t} />}
               {tab === "moments" && (
                 <MomentsTab

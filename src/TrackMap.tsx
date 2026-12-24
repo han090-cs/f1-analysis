@@ -12,9 +12,11 @@ import {
   fmtClock,
   teamColor,
   type DriverSeries,
+  type Lang,
   type RaceData,
   type Strings,
 } from "./lib";
+import { buildCommentary, hasMyanmarVoice, speakCommentary } from "./commentary";
 
 interface TrackGeom {
   /** Uniform arc-length samples, closed loop. */
@@ -268,9 +270,10 @@ interface Props {
   soundOn: boolean;
   onSoundChange: (on: boolean) => void;
   favouriteId?: string | null;
+  lang?: Lang;
 }
 
-export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId }: Props) {
+export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId, lang = "en" }: Props) {
   const geom = useMemo(() => buildGeom(race.race.circuitId), [race.race.circuitId]);
   const drivers = useMemo(
     () =>
@@ -287,6 +290,20 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId 
   );
   const totalLaps = Math.max(0, ...drivers.map((d) => d.s.cumulative.length));
 
+  const commentary = useMemo(() => buildCommentary(race, series), [race, series]);
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [myVoice, setMyVoice] = useState(false);
+  const spokenLapRef = useRef(0);
+  useEffect(() => {
+    const check = () => setMyVoice(hasMyanmarVoice());
+    check();
+    try {
+      window.speechSynthesis?.addEventListener("voiceschanged", check);
+      return () => window.speechSynthesis?.removeEventListener("voiceschanged", check);
+    } catch {
+      return undefined;
+    }
+  }, []);
   const [playing, setPlaying] = useState(false);
   const [speedMul, setSpeedMul] = useState(1);
   const [raceTime, setRaceTime] = useState(0);
@@ -360,6 +377,21 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId 
     .sort((a, b) => b.progress - a.progress || a.finishPos - b.finishPos);
   const leader = states[0];
   const leaderLap = leader ? Math.min(totalLaps, Math.floor(leader.progress) + 1) : 1;
+  const commentaryNow = commentary.filter((e) => e.lap <= leaderLap);
+  const latestCommentary = commentaryNow[commentaryNow.length - 1];
+  useEffect(() => {
+    if (!voiceOn || !playing || !latestCommentary) return;
+    if (latestCommentary.lap <= spokenLapRef.current) return;
+    spokenLapRef.current = latestCommentary.lap;
+    speakCommentary(latestCommentary.my, latestCommentary.en, lang === "my");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [voiceOn, playing, latestCommentary?.lap, lang]);
+  useEffect(() => {
+    if (!voiceOn) {
+      try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+      spokenLapRef.current = 0;
+    }
+  }, [voiceOn]);
   const followed =
     states.find((s) => s.series.ref.driverId === selectedId) ??
     states.find((s) => s.series.ref.driverId === favouriteId) ??
@@ -680,6 +712,45 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId 
             <span className="w-20 text-right">{t.gapToLeader}</span>
             <span className="w-12" />
           </div>
+        </div>
+      </div>
+
+      <div className="rule-strong mt-4 px-3 py-3" style={{ background: "var(--panel)" }} aria-label="Commentary">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span className="eyebrow">{lang === "my" ? "ရှင်းလင်းချက် (Commentary)" : "Commentary"}</span>
+          <button
+            type="button"
+            className="text-link font-bold"
+            aria-pressed={voiceOn}
+            aria-label={lang === "my" ? "မြန်မာ အသံရှင်းလင်းချက်" : "Voice commentary"}
+            onClick={() => setVoiceOn(!voiceOn)}
+          >
+            {lang === "my" ? "အသံ" : "Voice"} — {voiceOn ? t.soundOn : t.soundOff}
+          </button>
+          <span className="text-xs text-[var(--dim)]">
+            {myVoice
+              ? lang === "my"
+                ? "ဒီ device မှာ မြန်မာ TTS voice ရှိသည်။"
+                : "Myanmar TTS voice found on this device."
+              : lang === "my"
+                ? "ဒီ device မှာ မြန်မာ TTS voice မရှိသေးပါ — စာသား ticker ပြထားသည် (voice က English fallback ဖြစ်နိုင်သည်)။"
+                : "No Myanmar TTS voice on this device — text ticker shown (voice may fall back to English)."}
+          </span>
+        </div>
+        <div className="mt-2 space-y-1" aria-live="polite">
+          {commentaryNow.slice(-3).map((e, i, arr) => (
+            <p
+              key={`${e.lap}-${e.en}`}
+              className={i === arr.length - 1 ? "font-bold" : "text-[var(--dim)]"}
+            >
+              {lang === "my" ? e.my : e.en}
+            </p>
+          ))}
+          {commentaryNow.length === 0 && (
+            <p className="text-[var(--dim)]">
+              {lang === "my" ? "Replay စရန် Play နှိပ်ပါ။" : "Press Play to start the replay commentary."}
+            </p>
+          )}
         </div>
       </div>
 

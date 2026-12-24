@@ -1,6 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Titillium+Web:wght@400;600;700&family=Padauk:wght@400;700&display=swap');
 @import "tailwindcss";
-.pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+@import "tailwindcss-safe-area";
 
 @theme {
   --text-xs: 12px;
@@ -213,5 +213,3 @@ input[type="range"].scrub::-moz-range-thumb {
     min-height: 2.75rem;
   }
 }
-
-html, body { overflow-x: hidden; }

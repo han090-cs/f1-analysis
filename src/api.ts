@@ -588,6 +588,180 @@ async function fetchSeasonAnalysis(
 }
 
 
+
+
+type CalendarBundle = { season: number; weekends: (RaceMeta & { sessions: { name: string; startUtc: string }[] })[] };
+type DriverProfileBundle = { driverId: string; code: string; name: string; nationality: string; dateOfBirth: string; entries: number; wins: number; podiums: number; fastestLaps: number; p1Starts: number; sprintWins: number; titles: number; titleSeasons: number[]; seasons: number[]; teams: { constructorId: string; name: string }[] };
+type ConstructorProfileBundle = { constructorId: string; name: string; nationality: string; carEntries: number; wins: number; carPodiums: number; seasons: number[] };
+
+async function fetchCalendar(season: number, signal: AbortSignal): Promise<CalendarBundle> {
+  const page = await fetchJson(`${season}.json?limit=100`, signal);
+  const order: [string, string][] = [
+    ["FirstPractice", "Practice 1"],
+    ["SecondPractice", "Practice 2"],
+    ["ThirdPractice", "Practice 3"],
+    ["SprintQualifying", "Sprint qualifying"],
+    ["Sprint", "Sprint"],
+    ["Qualifying", "Qualifying"],
+  ];
+  const weekends = racesOf(page).map((race) => {
+    const sessions: { name: string; startUtc: string }[] = [];
+    for (const [key, name] of order) {
+      const slot = asObj(race[key]);
+      const date = asStr(slot.date);
+      const time = asStr(slot.time);
+      if (date) sessions.push({ name, startUtc: `${date}T${time || "00:00:00Z"}` });
+    }
+    const raceDate = asStr(race.date);
+    const raceTime = asStr(race.time);
+    if (raceDate) sessions.push({ name: "Race", startUtc: `${raceDate}T${raceTime || "00:00:00Z"}` });
+    sessions.sort((a, b) => a.startUtc.localeCompare(b.startUtc));
+    return { ...raceMetaOf(race), sessions };
+  });
+  return { season, weekends };
+}
+
+/** MRData.total for a list endpoint (limit=1 keeps payloads tiny). */
+async function totalOf(path: string, signal: AbortSignal): Promise<number> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const page = await fetchJson(`${path}?limit=1`, signal);
+      return asNum(asObj(page.MRData).total);
+    } catch {
+      // Jolpica rate-limits bursts; back off and retry before giving up.
+      await sleep(800 * (attempt + 1));
+    }
+  }
+  return 0;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function fetchDriverProfile(
+  driverId: string,
+  signal: AbortSignal,
+): Promise<DriverProfileBundle> {
+  const base = `drivers/${encodeURIComponent(driverId)}`;
+  const infoPage = await fetchJson(`${base}.json?limit=1`, signal);
+  const info = asArr(asObj(asObj(infoPage.MRData).DriverTable).Drivers)[0];
+  if (!info) throw new Error(`No driver ${driverId}`);
+  // Totals endpoints, verified 2026-12-24 (Hamilton: 403/106/70/105/1).
+  // Podiums = P1+P2+P3 result totals. Sequential + small delay: Jolpica
+  // rate-limits bursts from shared IPs; the bundle is cached afterwards.
+  const totals: number[] = [];
+  for (const path of [
+    `${base}/results.json`,
+    `${base}/results/1.json`,
+    `${base}/results/2.json`,
+    `${base}/results/3.json`,
+    `${base}/fastest/1/results.json`,
+    `${base}/grid/1/results.json`,
+    `${base}/sprint/1/results.json`,
+  ]) {
+    totals.push(await totalOf(path, signal));
+    await sleep(120);
+  }
+  const [entries = 0, wins = 0, p2 = 0, p3 = 0, fastestLaps = 0, p1Starts = 0, sprintWins = 0] =
+    totals;
+  const seasonsPage = await fetchJson(`${base}/seasons.json?limit=100`, signal).catch((): Json => ({}));
+  const seasons = asArr(asObj(asObj(seasonsPage.MRData).SeasonTable).Seasons)
+    .map((s) => asNum(s.season))
+    .filter((y) => y > 0)
+    .sort((a, b) => a - b);
+  const teamsPage = await fetchJson(`${base}/constructors.json?limit=100`, signal).catch((): Json => ({}));
+  const teams = asArr(asObj(asObj(teamsPage.MRData).ConstructorTable).Constructors).map((c) => ({
+    constructorId: asStr(c.constructorId),
+    name: asStr(c.name),
+  }));
+  // Titles: final standings P1 per season raced (driverstandings/1 total is
+  // rounds led, NOT titles — verified). Sequential, cached in the bundle.
+  const titleSeasons: number[] = [];
+  for (const year of seasons) {
+    try {
+      const page = await fetchJson(`${year}/driverstandings.json?limit=1`, signal);
+      const lists = asArr(asObj(asObj(page.MRData).StandingsTable).StandingsLists);
+      const first = asArr(lists[0]?.DriverStandings)[0];
+      if (first && asStr(asObj(first.Driver).driverId) === driverId) titleSeasons.push(year);
+    } catch {
+      /* skip season on failure; titles may undercount, never overcount */
+    }
+    await sleep(120);
+  }
+  const family = asStr(info.familyName);
+  return {
+    driverId,
+    code: asStr(info.code) || family.slice(0, 3).toUpperCase(),
+    name: `${asStr(info.givenName)} ${family}`.trim(),
+    nationality: asStr(info.nationality),
+    dateOfBirth: asStr(info.dateOfBirth),
+    entries,
+    wins,
+    podiums: wins + p2 + p3,
+    fastestLaps,
+    p1Starts,
+    sprintWins,
+    titles: titleSeasons.length,
+    titleSeasons,
+    seasons,
+    teams,
+  };
+}
+
+async function fetchConstructorProfile(
+  constructorId: string,
+  signal: AbortSignal,
+): Promise<ConstructorProfileBundle> {
+  const base = `constructors/${encodeURIComponent(constructorId)}`;
+  const infoPage = await fetchJson(`${base}.json?limit=1`, signal);
+  const info = asArr(asObj(asObj(infoPage.MRData).ConstructorTable).Constructors)[0];
+  if (!info) throw new Error(`No constructor ${constructorId}`);
+  const totals: number[] = [];
+  for (const path of [
+    `${base}/results.json`,
+    `${base}/results/1.json`,
+    `${base}/results/2.json`,
+    `${base}/results/3.json`,
+  ]) {
+    totals.push(await totalOf(path, signal));
+    await sleep(120);
+  }
+  const [carEntries = 0, wins = 0, p2 = 0, p3 = 0] = totals;
+  const seasonsPage = await fetchJson(`${base}/seasons.json?limit=100`, signal).catch((): Json => ({}));
+  const seasons = asArr(asObj(asObj(seasonsPage.MRData).SeasonTable).Seasons)
+    .map((s) => asNum(s.season))
+    .filter((y) => y > 0)
+    .sort((a, b) => a - b);
+  return {
+    constructorId,
+    name: asStr(info.name),
+    nationality: asStr(info.nationality),
+    carEntries,
+    wins,
+    carPodiums: wins + p2 + p3,
+    seasons,
+  };
+}
+
+
+// ---------- rooms + leaderboard (standalone: this device only) ----------
+// Honest standalone limit: GitHub Pages / Vercel static hosting has no
+// backend, so rooms and the leaderboard are stored in this browser's
+// localStorage. A room code created here only opens on this device/browser;
+// it does not sync to friends' devices (that needs the Space backend or
+// another server). Ghost traces, career and laps all stay on-device.
+
+interface LocalRoom { code: string; circuitId: string; circuitName: string; hostName: string; createdAt: string }
+interface LocalLap { id: number; circuitId: string; circuitName: string; driverName: string; lapMs: number; roomCode: string | null; trace: string | null; createdAt: string }
+
+function readLocal<T>(key: string, fallback: T): T {
+  try { const raw = window.localStorage.getItem(key); return raw ? (JSON.parse(raw) as T) : fallback; } catch { return fallback; }
+}
+function writeLocal(key: string, value: unknown) {
+  try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full */ }
+}
+const roomsKey = "f1-rooms-v1";
+const lapsKey = "f1-laps-v1";
+
 // ---------- client api (same shape the UI used against the server) ----------
 
 const cache = new Map<string, { data: unknown; fetchedAt: string }>();
@@ -622,6 +796,55 @@ export const api = {
     load(`race:${args.season}:${args.round}`, !!args.force, () => fetchRace(args.season, args.round, sig())),
   getSeasonAnalysis: (args: { season: number; force?: boolean }) =>
     load(`season-analysis:${args.season}`, !!args.force, () => fetchSeasonAnalysis(args.season, sig())),
+  getCalendar: (args: { season: number; force?: boolean }) =>
+    load(`calendar:${args.season}`, !!args.force, () => fetchCalendar(args.season, sig())),
+  getDriverProfile: (args: { driverId: string; force?: boolean }) =>
+    load(`driver-profile:${args.driverId}`, !!args.force, () => fetchDriverProfile(args.driverId, sig())),
+  getConstructorProfile: (args: { constructorId: string; force?: boolean }) =>
+    load(`constructor-profile:${args.constructorId}`, !!args.force, () => fetchConstructorProfile(args.constructorId, sig())),
+  createRoom: async (args: { circuitId: string; circuitName: string; hostName: string }) => {
+    const rooms = readLocal<LocalRoom[]>(roomsKey, []);
+    const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    let code = "";
+    for (let attempt = 0; attempt < 20 && !code; attempt++) {
+      const cand = Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join("");
+      if (!rooms.some((r) => r.code === cand)) code = cand;
+    }
+    if (!code) throw new Error("Could not create a room code, try again.");
+    rooms.push({ code, circuitId: args.circuitId, circuitName: args.circuitName, hostName: args.hostName, createdAt: new Date().toISOString() });
+    writeLocal(roomsKey, rooms);
+    return { code, circuitId: args.circuitId, circuitName: args.circuitName, hostName: args.hostName };
+  },
+  getRoom: async (args: { code: string }) => {
+    const code = args.code.trim().toUpperCase();
+    const room = readLocal<LocalRoom[]>(roomsKey, []).find((r) => r.code === code);
+    if (!room) return { found: false, code, circuitId: null as string | null, circuitName: null as string | null, hostName: null as string | null, laps: [] as { id: number; driverName: string; lapMs: number; trace: string | null; createdAt: string }[] };
+    const laps = readLocal<LocalLap[]>(lapsKey, []).filter((l) => l.roomCode === code).sort((a, b) => a.lapMs - b.lapMs).slice(0, 50)
+      .map((l) => ({ id: l.id, driverName: l.driverName, lapMs: l.lapMs, trace: l.trace, createdAt: l.createdAt }));
+    return { found: true, code, circuitId: room.circuitId as string | null, circuitName: room.circuitName as string | null, hostName: room.hostName as string | null, laps };
+  },
+  submitLap: async (args: { circuitId: string; circuitName: string; driverName: string; lapMs: number; roomCode?: string | null; trace?: string | null }) => {
+    const roomCode = args.roomCode ? args.roomCode.trim().toUpperCase() : null;
+    if (roomCode && !readLocal<LocalRoom[]>(roomsKey, []).some((r) => r.code === roomCode)) throw new Error(`Room ${roomCode} not found on this device.`);
+    const laps = readLocal<LocalLap[]>(lapsKey, []);
+    const id = laps.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+    laps.push({ id, circuitId: args.circuitId, circuitName: args.circuitName, driverName: args.driverName, lapMs: args.lapMs, roomCode, trace: args.trace ?? null, createdAt: new Date().toISOString() });
+    writeLocal(lapsKey, laps.slice(-2000));
+    const rank = laps.filter((l) => l.circuitId === args.circuitId && l.lapMs < args.lapMs).length + 1;
+    return { id, rank };
+  },
+  getLeaderboard: async (args: { circuitId: string }) => {
+    const all = readLocal<LocalLap[]>(lapsKey, []).sort((a, b) => a.lapMs - b.lapMs);
+    const laps = all.filter((l) => l.circuitId === args.circuitId).slice(0, 30)
+      .map((l) => ({ id: l.id, driverName: l.driverName, lapMs: l.lapMs, roomCode: l.roomCode, createdAt: l.createdAt }));
+    const byCircuit = new Map<string, { circuitName: string; entries: number; bestMs: number; bestDriver: string }>();
+    for (const l of all) {
+      const cur = byCircuit.get(l.circuitId);
+      if (!cur) byCircuit.set(l.circuitId, { circuitName: l.circuitName, entries: 1, bestMs: l.lapMs, bestDriver: l.driverName });
+      else cur.entries += 1;
+    }
+    return { circuitId: args.circuitId, laps, circuits: [...byCircuit.entries()].map(([circuitId, v]) => ({ circuitId, ...v })).sort((a, b) => b.entries - a.entries) };
+  },
   latestRace: async (_args: Record<string, never>) => {
     const page = await fetchJson("current/last/results.json?limit=1", sig());
     const race = racesOf(page)[0];

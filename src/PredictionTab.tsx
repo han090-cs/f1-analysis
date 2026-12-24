@@ -3,12 +3,16 @@
 // grid what-if for the latest race recomputed in the browser with the
 // exported model. Backtest numbers are shown honestly against baselines.
 import { useMemo, useState } from "react";
-import { teamColor, type Lang } from "./lib";
+import { median, regress, teamColor, type DriverSeries, type Lang, type RaceData } from "./lib";
 import {
+  eloRatings,
   latestRaceFeatures,
+  latestWeatherFeatures,
   predictField,
+  predictWeatherField,
   predictions2026,
   withGrid,
+  withWeather,
 } from "./ml";
 
 const P = {
@@ -118,7 +122,7 @@ function pct(v: number): string {
   return `${(v * 100).toFixed(2)}%`;
 }
 
-export function PredictionTab({ lang }: { lang: Lang }) {
+export function PredictionTab({ lang, race, series }: { lang: Lang; race: RaceData; series: Map<string, DriverSeries> }) {
   const t = P[lang];
   const races = useMemo(() => {
     const seen = new Map<number, { round: number; raceName: string; date: string }>();
@@ -327,6 +331,9 @@ export function PredictionTab({ lang }: { lang: Lang }) {
         </div>
       </section>
 
+      <WeatherEloSection lang={lang} />
+      <PitOptimizerSection lang={lang} race={race} series={series} />
+
       <section>
         <h3 className="serif text-2xl font-bold">{t.modelCard}</h3>
         <p className="mt-2 max-w-3xl text-[var(--dim)]">{t.modelWhat}</p>
@@ -361,5 +368,333 @@ export function PredictionTab({ lang }: { lang: Lang }) {
         </div>
       </section>
     </div>
+  );
+}
+
+// ---- Weather + Elo model section ----
+const WE = {
+  en: {
+    title: "Weather + Elo model — forecast what-if",
+    note: "Retrained with Open-Meteo historical weather (275 race days) and driver Elo ratings (pairwise-vs-field, K=32, debut 1500). Honest backtest (train 2014–2023, test 2024–2026): base model top-1 53.5%, finish MAE 3.149; +Elo top-1 54.9%, MAE 3.127 — a clear win; +weather+Elo top-1 53.5%, MAE 3.198 — weather does not clearly help, partly because training used actual race-day weather, not a forecast. Move the forecast sliders and the weather model recomputes the latest race field live; treat it as a sensitivity check, not a better prediction.",
+    rain: "Forecast rain (mm, race window)",
+    temp: "Forecast temperature (°C)",
+    dry: "Dry",
+    wet: "Wet",
+    colDriver: "Driver",
+    colWin: "Win %",
+    colDelta: "vs dry",
+    colPodium: "Podium %",
+    colElo: "Elo",
+    eloTitle: "Driver Elo ratings — end of 2026",
+    eloNote: "Pairwise-vs-field Elo over 2014–2026 results. Elo alone picks the winner only 31.0% of the time in the backtest — it is a form rating, not a race predictor by itself. Its value is as a model feature (finish MAE 3.149 → 3.127).",
+  },
+  my: {
+    title: "Weather + Elo model — forecast what-if",
+    note: "Open-Meteo historical weather (ပြိုင်ပွဲနေ့ 275) နှင့် driver Elo rating (pairwise-vs-field, K=32, debut 1500) ထည့်ပြီး ပြန် train ထားသည်။ Backtest အမှန်အတိုင်း (train 2014–2023, test 2024–2026): base model top-1 53.5%, finish MAE 3.149; +Elo top-1 54.9%, MAE 3.127 — ရှင်းရှင်းသာသည်; +weather+Elo top-1 53.5%, MAE 3.198 — weather က ရှင်းရှင်း မကူညီပါ၊ training တွင် forecast မဟုတ်ဘဲ ပြိုင်ပွဲနေ့ weather အစစ်သုံးခဲ့ခြင်းလည်း အကြောင်းတစ်ခုဖြစ်သည်။ Forecast slider ရွှေ့လျှင် weather model က နောက်ဆုံးပြိုင်ပွဲ field ကို live ပြန်တွက်ပေးသည် — sensitivity စစ်ခြင်းအဖြစ်သာ သုံးပါ၊ ပိုကောင်းသော ခန့်မှန်းချက် မဟုတ်ပါ။",
+    rain: "Forecast မိုး (mm, ပြိုင်ပွဲအချိန်)",
+    temp: "Forecast အပူချိန် (°C)",
+    dry: "ခြောက်",
+    wet: "စို",
+    colDriver: "Driver",
+    colWin: "နိုင်ခြေ %",
+    colDelta: "dry နှင့် ကွာ",
+    colPodium: "Podium %",
+    colElo: "Elo",
+    eloTitle: "Driver Elo rating — 2026 အဆုံး",
+    eloNote: "2014–2026 ရလဒ်များပေါ် pairwise-vs-field Elo။ Elo တစ်ခုတည်းက backtest တွင် winner ကို 31.0% သာ မှန်အောင် ရွေးနိုင်သည် — form rating ဖြစ်ပြီး ပြိုင်ပွဲ predictor မဟုတ်ပါ။ တန်ဖိုးက model feature အဖြစ် ဖြစ်သည် (finish MAE 3.149 → 3.127)။",
+  },
+} as const;
+
+function WeatherEloSection({ lang }: { lang: Lang }) {
+  const t = WE[lang];
+  const [rain, setRain] = useState(0);
+  const [temp, setTemp] = useState(26);
+  const rows = useMemo(() => {
+    const dryPreds = predictWeatherField(
+      latestWeatherFeatures.map((r) => withWeather(r.features, 0, temp)),
+    );
+    const preds = predictWeatherField(
+      latestWeatherFeatures.map((r) => withWeather(r.features, rain, temp)),
+    );
+    return latestWeatherFeatures
+      .map((r, i) => ({
+        row: r,
+        pred: preds[i] as (typeof preds)[number],
+        dryWin: (dryPreds[i] as (typeof dryPreds)[number]).winP,
+        elo: r.features["elo_pre"] ?? null,
+      }))
+      .sort((a, b) => b.pred.winP - a.pred.winP);
+  }, [rain, temp]);
+  return (
+    <section>
+      <h3 className="serif text-2xl font-bold">{t.title}</h3>
+      <p className="mt-2 max-w-3xl text-[var(--dim)]">{t.note}</p>
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className="block">
+          <span className="eyebrow">
+            {t.rain}: <span className="tnum text-[var(--text)]">{rain.toFixed(1)} mm ({rain >= 0.5 ? t.wet : t.dry})</span>
+          </span>
+          <input
+            type="range"
+            className="scrub"
+            aria-label={t.rain}
+            min={0}
+            max={10}
+            step={0.5}
+            value={rain}
+            onChange={(e) => setRain(Number(e.target.value))}
+          />
+        </label>
+        <label className="block">
+          <span className="eyebrow">
+            {t.temp}: <span className="tnum text-[var(--text)]">{temp} °C</span>
+          </span>
+          <input
+            type="range"
+            className="scrub"
+            aria-label={t.temp}
+            min={8}
+            max={42}
+            step={1}
+            value={temp}
+            onChange={(e) => setTemp(Number(e.target.value))}
+          />
+        </label>
+      </div>
+      <div className="mt-2 overflow-x-auto">
+        <table className="timing-table text-sm sm:text-base">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>{t.colDriver}</th>
+              <th className="text-right">{t.colWin}</th>
+              <th className="text-right">{t.colDelta}</th>
+              <th className="hidden text-right sm:table-cell">{t.colPodium}</th>
+              <th className="hidden text-right md:table-cell">{t.colElo}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ row: r, pred, dryWin, elo }, i) => {
+              const delta = (pred.winP - dryWin) * 100;
+              return (
+                <tr key={r.driverId}>
+                  <td className="tnum text-[var(--dim)]">{i + 1}</td>
+                  <td>
+                    <span className="flex items-center gap-2">
+                      <span className="team-bar" style={{ background: teamColor(r.constructorId) }} />
+                      <span className="font-bold">{r.code}</span>
+                      <span className="hidden text-[var(--dim)] lg:inline">{r.driverName}</span>
+                    </span>
+                  </td>
+                  <td className="tnum text-right font-bold">{pct(pred.winP)}</td>
+                  <td
+                    className="tnum text-right"
+                    style={{ color: delta > 0.05 ? "var(--good)" : delta < -0.05 ? "var(--accent)" : "var(--dim)" }}
+                  >
+                    {delta >= 0 ? "+" : ""}{delta.toFixed(2)}%
+                  </td>
+                  <td className="tnum hidden text-right sm:table-cell">{pct(pred.podP)}</td>
+                  <td className="tnum hidden text-right text-[var(--dim)] md:table-cell">
+                    {elo !== null ? elo.toFixed(0) : "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="rule mt-8 pt-3">
+        <div className="eyebrow">{t.eloTitle}</div>
+        <p className="mt-2 max-w-3xl text-[var(--dim)]">{t.eloNote}</p>
+        <div className="mt-3 grid gap-x-10 sm:grid-cols-2">
+          {[eloRatings.slice(0, 11), eloRatings.slice(11, 22)].map((half, hi) => (
+            <table key={hi} className="timing-table text-sm sm:text-base">
+              <tbody>
+                {half.map((r, i) => (
+                  <tr key={r.driverId}>
+                    <td className="tnum text-[var(--dim)]">{hi * 11 + i + 1}</td>
+                    <td>
+                      <span className="flex items-center gap-2">
+                        <span className="team-bar" style={{ background: teamColor(r.constructorId) }} />
+                        <span className="font-bold">{r.code}</span>
+                        <span className="hidden text-[var(--dim)] md:inline">{r.name}</span>
+                      </span>
+                    </td>
+                    <td className="tnum text-right font-bold">{r.elo.toFixed(1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ---- Pit strategy optimizer ----
+const PO = {
+  en: {
+    title: "Pit strategy optimizer",
+    note: "Simulation from this race's real lap times: tyre degradation is the pooled slope of clean lap time against tyre age, pit loss is the median real pit-lane time. The model is compound-neutral (soft/medium/hard pace differences are not in the lap-time feed), so when two strategies land within about a second it is a toss-up, not a verdict. Traffic, safety cars and undercut battles are not simulated.",
+    noData: "Not enough lap/pit data in this race to simulate strategies.",
+    degradation: "Degradation",
+    pitLoss: "Pit loss (median lane time)",
+    raceLaps: "Race laps",
+    strategy: "Strategy",
+    bestWindow: "Best pit lap(s)",
+    window: "Window (within 1s)",
+    totalDelta: "Modelled total vs best",
+    stops0: "0 stops",
+    stops1: "1 stop",
+    stops2: "2 stops",
+    caveat:
+      "Reference check, Abu Dhabi 2026: degradation +0.084 s/lap (R² 0.84), pit loss 23.3s; best 1-stop lap 30, best 2-stop laps 19 & 36 — but compound-neutral the gap was only 0.33s, a toss-up. Piastri finished 2nd on a 1-stop.",
+  },
+  my: {
+    title: "Pit strategy optimizer",
+    note: "ဒီပြိုင်ပွဲ lap time အစစ်များမှ simulation ဖြစ်သည် — tyre degradation က clean lap time နှင့် tyre age ၏ pooled slope၊ pit loss က pit-lane အချိန် အစစ် median ဖြစ်သည်။ Model က compound-neutral ဖြစ်သည် (soft/medium/hard pace ကွာခြားချက်က lap-time feed တွင် မပါ)၊ ထို့ကြောင့် strategy နှစ်ခု တစ်စက္ကန့်ခန့်အတွင်း ကွာလျှင် အဖြေမဟုတ်ဘဲ toss-up ဖြစ်သည်။ Traffic၊ safety car နှင့် undercut တိုက်ပွဲများ မပါပါ။",
+    noData: "Strategy simulation အတွက် ဒီပြိုင်ပွဲတွင် lap/pit data မလုံလောက်ပါ။",
+    degradation: "Degradation",
+    pitLoss: "Pit loss (lane time median)",
+    raceLaps: "Race lap",
+    strategy: "Strategy",
+    bestWindow: "အကောင်းဆုံး pit lap",
+    window: "Window (1s အတွင်း)",
+    totalDelta: "Model စုစုပေါင်း ကွာခြားချက်",
+    stops0: "0 stop",
+    stops1: "1 stop",
+    stops2: "2 stop",
+    caveat:
+      "Reference စစ်ဆေးမှု Abu Dhabi 2026: degradation +0.084 s/lap (R² 0.84), pit loss 23.3s; အကောင်းဆုံး 1-stop lap 30, 2-stop lap 19 & 36 — သို့သော် compound-neutral ကွာခြားချက်က 0.33s သာ ဖြစ်ပြီး toss-up ဖြစ်သည်။ Piastri က 1-stop ဖြင့် P2 ပြီးခဲ့သည်။",
+  },
+} as const;
+
+function PitOptimizerSection({
+  lang,
+  race,
+  series,
+}: {
+  lang: Lang;
+  race: RaceData;
+  series: Map<string, DriverSeries>;
+}) {
+  const t = PO[lang];
+  const result = useMemo(() => {
+    const totalLaps = Math.max(0, ...race.results.map((r) => r.laps));
+    const pitDurations = race.pitStops
+      .map((p) => p.durationSec)
+      .filter((v): v is number => v !== null);
+    const pitLoss = median(pitDurations);
+    // Pooled degradation: clean lap time vs tyre age (laps since last stop),
+    // each driver centred on their own median to remove car pace.
+    const ages: number[] = [];
+    const deltas: number[] = [];
+    for (const s of series.values()) {
+      if (s.medianClean === null) continue;
+      const stops = [...s.pitLaps].sort((a, b) => a - b);
+      for (const { lap, timeSec } of s.cleanLaps) {
+        const lastStop = stops.filter((p) => p < lap).pop() ?? 0;
+        ages.push(lap - lastStop);
+        deltas.push(timeSec - s.medianClean);
+      }
+    }
+    const reg = regress(ages, deltas);
+    if (totalLaps < 20 || pitLoss === null || !reg) return null;
+    const deg = Math.max(0, reg.slope);
+    const base = median(
+      [...series.values()].map((s) => s.medianClean).filter((v): v is number => v !== null),
+    ) ?? 90;
+    const totalFor = (stops: number[]) => {
+      let total = stops.length * pitLoss;
+      let age = 0;
+      for (let lap = 1; lap <= totalLaps; lap++) {
+        age += 1;
+        total += base + deg * age;
+        if (stops.includes(lap)) age = 0;
+      }
+      return total;
+    };
+    const bestOf = (nStops: number) => {
+      let best: { stops: number[]; total: number } | null = null;
+      const all: { stops: number[]; total: number }[] = [];
+      if (nStops === 0) {
+        const total = totalFor([]);
+        return { best: { stops: [] as number[], total }, all: [{ stops: [] as number[], total }] };
+      }
+      if (nStops === 1) {
+        for (let a = 5; a <= totalLaps - 5; a++) {
+          const total = totalFor([a]);
+          all.push({ stops: [a], total });
+          if (!best || total < best.total) best = { stops: [a], total };
+        }
+      } else {
+        for (let a = 5; a <= totalLaps - 12; a++) {
+          for (let b = a + 7; b <= totalLaps - 5; b++) {
+            const total = totalFor([a, b]);
+            all.push({ stops: [a, b], total });
+            if (!best || total < best.total) best = { stops: [a, b], total };
+          }
+        }
+      }
+      return { best: best as { stops: number[]; total: number }, all };
+    };
+    const strategies = [0, 1, 2].map((n) => ({ n, ...bestOf(n) }));
+    const bestTotal = Math.min(...strategies.map((s) => s.best.total));
+    return { totalLaps, pitLoss, deg, r2: reg.r2, strategies, bestTotal };
+  }, [race, series]);
+
+  return (
+    <section>
+      <h3 className="serif text-2xl font-bold">
+        {t.title} — {race.race.season} {race.race.raceName}
+      </h3>
+      <p className="mt-2 max-w-3xl text-[var(--dim)]">{t.note}</p>
+      {!result ? (
+        <p className="mt-3 text-[var(--dim)]">{t.noData}</p>
+      ) : (
+        <>
+          <p className="tnum mt-3 flex flex-wrap gap-x-6 gap-y-1">
+            <span><span className="eyebrow mr-2">{t.degradation}</span><span className="font-bold">+{result.deg.toFixed(3)} s/lap</span> <span className="text-[var(--dim)]">(R² {result.r2.toFixed(2)})</span></span>
+            <span><span className="eyebrow mr-2">{t.pitLoss}</span><span className="font-bold">{result.pitLoss.toFixed(1)}s</span></span>
+            <span><span className="eyebrow mr-2">{t.raceLaps}</span><span className="font-bold">{result.totalLaps}</span></span>
+          </p>
+          <div className="mt-3 overflow-x-auto">
+            <table className="timing-table text-sm sm:text-base">
+              <thead>
+                <tr>
+                  <th>{t.strategy}</th>
+                  <th>{t.bestWindow}</th>
+                  <th className="hidden sm:table-cell">{t.window}</th>
+                  <th className="text-right">{t.totalDelta}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.strategies.map(({ n, best, all }) => {
+                  const near = all.filter((a) => a.total <= best.total + 1);
+                  const firstLaps = near.map((a) => a.stops[0] ?? 0).filter((v) => v > 0);
+                  const window =
+                    firstLaps.length > 0
+                      ? `${Math.min(...firstLaps)}–${Math.max(...firstLaps)}`
+                      : "—";
+                  const delta = best.total - result.bestTotal;
+                  return (
+                    <tr key={n} style={delta === 0 ? { background: "var(--panel-2)" } : undefined}>
+                      <td className="font-bold">{n === 0 ? t.stops0 : n === 1 ? t.stops1 : t.stops2}</td>
+                      <td className="tnum">{best.stops.length > 0 ? best.stops.join(" & ") : "—"}</td>
+                      <td className="tnum hidden text-[var(--dim)] sm:table-cell">{window}</td>
+                      <td className="tnum text-right font-bold" style={{ color: delta === 0 ? "var(--good)" : undefined }}>
+                        {delta === 0 ? "best" : `+${delta.toFixed(2)}s`}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-2 max-w-3xl text-sm text-[var(--dim)]">{t.caveat}</p>
+        </>
+      )}
+    </section>
   );
 }
