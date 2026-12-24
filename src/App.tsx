@@ -4,6 +4,8 @@ import { api } from "./api";
 import { LineChart, type ChartSeries } from "./charts";
 import { TrackMap } from "./TrackMap";
 import { AnalysisTab } from "./AnalysisTab";
+import { PredictionTab } from "./PredictionTab";
+import { DriveMode } from "./DriveMode";
 import { MOMENTS } from "./moments";
 import {
   STR,
@@ -28,7 +30,7 @@ function RefreshStatusLine(props: {
   mutation?: { isPending?: boolean };
   className?: string;
   locale?: string;
-  text?: { refreshing?: string; updated?: string; lastUpdated?: string };
+  text?: { refreshing?: string; updated?: string; lastUpdated?: string; failed?: string; slow?: string };
 }) {
   const time = props.status?.lastSuccessAt
     ? new Date(props.status.lastSuccessAt).toLocaleString(props.locale === "my" ? "my-MM" : "en-GB")
@@ -42,12 +44,22 @@ function RefreshStatusLine(props: {
   return <p className={props.className}>{label}</p>;
 }
 
-type Tab = "race" | "track" | "analysis" | "compare" | "season" | "moments";
+type Tab = "race" | "track" | "analysis" | "prediction" | "drive" | "compare" | "season" | "moments";
 const CURRENT_YEAR = 2026;
 const SEASONS = Array.from({ length: CURRENT_YEAR - 1950 + 1 }, (_, i) => CURRENT_YEAR - i);
 
 export function App() {
-  const [lang, setLang] = useState<Lang>("en");
+  const [lang, setLangState] = useState<Lang>(() => {
+    try {
+      return window.localStorage.getItem("f1-lang") === "my" ? "my" : "en";
+    } catch {
+      return "en";
+    }
+  });
+  const setLang = (next: Lang) => {
+    setLangState(next);
+    try { window.localStorage.setItem("f1-lang", next); } catch { /* ignore */ }
+  };
   const t: Strings = STR[lang];
   const [tab, setTab] = useState<Tab>("track");
   const [seasonSel, setSeasonSel] = useState<number | null>(null);
@@ -138,6 +150,8 @@ export function App() {
     { id: "track", label: `${t.tabTrack}${lang === "my" ? " / Track map" : ""}` },
     { id: "race", label: t.tabRace },
     { id: "analysis", label: t.tabAnalysis },
+    { id: "prediction", label: t.tabPrediction },
+    { id: "drive", label: t.tabDrive },
     { id: "compare", label: t.tabCompare },
     { id: "season", label: t.tabSeason },
     { id: "moments", label: t.tabMoments },
@@ -146,22 +160,24 @@ export function App() {
   return (
     <div className="min-h-screen" style={{ background: "var(--bg)", color: "var(--text)" }}>
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
-      <main className="mx-auto w-full max-w-5xl px-4 pb-16 sm:px-6">
+      <main className="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6">
         {/* Masthead */}
-        <header className="pt-6">
+        <div className="checker" aria-hidden="true" />
+        <header className="pt-4">
           <div className="flex items-start justify-between gap-4">
             <div>
               <div className="eyebrow">{t.eyebrow}</div>
-              <h1 className="serif text-3xl font-bold leading-tight">{t.title}</h1>
+              <h1 className="serif whitespace-nowrap text-[27px] font-bold leading-none tracking-wide sm:text-3xl">{t.title}<span style={{ color: "var(--accent)" }}>.</span></h1>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                className="text-link"
+                className="text-link whitespace-nowrap"
+                style={{ lineHeight: 1.9 }}
                 aria-label={lang === "my" ? "Switch to English" : "မြန်မာဘာသာ ပြောင်းရန်"}
                 onClick={() => setLang(lang === "my" ? "en" : "my")}
               >
-                {lang === "my" ? "EN" : "မြန်မာ"}
+                {lang === "my" ? "ENGLISH" : "မြန်မာ"}
               </button>
               <button
                 type="button"
@@ -229,22 +245,6 @@ export function App() {
           />
         </header>
 
-        {/* Tabs — always visible, even while race data is loading */}
-        <nav className="rule mt-4 flex flex-wrap gap-x-5 gap-y-0" role="tablist" aria-label="Sections">
-          {tabs.map((tb) => (
-            <button
-              key={tb.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === tb.id}
-              className="text-tab"
-              onClick={() => setTab(tb.id)}
-            >
-              {tb.label}
-            </button>
-          ))}
-        </nav>
-
         {(latest.isPending || seasonQ.isPending || raceQ.isPending) && !race && (
           <p className="py-16 text-center text-[var(--dim)]">{t.loading}</p>
         )}
@@ -268,7 +268,7 @@ export function App() {
         {race && (
           <>
             {/* Race headline + key figures */}
-            <section className="rule-strong mt-5 pt-4">
+            <section className="rule-strong mt-5 px-3 pt-4 pb-2" style={{ background: "var(--panel)" }}>
               <h2 className="serif text-2xl font-bold leading-snug">
                 {race.race.season} {race.race.raceName}
               </h2>
@@ -299,6 +299,22 @@ export function App() {
               </dl>
             </section>
 
+            {/* Tabs */}
+            <nav className="tabbar mt-3" role="tablist" aria-label="Sections">
+              {tabs.map((tb) => (
+                <button
+                  key={tb.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === tb.id}
+                  className="text-tab"
+                  onClick={() => setTab(tb.id)}
+                >
+                  {tb.label}
+                </button>
+              ))}
+            </nav>
+
             <div className="pt-6">
               {tab === "race" && (
                 <RaceTab
@@ -315,6 +331,8 @@ export function App() {
                 <TrackMap race={race} series={series} t={t} soundOn={soundOn} onSoundChange={setSoundOn} favouriteId={favouriteId} />
               )}
               {tab === "analysis" && <AnalysisTab race={race} series={series} lang={lang} />}
+              {tab === "prediction" && <PredictionTab lang={lang} />}
+              {tab === "drive" && <DriveMode race={race} lang={lang} />}
               {tab === "compare" && <CompareTab race={race} series={series} t={t} />}
               {tab === "moments" && (
                 <MomentsTab
@@ -1064,7 +1082,7 @@ function GainLoss({ race, t }: { race: RaceData; t: Strings }) {
                 style={{
                   left: delta !== null && delta < 0 ? `${50 - (Math.abs(delta) / maxAbs) * 50}%` : "50%",
                   width: delta === null ? 0 : `${(Math.abs(delta) / maxAbs) * 50}%`,
-                  background: delta !== null && delta < 0 ? "var(--clay)" : "var(--accent)",
+                  background: delta !== null && delta < 0 ? "var(--clay)" : "var(--good)",
                   opacity: 0.85,
                 }}
               />

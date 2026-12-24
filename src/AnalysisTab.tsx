@@ -453,7 +453,7 @@ export function AnalysisTab({
                         </td>
                         <td
                           className={`${tdRCls} font-bold`}
-                          style={{ color: e.swing >= 0 ? "var(--accent)" : "var(--clay)" }}
+                          style={{ color: e.swing >= 0 ? "var(--good)" : "var(--clay)" }}
                         >
                           {e.swing >= 0 ? "+" : "−"}
                           {Math.abs(e.swing).toFixed(2)}s

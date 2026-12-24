@@ -630,5 +630,5 @@ export const api = {
   },
 };
 
-export type ApiResponse<T, K extends keyof T> = Awaited<ReturnType<T[K]>>;
-export type ApiRequest<T, K extends keyof T> = Parameters<T[K]>[0];
+export type ApiResponse<T, K extends keyof T> = T[K] extends (...args: never[]) => unknown ? Awaited<ReturnType<T[K]>> : never;
+export type ApiRequest<T, K extends keyof T> = T[K] extends (...args: never[]) => unknown ? Parameters<T[K]>[0] : never;

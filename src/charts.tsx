@@ -33,7 +33,7 @@ export function exportSvgPng(svg: SVGSVGElement, name: string): void {
   clone.setAttribute("width", String(w));
   clone.setAttribute("height", String(h));
   const bg =
-    getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || "#f6f4ef";
+    getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || "#0e0e12";
   const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   rect.setAttribute("x", String(vb[0] ?? 0));
   rect.setAttribute("y", String(vb[1] ?? 0));

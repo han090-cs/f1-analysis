@@ -492,8 +492,9 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId 
             role="img"
             aria-label={`${race.race.circuitName} track map replay`}
           >
-            <path d={geom.path} fill="none" stroke="var(--dim)" strokeOpacity={0.45} strokeWidth={26} strokeLinejoin="round" />
-            <path d={geom.path} fill="none" stroke="var(--surface)" strokeWidth={18} strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="#e8e4da" strokeWidth={26} strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="#c8102e" strokeWidth={26} strokeDasharray="16 16" strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="#26262e" strokeWidth={19} strokeLinejoin="round" />
             <path d={geom.path} fill="none" stroke="var(--border)" strokeWidth={2} strokeDasharray="10 14" />
             {/* Approximate pit lane beside the start/finish straight */}
             <polyline
@@ -636,7 +637,7 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId 
                     className="block h-full"
                     style={{
                       width: `${Math.round(drive.throttle * 100)}%`,
-                      background: drive.throttle < 0.3 ? "var(--clay)" : "var(--accent)",
+                      background: drive.throttle < 0.3 ? "var(--clay)" : "var(--good)",
                     }}
                   />
                 </span>
