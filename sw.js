@@ -3,7 +3,7 @@
 // runtime-cached on first use) so the app opens offline after one visit;
 // network-first for API/data so race data stays fresh when online.
 // Bump CACHE on every release so old chunks are dropped on activate.
-const CACHE = "f1-analysis-v2";
+const CACHE = "f1-analysis-v3";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) =>

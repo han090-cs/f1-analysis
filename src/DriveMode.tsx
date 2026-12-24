@@ -6,6 +6,7 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { CIRCUITS } from "./circuits-data";
 import { EngineSound, gearAndRpm } from "./audio";
 import { CIRCUIT_OUTLINE, type Lang, type RaceData } from "./lib";
+import type { Quality, TimeOfDay } from "./Drive3D";
 // Three.js 3D view is a lazy chunk — only loaded when 3D is switched on.
 const Drive3D = lazy(() => import("./Drive3D").then((m) => ({ default: m.Drive3D })));
 
@@ -66,6 +67,51 @@ const D = {
     view3d: "3D view",
     view3dNote: "3D chase camera (Three.js) on the same arcade physics and real circuit outline. Same controls: WASD/arrows, touch pedals, gamepad.",
     rival: "Rival ghost",
+    freeDrive: "Free drive",
+    raceWeekend: "Race Weekend",
+    weekendNote: "Full arcade Race Weekend: qualifying against 19 AI, grid, formation lap, 5-light start, live timing tower, pit stops with compound change, yellow / safety-car / red flags, track-limits penalties, DRS rules, podium and career points. Arcade simulation — not real F1 data or physics.",
+    difficulty: "Difficulty",
+    easy: "Easy", medium: "Medium", hard: "Hard",
+    raceLaps: "Race laps",
+    startQualifying: "Start qualifying",
+    endQualifying: "End qualifying — set grid",
+    qualifying: "Qualifying",
+    qualiHint: "Set a flying lap, then end qualifying. No lap = back of the grid.",
+    formationLap: "Formation lap",
+    startFormation: "Go to grid — formation lap",
+    formGrid: "Form grid — start lights",
+    lightsOut: "Lights out!",
+    jumpStart: "Jump start +5s",
+    position: "Pos",
+    pitStop: "Pit stop",
+    pitQueue: "Pit queued — stops at pit entry before S/F",
+    pitNow: "In the pits…",
+    compound: "Tyre",
+    soft: "Soft", hardTyre: "Hard", wet: "Wet",
+    fullscreen: "Fullscreen",
+    exitFullscreen: "Exit fullscreen",
+    rotateHint: "Rotate for the best view — portrait is playable",
+    timeOfDay: "Time",
+    day: "Day", sunset: "Sunset", night: "Night",
+    quality: "Quality",
+    auto: "Auto", high: "High", low: "Low",
+    careerPoints: "Career points",
+    podium: "Podium",
+    classification: "Classification",
+    points: "pts",
+    penalty: "Penalty",
+    warnings: "Track limits",
+    radio: "Engineer",
+    ghostDelta: "Ghost Δ",
+    flagYellow: "YELLOW FLAG",
+    flagSafety: "SAFETY CAR",
+    flagRed: "RED FLAG",
+    flagGreen: "GREEN FLAG",
+    raceFinished: "Chequered flag",
+    newWeekend: "New Race Weekend",
+    gap: "Gap",
+    driver: "Driver",
+    you: "YOU",
   },
   my: {
     title: "မောင်းရန် (Drive)",
@@ -123,6 +169,51 @@ const D = {
     view3d: "3D view",
     view3dNote: "3D chase camera (Three.js) — arcade physics နှင့် circuit outline အစစ်ပေါ်မှာပဲ။ Control အတူတူ: WASD/arrows၊ touch pedal၊ gamepad။",
     rival: "ပြိုင်ဘက် ghost",
+    freeDrive: "Free drive",
+    raceWeekend: "Race Weekend",
+    weekendNote: "Arcade Race Weekend အပြည့်: AI 19 စီးနဲ့ qualifying၊ grid၊ formation lap၊ မီး ၅ လုံး start၊ live timing tower၊ compound ပြောင်း pit stop၊ yellow / safety-car / red flag၊ track-limits penalty၊ DRS စည်းမျဉ်း၊ podium နှင့် career points။ Arcade simulation ဖြစ်သည် — F1 data/physics အစစ် မဟုတ်ပါ။",
+    difficulty: "အခက်အခဲ",
+    easy: "လွယ်", medium: "အလယ်", hard: "ခက်",
+    raceLaps: "Race lap အရေအတွက်",
+    startQualifying: "Qualifying စရန်",
+    endQualifying: "Qualifying ပြီးဆုံး — grid သတ်မှတ်",
+    qualifying: "Qualifying",
+    qualiHint: "Flying lap တစ်ပတ် မောင်းပြီးမှ qualifying အဆုံးသတ်ပါ။ Lap မရှိရင် grid နောက်ဆုံးက စရမည်။",
+    formationLap: "Formation lap",
+    startFormation: "Grid သို့ သွား — formation lap",
+    formGrid: "Grid ပြန်စီ — start lights",
+    lightsOut: "မီးပိတ်ပြီ — စမောင်း!",
+    jumpStart: "Jump start +5s",
+    position: "အဆင့်",
+    pitStop: "Pit stop",
+    pitQueue: "Pit တန်းစီထားပြီ — S/F မတိုင်ခင် pit entry မှာ ရပ်မည်",
+    pitNow: "Pit ထဲမှာ…",
+    compound: "Tyre",
+    soft: "Soft", hardTyre: "Hard", wet: "Wet",
+    fullscreen: "Fullscreen",
+    exitFullscreen: "Fullscreen ထွက်",
+    rotateHint: "အကောင်းဆုံး မြင်ရရန် ဖုန်းကို လှည့်ပါ — portrait နဲ့လည်း မောင်းနိုင်သည်",
+    timeOfDay: "အချိန်",
+    day: "နေ့", sunset: "နေဝင်", night: "ည",
+    quality: "Quality",
+    auto: "Auto", high: "High", low: "Low",
+    careerPoints: "Career points",
+    podium: "Podium",
+    classification: "အဆင့်သတ်မှတ်ချက်",
+    points: "pts",
+    penalty: "Penalty",
+    warnings: "Track limits",
+    radio: "Engineer",
+    ghostDelta: "Ghost Δ",
+    flagYellow: "YELLOW FLAG",
+    flagSafety: "SAFETY CAR",
+    flagRed: "RED FLAG",
+    flagGreen: "GREEN FLAG",
+    raceFinished: "Chequered flag — ပြီးပြီ",
+    newWeekend: "Race Weekend အသစ်",
+    gap: "Gap",
+    driver: "Driver",
+    you: "YOU",
   },
 } as const;
 
@@ -145,8 +236,30 @@ const DEFAULT_CAR: CarDesign = {
 };
 const SWATCHES = ["#e10600", "#3671c6", "#27a79c", "#f47600", "#ffd12e", "#229971", "#f2f0ea", "#16161d", "#7a1fa2", "#e87ab0"];
 
+export type Compound = "soft" | "medium" | "hard" | "wet";
+const COMPOUND_COLOR: Record<Compound, string> = { soft: "#e10600", medium: "#ffd12e", hard: "#f2f0ea", wet: "#3671c6" };
+const COMPOUND_LETTER: Record<Compound, string> = { soft: "S", medium: "M", hard: "H", wet: "W" };
+const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
+type Phase = "idle" | "qualifying" | "grid" | "formation" | "lights" | "race" | "finished";
+type Flag = "green" | "yellow" | "safety" | "red";
+interface AiCar {
+  arc: number; speed: number; skill: number; lane: number; code: string; color: string;
+  dist: number; compound: Compound; pitTimer: number; pitLap: number; pitted: boolean; grid: number;
+}
+// 19 arcade AI opponents (codes/colours are generic labels, pace is simulated)
+const AI_ROSTER: [string, string, number][] = [
+  ["VER", "#3671c6", 0.998], ["NOR", "#f47600", 0.992], ["LEC", "#c8102e", 0.988],
+  ["PIA", "#f47600", 0.984], ["RUS", "#27a79c", 0.980], ["HAM", "#c8102e", 0.976],
+  ["ANT", "#27a79c", 0.970], ["ALO", "#229971", 0.964], ["SAI", "#64c4ff", 0.960],
+  ["ALB", "#64c4ff", 0.954], ["GAS", "#2293d1", 0.948], ["OCO", "#b6babd", 0.942],
+  ["STR", "#229971", 0.938], ["TSU", "#6692ff", 0.934], ["HAD", "#6692ff", 0.930],
+  ["HUL", "#52e252", 0.926], ["BOR", "#52e252", 0.920], ["LAW", "#6692ff", 0.914],
+  ["BEA", "#b6babd", 0.908],
+];
+const DIFF_MULT = { easy: 0.94, medium: 0.985, hard: 1.015 } as const;
+
 /** Own-drawn top-down F1 car. Local coords: x forward, metres, origin centre. */
-export function CarShape({ design }: { design: CarDesign }) {
+export function CarShape({ design, steer = 0, braking = false, drsOpen = false, compound }: { design: CarDesign; steer?: number; braking?: boolean; drsOpen?: boolean; compound?: Compound }) {
   const { body, stripe, wing, wingStyle, number } = design;
   const tyre = "#111114";
   const carbon = "#23232b";
@@ -159,9 +272,20 @@ export function CarShape({ design }: { design: CarDesign }) {
       {/* rear tyres */}
       <rect x={-2.45} y={-1.02} width={0.72} height={0.46} rx={0.1} fill={tyre} />
       <rect x={-2.45} y={0.56} width={0.72} height={0.46} rx={0.1} fill={tyre} />
-      {/* front tyres */}
-      <rect x={1.55} y={-1.0} width={0.66} height={0.42} rx={0.1} fill={tyre} />
-      <rect x={1.55} y={0.58} width={0.66} height={0.42} rx={0.1} fill={tyre} />
+      {/* front tyres (steer with input) + compound rings + brake glow */}
+      {[-0.79, 0.79].map((wy) => (
+        <g key={wy} transform={`translate(1.88 ${wy}) rotate(${steer * 24})`}>
+          <rect x={-0.33} y={-0.21} width={0.66} height={0.42} rx={0.1} fill={tyre} />
+          <circle r={0.15} fill="none" stroke={compound ? COMPOUND_COLOR[compound] : "#3a3a44"} strokeWidth={0.06} />
+          {braking && <circle r={0.1} fill="#ff4400" opacity={0.85} />}
+        </g>
+      ))}
+      {[-0.79, 0.79].map((wy) => (
+        <g key={`r${wy}`} transform={`translate(-2.09 ${wy})`}>
+          <circle r={0.16} fill="none" stroke={compound ? COMPOUND_COLOR[compound] : "#3a3a44"} strokeWidth={0.06} />
+          {braking && <circle r={0.1} fill="#ff4400" opacity={0.85} />}
+        </g>
+      ))}
       {/* sidepods */}
       <path d="M -1.7 -0.78 L 0.55 -0.78 L 1.05 -0.42 L 0.7 -0.3 L -1.5 -0.3 Z" fill={body} />
       <path d="M -1.7 0.78 L 0.55 0.78 L 1.05 0.42 L 0.7 0.3 L -1.5 0.3 Z" fill={body} />
@@ -180,8 +304,9 @@ export function CarShape({ design }: { design: CarDesign }) {
       {/* front wing */}
       <rect x={2.45} y={-1.0} width={0.38} height={2.0} rx={0.06} fill={wing} />
       <rect x={2.45} y={-1.0} width={0.14} height={2.0} fill={stripe} opacity={0.85} />
-      {/* rear wing */}
+      {/* rear wing + DRS flap */}
       <rect x={-2.85} y={-rearWingW} width={rearWingDepth} height={rearWingW * 2} rx={0.05} fill={wing} />
+      <rect x={drsOpen ? -3.05 : -2.92} y={-rearWingW * 0.92} width={0.1} height={rearWingW * 1.84} fill={drsOpen ? "#2fbf71" : stripe} opacity={0.9} />
       <rect x={-2.85} y={-rearWingW} width={0.13} height={rearWingW * 2} fill={stripe} opacity={0.85} />
       <rect x={-2.5} y={-0.07} width={0.35} height={0.14} fill={carbon} />
       {/* number */}
@@ -318,7 +443,7 @@ interface CarState {
   lapStart: number | null; sectorStart: number | null; sector: number;
   lastLap: number | null; bestLap: number | null;
   sectors: (number | null)[]; lapCount: number;
-  tyreWear: number; fuel: number; drsOpen: boolean;
+  tyreWear: number; fuel: number; drsOpen: boolean; compound: Compound;
 }
 
 export interface LapSample { t: number; x: number; y: number; h: number }
@@ -388,7 +513,64 @@ export function DriveMode({
   const [rainOn, setRainOn] = useState(false);
   const optsRef = useRef({ opponents: true, ghost: true, rain: false });
   optsRef.current = { opponents: opponentsOn, ghost: ghostOn, rain: rainOn };
-  const aiRef = useRef<{ arc: number; speed: number; skill: number; lane: number; code: string; color: string }[]>([]);
+  const aiRef = useRef<AiCar[]>([]);
+  // --- Race Weekend + graphics + fullscreen state ---
+  const [mode, setMode] = useState<"free" | "weekend">("free");
+  const [phase, setPhaseState] = useState<Phase>("idle");
+  const [difficulty, setDifficulty] = useState<keyof typeof DIFF_MULT>("medium");
+  const [raceLaps, setRaceLaps] = useState(5);
+  const [timeOfDay, setTimeOfDay] = useState<TimeOfDay>("day");
+  const [quality, setQuality] = useState<Quality>("auto");
+  const [lights, setLights] = useState(0);
+  const [flag, setFlagState] = useState<Flag>("green");
+  const [radio, setRadio] = useState<string>("");
+  const [quali, setQuali] = useState<{ code: string; color: string; time: number | null }[]>([]);
+  const [classification, setClassification] = useState<{ code: string; color: string; gap: string; points: number }[]>([]);
+  const [careerPoints, setCareerPoints] = useState<number>(() => {
+    try { return Number(window.localStorage.getItem("f1-career-points") ?? 0) || 0; } catch { return 0; }
+  });
+  const [pitQueued, setPitQueued] = useState<Compound | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [portrait, setPortrait] = useState(false);
+  const immersiveRef = useRef<HTMLDivElement>(null);
+  const brakingRef = useRef(false);
+  const throttleRef = useRef(false);
+  const skidRef = useRef<{ x1: number; y1: number; x2: number; y2: number }[]>([]);
+  const weekendRef = useRef({
+    mode: "free" as "free" | "weekend", phase: "idle" as Phase, difficulty: "medium" as keyof typeof DIFF_MULT,
+    raceLaps: 5, playerDist: 0, prevArc: 0.992, penalties: 0, warnings: 0, warnCooldown: 0,
+    flag: "green" as Flag, flagUntil: 0, nextFlagAt: Infinity, raceStart: 0, jumpStart: false,
+    pitTimer: 0, pitQueued: null as Compound | null, finished: false, gridOrder: [] as string[],
+    onFormationDone: null as null | (() => void), offTrackPrev: false, qualiBest: null as number | null,
+  });
+  weekendRef.current.mode = mode;
+  weekendRef.current.difficulty = difficulty;
+  weekendRef.current.raceLaps = raceLaps;
+  const setPhase = (ph: Phase) => { weekendRef.current.phase = ph; setPhaseState(ph); };
+  const setFlag = (f: Flag) => { weekendRef.current.flag = f; setFlagState(f); };
+  const pushRadio = (en: string, my: string) => setRadio(lang === "my" ? my : en);
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onFs);
+    const mq = window.matchMedia("(orientation: portrait) and (pointer: coarse)");
+    const onMq = () => setPortrait(mq.matches);
+    onMq();
+    mq.addEventListener?.("change", onMq);
+    return () => { document.removeEventListener("fullscreenchange", onFs); mq.removeEventListener?.("change", onMq); };
+  }, []);
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+        try { (screen.orientation as ScreenOrientation & { unlock?: () => void }).unlock?.(); } catch { /* noop */ }
+      } else if (immersiveRef.current) {
+        await immersiveRef.current.requestFullscreen();
+        try {
+          await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape");
+        } catch { /* landscape lock unsupported (iOS/desktop) — 100dvh fallback still applies */ }
+      }
+    } catch { /* fullscreen unsupported — in-page view remains playable */ }
+  };
   const ghostRef = useRef<{ samples: { t: number; x: number; y: number; h: number }[]; best: number } | null>(null);
   const lapSamplesRef = useRef<{ t: number; x: number; y: number; h: number }[]>([]);
   const [zoomW, setZoomW] = useState(210);
@@ -407,7 +589,7 @@ export function DriveMode({
       arc, nearest: Math.floor(arc * SAMPLES) % SAMPLES, offTrack: false,
       lapStart: null, sectorStart: null, sector: 0,
       lastLap: null, bestLap: null, sectors: [null, null, null], lapCount: 0,
-      tyreWear: 0, fuel: 100, drsOpen: false,
+      tyreWear: 0, fuel: 100, drsOpen: false, compound: rainOn ? "wet" : "medium",
     };
   };
   if (geom && (!carRef.current || (carRef.current as CarState & { _g?: string })._g !== outlineId)) {
@@ -475,8 +657,45 @@ export function DriveMode({
             inp.analogSteer = 0; inp.analogThrottle = 0; inp.analogBrake = 0; inp.padLeft = false; inp.padRight = false;
           }
         } catch { /* gamepad unavailable */ }
-        const throttleIn = inp.throttle || inp.analogThrottle > 0.08;
-        const brakeIn = inp.brake || inp.analogBrake > 0.08;
+        let throttleIn = inp.throttle || inp.analogThrottle > 0.08;
+        let brakeIn = inp.brake || inp.analogBrake > 0.08;
+        const wk = weekendRef.current;
+        const inWeekend = wk.mode === "weekend";
+        // Jump start: throttle before lights out
+        if (inWeekend && wk.phase === "lights" && throttleIn && !wk.jumpStart) {
+          wk.jumpStart = true;
+          wk.penalties += 5;
+          pushRadio("Jump start! 5 second penalty.", "Jump start! ၅ စက္ကန့် penalty ရပြီ။");
+        }
+        const held = inWeekend && (wk.phase === "lights" || wk.phase === "grid" || wk.flag === "red" || wk.pitTimer > 0);
+        if (held) { throttleIn = false; brakeIn = Math.hypot(car.vx, car.vy) > 0.6; if (!brakeIn) { car.vx = 0; car.vy = 0; } }
+        brakingRef.current = brakeIn;
+        throttleRef.current = throttleIn;
+        if (wk.pitTimer > 0) {
+          wk.pitTimer -= dt;
+          if (wk.pitTimer <= 0) pushRadio("Pit stop complete — go, go, go!", "Pit stop ပြီးပြီ — သွား သွား သွား!");
+        }
+        // Flag events during the race
+        if (inWeekend && wk.phase === "race" && !wk.finished) {
+          const raceT = nowRef.current - wk.raceStart;
+          if (wk.flag !== "green" && nowRef.current > wk.flagUntil) {
+            setFlag("green");
+            wk.nextFlagAt = raceT + 50 + Math.random() * 60;
+            pushRadio("Green flag — racing again.", "Green flag — ပြန်ပြိုင်လို့ရပြီ။");
+          } else if (wk.flag === "green" && raceT > wk.nextFlagAt) {
+            const roll = Math.random();
+            if (roll < 0.45) {
+              setFlag("yellow"); wk.flagUntil = nowRef.current + 12;
+              pushRadio(`Yellow flag sector ${car.sector + 1} — no overtaking, DRS off.`, `Sector ${car.sector + 1} yellow flag — ကျော်မတက်နဲ့၊ DRS ပိတ်ထား။`);
+            } else if (roll < 0.85) {
+              setFlag("safety"); wk.flagUntil = nowRef.current + 22;
+              pushRadio("Safety car deployed — bunch up, DRS off.", "Safety car ထွက်လာပြီ — အနီးကပ်လိုက်၊ DRS ပိတ်။");
+            } else {
+              setFlag("red"); wk.flagUntil = nowRef.current + 9;
+              pushRadio("Red flag — session stopped, hold position.", "Red flag — ရပ်ထား၊ နေရာမပြောင်းနဲ့။");
+            }
+          }
+        }
         const rain = optsRef.current.rain;
         const speed = Math.hypot(car.vx, car.vy);
         const fx = Math.cos(car.heading);
@@ -494,11 +713,19 @@ export function DriveMode({
         // Grip: kill lateral velocity (less grip off track / at speed)
         let fwd = car.vx * nfx + car.vy * nfy;
         let lat = -car.vx * nfy + car.vy * nfx;
-        const grip = (car.offTrack ? 3.2 : 7.5) * (rain ? 0.45 : 1) * (1 - car.tyreWear * 0.004);
+        const compoundGrip = car.compound === "soft" ? 1.08 : car.compound === "hard" ? 0.94 : car.compound === "wet" ? (rain ? 1.15 : 0.8) : 1;
+        const grip = (car.offTrack ? 3.2 : 7.5) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * (1 - car.tyreWear * 0.004);
         lat *= Math.exp(-grip * dt);
         // Longitudinal forces
         const inDrs = geom.drsZone[car.nearest] ?? false;
-        car.drsOpen = inDrs && throttleIn && !rain && fwd > 40;
+        // Race Weekend DRS rules: race only, from lap 2, within ~1s of the
+        // car ahead, green flag only. Free drive keeps the simple rule.
+        let drsAllowed = true;
+        if (inWeekend) {
+          const ahead = aiRef.current.filter((a) => a.dist > wk.playerDist).sort((a, b) => a.dist - b.dist)[0];
+          drsAllowed = wk.phase === "race" && car.lapCount >= 1 && wk.flag === "green" && Boolean(ahead) && (ahead!.dist - wk.playerDist) < 58;
+        }
+        car.drsOpen = inDrs && throttleIn && !rain && fwd > 40 && drsAllowed;
         const topSpeed = car.offTrack ? 30 : (rain ? 74 : 92) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05;
         const fuelFactor = car.fuel <= 0 ? 0.25 : 1 + (100 - car.fuel) * 0.0012;
         if (throttleIn) fwd += 16 * fuelFactor * Math.max(inp.analogThrottle, inp.throttle ? 1 : 0) * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
@@ -516,28 +743,49 @@ export function DriveMode({
         car.y += car.vy * dt;
         // Tyre wear + fuel burn (arcade model)
         const load = Math.abs(fwd) / 90;
-        car.tyreWear = Math.min(100, car.tyreWear + dt * (0.12 + load * 0.35 + Math.abs(car.steer) * load * 0.8 + (car.offTrack ? 0.6 : 0)) * (rain ? 0.6 : 1));
+        const wearRate = car.compound === "soft" ? 1.55 : car.compound === "hard" ? 0.55 : car.compound === "wet" ? (rain ? 0.8 : 1.9) : 1;
+        car.tyreWear = Math.min(100, car.tyreWear + dt * (0.12 + load * 0.35 + Math.abs(car.steer) * load * 0.8 + (car.offTrack ? 0.6 : 0)) * (rain ? 0.6 : 1) * wearRate);
         if (throttleIn) car.fuel = Math.max(0, car.fuel - dt * (0.10 + load * 0.22));
         // Ghost recording for the current lap
         if (car.lapStart !== null) {
           lapSamplesRef.current.push({ t: nowRef.current - car.lapStart, x: car.x, y: car.y, h: car.heading });
         }
         // AI opponents advance along the centreline pace profile
-        if (optsRef.current.opponents) {
+        if (optsRef.current.opponents || inWeekend) {
           if (aiRef.current.length === 0) {
-            const defs: [string, string, number][] = [
-              ["VER", "#3671c6", 0.995], ["NOR", "#f47600", 0.985], ["LEC", "#c8102e", 0.975],
-              ["RUS", "#27a79c", 0.965], ["HAM", "#c8102e", 0.955], ["PIA", "#f47600", 0.945],
-            ];
-            aiRef.current = defs.map(([code, color, skill], i) => ({
+            aiRef.current = AI_ROSTER.slice(0, 6).map(([code, color, skill], i) => ({
               arc: 0.03 + i * 0.055, speed: 30, skill, lane: (i % 2 === 0 ? -1 : 1) * 2.6, code, color,
+              dist: (0.03 + i * 0.055) * geom.total, compound: "medium" as Compound, pitTimer: 0, pitLap: 3, pitted: false, grid: i + 1,
             }));
           }
+          const diffMult = DIFF_MULT[wk.difficulty];
           for (const ai of aiRef.current) {
-            const idx = Math.floor(ai.arc * SAMPLES) % SAMPLES;
-            const target = (geom.aiSpeed[idx] ?? 60) * ai.skill * (rain ? 0.82 : 1);
-            ai.speed += Math.max(-22 * dt, Math.min(13 * dt, target - ai.speed));
-            ai.arc = (ai.arc + (ai.speed * dt) / geom.total) % 1;
+            const idx = Math.floor((((ai.arc % 1) + 1) % 1) * SAMPLES) % SAMPLES;
+            let target = (geom.aiSpeed[idx] ?? 60) * ai.skill * (inWeekend ? diffMult : 1) * (rain ? (ai.compound === "wet" ? 0.9 : 0.8) : 1);
+            if (inWeekend && wk.phase === "formation") target = Math.min(target, 30);
+            if (inWeekend && (wk.phase === "lights" || wk.phase === "grid" || wk.flag === "red")) target = 0;
+            if (inWeekend && wk.flag === "safety") target = Math.min(target, 33);
+            if (inWeekend && wk.flag === "yellow") target *= 0.82;
+            // AI pit stop: once, on its scheduled lap, compound change
+            if (inWeekend && wk.phase === "race" && !ai.pitted && ai.pitTimer <= 0 && ai.dist > ai.pitLap * geom.total && wk.raceLaps >= 3) {
+              ai.pitTimer = 2.6 + Math.random() * 1.4;
+              ai.pitted = true;
+              ai.compound = ai.compound === "soft" ? "hard" : "soft";
+              if (rain) ai.compound = "wet";
+            }
+            if (ai.pitTimer > 0) {
+              ai.pitTimer -= dt;
+              target = 0;
+              ai.lane += (-13.5 - ai.lane) * Math.min(1, dt * 2);
+            } else if (inWeekend && wk.phase === "race") {
+              const raceLane = (ai.grid % 2 === 0 ? 1 : -1) * 2.4;
+              ai.lane += (raceLane - ai.lane) * Math.min(1, dt * 0.7);
+            }
+            const accel = target > ai.speed ? 13 : 24;
+            ai.speed += Math.max(-accel * dt, Math.min(accel * dt, target - ai.speed));
+            if (target === 0 && ai.speed < 0.4) ai.speed = 0;
+            ai.dist += ai.speed * dt;
+            ai.arc = (((ai.dist / geom.total) % 1) + 1) % 1;
           }
         }
         void speed;
@@ -554,6 +802,46 @@ export function DriveMode({
         car.nearest = best;
         car.arc = best / SAMPLES;
         car.offTrack = Math.sqrt(bestD) > ROAD_HALF + 1.2;
+        // Player race distance (continuous metres, grid slots are negative)
+        {
+          let dArc = car.arc - wk.prevArc;
+          if (dArc < -0.5) dArc += 1;
+          if (dArc > 0.5) dArc -= 1;
+          if (Math.abs(dArc) < 0.05) wk.playerDist += dArc * geom.total;
+          wk.prevArc = car.arc;
+        }
+        // Track limits (Race Weekend): off-track at speed = warning, 3 = +5s
+        wk.warnCooldown = Math.max(0, wk.warnCooldown - dt);
+        if (inWeekend && (wk.phase === "race" || wk.phase === "qualifying") && car.offTrack && !wk.offTrackPrev && Math.abs(fwd) > 18 && wk.warnCooldown <= 0) {
+          wk.warnCooldown = 6;
+          if (wk.phase === "qualifying") {
+            pushRadio("Lap deleted — track limits.", "Lap ပယ်ဖျက်ခံရပြီ — track limits။");
+          } else {
+            wk.warnings += 1;
+            if (wk.warnings % 3 === 0) {
+              wk.penalties += 5;
+              pushRadio(`Track limits x${wk.warnings} — 5 second penalty.`, `Track limits ${wk.warnings} ကြိမ် — ၅ စက္ကန့် penalty။`);
+            } else {
+              pushRadio(`Track limits warning ${wk.warnings} — keep it on the road.`, `Track limits သတိပေးချက် ${wk.warnings} — လမ်းပေါ်မှာပဲ မောင်း။`);
+            }
+          }
+        }
+        wk.offTrackPrev = car.offTrack;
+        // Queued pit stop triggers at pit entry (just before S/F)
+        if (inWeekend && wk.phase === "race" && wk.pitQueued && wk.pitTimer <= 0 && car.arc > 0.9) {
+          car.compound = wk.pitQueued;
+          wk.pitQueued = null;
+          setPitQueued(null);
+          wk.pitTimer = 3.0;
+          car.tyreWear = 0;
+          car.fuel = Math.min(100, car.fuel + 45);
+          pushRadio("Box box — pit crew ready, hold still.", "Box box — pit crew အဆင်သင့်၊ ငြိမ်ငြိမ်နေ။");
+        }
+        // Skid marks for the 2D view
+        if (Math.abs(fwd) > 16 && (Math.abs(car.steer) > 0.62 || brakeIn)) {
+          skidRef.current.push({ x1: car.x, y1: car.y, x2: car.x - car.vx * 0.06, y2: car.y - car.vy * 0.06 });
+          if (skidRef.current.length > 260) skidRef.current.splice(0, skidRef.current.length - 260);
+        }
         // Timing: sector + lap crossings (forward only)
         const nowS = nowRef.current;
         const crossed = (mark: number) =>
@@ -561,7 +849,12 @@ export function DriveMode({
           ((prevArc < mark && car.arc >= mark && car.arc - prevArc < 0.5) ||
             (mark === 0 && prevArc > 0.9 && car.arc < 0.1));
         if (crossed(0)) {
-          if (car.lapStart !== null) {
+          // Formation lap complete -> form the grid + start lights
+          if (inWeekend && wk.phase === "formation" && wk.playerDist > geom.total * 0.8) {
+            wk.onFormationDone?.();
+          }
+          const suppressTiming = inWeekend && (wk.phase === "formation" || wk.phase === "lights" || wk.phase === "grid" || wk.phase === "finished");
+          if (!suppressTiming && car.lapStart !== null) {
             const lapTime = nowS - car.lapStart;
             if (lapTime > 20) {
               car.lastLap = lapTime;
@@ -587,10 +880,43 @@ export function DriveMode({
               lapSamplesRef.current = [];
               if (car.sectorStart !== null) car.sectors[2] = nowS - car.sectorStart;
               car.lapCount += 1;
+              if (inWeekend && wk.phase === "qualifying" && (wk.qualiBest === null || lapTime < wk.qualiBest)) {
+                wk.qualiBest = lapTime;
+                pushRadio(`Quali lap ${fmtTime(lapTime)} — end qualifying when ready.`, `Quali lap ${fmtTime(lapTime)} — အဆင်သင့်ဖြစ်ရင် qualifying အဆုံးသတ်။`);
+              }
+              // Race finish: classification + podium + career points
+              if (inWeekend && wk.phase === "race" && !wk.finished && car.lapCount >= wk.raceLaps) {
+                wk.finished = true;
+                const entries = [
+                  { code: "YOU", color: "#e10600", dist: wk.playerDist - wk.penalties * 26 },
+                  ...aiRef.current.map((a) => ({ code: a.code, color: a.color, dist: a.dist })),
+                ].sort((a, b) => b.dist - a.dist);
+                const leaderDist = entries[0]?.dist ?? 0;
+                const rows = entries.map((e, i) => ({
+                  code: e.code, color: e.color,
+                  gap: i === 0 ? "—" : `+${((leaderDist - e.dist) / 42).toFixed(1)}s`,
+                  points: POINTS[i] ?? 0,
+                }));
+                setClassification(rows);
+                const myPos = rows.findIndex((r) => r.code === "YOU") + 1;
+                const earned = POINTS[myPos - 1] ?? 0;
+                setCareerPoints((prev) => {
+                  const next = prev + earned;
+                  try { window.localStorage.setItem("f1-career-points", String(next)); } catch { /* noop */ }
+                  return next;
+                });
+                setPhase("finished");
+                pushRadio(
+                  myPos <= 3 ? `Podium! P${myPos} — brilliant drive.` : `Chequered flag — P${myPos}. Points: ${earned}.`,
+                  myPos <= 3 ? `Podium! P${myPos} — အရမ်းကောင်းတဲ့ မောင်းနှင်မှု။` : `Chequered flag — P${myPos}။ Points: ${earned}။`,
+                );
+              } else if (inWeekend && wk.phase === "race") {
+                pushRadio(`Lap ${car.lapCount + 1} of ${wk.raceLaps} — keep pushing.`, `Lap ${car.lapCount + 1} / ${wk.raceLaps} — ဆက်ဖိမောင်း။`);
+              }
             }
           }
-          car.lapStart = nowS;
-          car.sectorStart = nowS;
+          car.lapStart = suppressTiming ? null : nowS;
+          car.sectorStart = suppressTiming ? null : nowS;
           car.sector = 0;
         } else if (car.lapStart !== null && crossed(1 / 3) && car.sector === 0) {
           if (car.sectorStart !== null) car.sectors[0] = nowS - car.sectorStart;
@@ -619,7 +945,7 @@ export function DriveMode({
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [geom, soundOn, outlineId]);
+  }, [geom, soundOn, outlineId, lang]);
 
   if (!geom || !carRef.current) return <p className="py-8 text-[var(--dim)]">—</p>;
   const car = carRef.current;
@@ -630,7 +956,7 @@ export function DriveMode({
   // Camera
   const fullW = geom.bounds.w;
   const target = followCam
-    ? { cx: car.x, cy: car.y, w: zoomW }
+    ? { cx: car.x + car.vx * 0.45, cy: car.y + car.vy * 0.45, w: zoomW }
     : { cx: geom.bounds.minX + geom.bounds.w / 2, cy: geom.bounds.minY + geom.bounds.h / 2, w: fullW };
   if (!camRef.current) camRef.current = target;
   else {
@@ -658,6 +984,129 @@ export function DriveMode({
     carRef.current = fresh;
     camRef.current = null;
   };
+
+  // --- Race Weekend flow ---
+  const wk = weekendRef.current;
+  const placeOnGrid = (order: string[]) => {
+    wk.gridOrder = order;
+    order.forEach((code, i) => {
+      const row = Math.floor(i / 2);
+      const lane = i % 2 === 0 ? -3.2 : 3.2;
+      const dist = -(18 + row * 16) - (i % 2) * 0.4;
+      const arc = (((dist / geom.total) % 1) + 1) % 1;
+      if (code === "YOU") {
+        const pt = pointAtArc(geom, arc);
+        const nx = -Math.sin(pt.heading);
+        const ny = Math.cos(pt.heading);
+        car.x = pt.x + nx * lane;
+        car.y = pt.y + ny * lane;
+        car.heading = pt.heading;
+        car.vx = 0; car.vy = 0; car.arc = arc; car.nearest = Math.floor(arc * SAMPLES) % SAMPLES;
+        car.lapStart = null; car.sectorStart = null; car.lapCount = 0; car.sectors = [null, null, null];
+        car.tyreWear = 0; car.fuel = 100;
+        car.compound = rainOn ? "wet" : "soft";
+        wk.playerDist = dist;
+        wk.prevArc = arc;
+      } else {
+        const ai = aiRef.current.find((a) => a.code === code);
+        if (ai) {
+          ai.dist = dist; ai.arc = arc; ai.lane = lane; ai.speed = 0; ai.grid = i + 1;
+          ai.pitted = false; ai.pitTimer = 0;
+          ai.pitLap = Math.max(1, Math.floor(raceLaps * (0.35 + Math.random() * 0.3)));
+          ai.compound = rainOn ? "wet" : i % 3 === 0 ? "medium" : "soft";
+        }
+      }
+    });
+    camRef.current = null;
+  };
+  const startQualifying = () => {
+    setMode("weekend");
+    setOpponentsOn(true);
+    setClassification([]);
+    setQuali([]);
+    wk.penalties = 0; wk.warnings = 0; wk.jumpStart = false; wk.finished = false; wk.qualiBest = null;
+    wk.pitTimer = 0; wk.pitQueued = null; setPitQueued(null);
+    setFlag("green");
+    aiRef.current = AI_ROSTER.map(([code, color, skill], i) => ({
+      arc: 0.04 + i * 0.045, speed: 34, skill, lane: (i % 2 === 0 ? -1 : 1) * 2.6, code, color,
+      dist: (0.04 + i * 0.045) * geom.total, compound: rainOn ? "wet" as Compound : "soft" as Compound,
+      pitTimer: 0, pitLap: 3, pitted: false, grid: i + 1,
+    }));
+    const fresh = spawn(geom, 0.992);
+    (fresh as CarState & { _g?: string })._g = outlineId;
+    fresh.compound = rainOn ? "wet" : "soft";
+    carRef.current = fresh;
+    wk.playerDist = -0.008 * geom.total;
+    wk.prevArc = 0.992;
+    camRef.current = null;
+    setPhase("qualifying");
+    pushRadio("Qualifying — out lap, then push for a flying lap.", "Qualifying — out lap ပြီးရင် flying lap အတွက် ဖိမောင်း။");
+  };
+  const endQualifying = () => {
+    const avgSpeed = geom.aiSpeed.reduce((a, b) => a + b, 0) / geom.aiSpeed.length;
+    const baseLap = geom.total / Math.max(20, avgSpeed * 1.72); // calibrated to a driven arcade lap
+    const rows = AI_ROSTER.map(([code, color, skill]) => ({
+      code, color,
+      time: baseLap / (skill * DIFF_MULT[difficulty]) * (0.995 + Math.random() * 0.012),
+    }));
+    rows.push({ code: "YOU", color: design.body, time: wk.qualiBest ?? baseLap * 1.09 });
+    rows.sort((a, b) => a.time - b.time);
+    setQuali(rows);
+    const order = rows.map((r) => r.code);
+    placeOnGrid(order);
+    setPhase("grid");
+    const myPos = order.indexOf("YOU") + 1;
+    pushRadio(`Grid set — you start P${myPos}. Formation lap next.`, `Grid သတ်မှတ်ပြီ — P${myPos} က စရမည်။ Formation lap နောက်တစ်ဆင့်။`);
+  };
+  const startLights = () => {
+    placeOnGrid(wk.gridOrder.length === 20 ? wk.gridOrder : ["YOU", ...AI_ROSTER.map((r) => r[0])]);
+    wk.jumpStart = false;
+    setFlag("green");
+    setPhase("lights");
+    setLights(0);
+    pushRadio("Grid formed — watch the lights.", "Grid စီပြီးပြီ — မီးတွေကို စောင့်ကြည့်။");
+    for (let i = 1; i <= 5; i++) {
+      window.setTimeout(() => { if (wk.phase === "lights") setLights(i); }, i * 750);
+    }
+    window.setTimeout(() => {
+      if (wk.phase !== "lights") return;
+      setLights(0);
+      wk.raceStart = nowRef.current;
+      wk.nextFlagAt = 55 + Math.random() * 70;
+      setPhase("race");
+      pushRadio("Lights out — go go go!", "မီးပိတ်ပြီ — သွား သွား သွား!");
+    }, 5 * 750 + 500 + Math.random() * 1100);
+  };
+  wk.onFormationDone = () => { if (wk.phase === "formation") startLights(); };
+  const startFormation = () => {
+    placeOnGrid(wk.gridOrder.length === 20 ? wk.gridOrder : ["YOU", ...AI_ROSTER.map((r) => r[0])]);
+    setPhase("formation");
+    pushRadio("Formation lap — warm the tyres, then form the grid (or tap Form grid).", "Formation lap — tyre ပူအောင် မောင်း၊ ပြီးရင် grid ပြန်စီ (သို့ Form grid နှိပ်)။");
+  };
+  const queuePit = (compound: Compound) => {
+    if (phase !== "race") return;
+    wk.pitQueued = compound;
+    setPitQueued(compound);
+    pushRadio(`Box this lap for ${compound}s.`, `ဒီ lap မှာ ${compound} tyre အတွက် box ဝင်။`);
+  };
+  const exitWeekend = () => {
+    setMode("free");
+    setPhase("idle");
+    setFlag("green");
+    aiRef.current = [];
+    backToStart();
+  };
+  // Live standings (Race Weekend timing tower)
+  const standings = mode === "weekend" && aiRef.current.length > 0
+    ? [
+        { code: "YOU", color: design.body, dist: wk.playerDist, compound: car.compound, pitted: false },
+        ...aiRef.current.map((a) => ({ code: a.code, color: a.color, dist: a.dist, compound: a.compound, pitted: a.pitted })),
+      ].sort((a, b) => b.dist - a.dist)
+    : [];
+  const myPosition = standings.findIndex((e) => e.code === "YOU") + 1;
+  const ghostDelta = ghostRef.current && currentLap !== null
+    ? currentLap - car.arc * ghostRef.current.best
+    : null;
 
   const padButton = (
     label: string,
@@ -743,6 +1192,107 @@ export function DriveMode({
           </label>
         </div>
 
+        {/* Mode + Race Weekend panel */}
+        <div className="mt-3 border p-3" style={{ borderColor: "var(--border)", background: "var(--panel)" }}>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <span className="flex items-center gap-1" role="group" aria-label="Drive mode">
+              <button type="button" className="driver-toggle" aria-pressed={mode === "free"} onClick={exitWeekend}>{t.freeDrive}</button>
+              <button type="button" className="driver-toggle" aria-pressed={mode === "weekend"} onClick={() => { setMode("weekend"); if (phase === "idle" || phase === "finished") startQualifying(); }}>{t.raceWeekend}</button>
+            </span>
+            <span className="flex items-center gap-1" role="group" aria-label={t.difficulty}>
+              <span className="eyebrow">{t.difficulty}</span>
+              {(["easy", "medium", "hard"] as const).map((d) => (
+                <button key={d} type="button" className="text-link" aria-pressed={difficulty === d} onClick={() => setDifficulty(d)}>{t[d]}</button>
+              ))}
+            </span>
+            <span className="flex items-center gap-1" role="group" aria-label={t.raceLaps}>
+              <span className="eyebrow">{t.raceLaps}</span>
+              {[3, 5, 10].map((l) => (
+                <button key={l} type="button" className="text-link tnum" aria-pressed={raceLaps === l} onClick={() => setRaceLaps(l)}>{l}</button>
+              ))}
+            </span>
+            <span className="flex items-center gap-1" role="group" aria-label={t.timeOfDay}>
+              <span className="eyebrow">{t.timeOfDay}</span>
+              {(["day", "sunset", "night"] as const).map((d) => (
+                <button key={d} type="button" className="text-link" aria-pressed={timeOfDay === d} onClick={() => setTimeOfDay(d)}>{t[d]}</button>
+              ))}
+            </span>
+            <span className="flex items-center gap-1" role="group" aria-label={t.quality}>
+              <span className="eyebrow">{t.quality}</span>
+              {(["auto", "high", "medium", "low"] as const).map((q) => (
+                <button key={q} type="button" className="text-link" aria-pressed={quality === q} onClick={() => setQuality(q)}>{q === "medium" ? "Med" : t[q]}</button>
+              ))}
+            </span>
+            <span className="tnum ml-auto"><span className="eyebrow mr-2">{t.careerPoints}</span><span className="font-bold">{careerPoints}</span></span>
+          </div>
+          {mode === "weekend" && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className="serif text-lg font-bold">
+                {phase === "qualifying" ? t.qualifying : phase === "grid" ? "Grid" : phase === "formation" ? t.formationLap : phase === "lights" ? "…" : phase === "race" ? `${t.lap} ${Math.min(raceLaps, car.lapCount + 1)}/${raceLaps}` : phase === "finished" ? t.raceFinished : t.raceWeekend}
+              </span>
+              {phase === "qualifying" && (
+                <>
+                  <span className="text-sm text-[var(--dim)]">{t.qualiHint} {wk.qualiBest !== null ? `${t.bestLap} ${fmtTime(wk.qualiBest)}` : ""}</span>
+                  <button type="button" className="driver-toggle" aria-pressed="true" onClick={endQualifying}>{t.endQualifying}</button>
+                </>
+              )}
+              {phase === "grid" && <button type="button" className="driver-toggle" aria-pressed="true" onClick={startFormation}>{t.startFormation}</button>}
+              {phase === "formation" && <button type="button" className="driver-toggle" aria-pressed="true" onClick={startLights}>{t.formGrid}</button>}
+              {phase === "race" && (
+                <span className="flex flex-wrap items-center gap-1" role="group" aria-label={t.pitStop}>
+                  <span className="eyebrow">{t.pitStop}</span>
+                  {(["soft", "medium", "hard", "wet"] as const).map((c) => (
+                    <button key={c} type="button" className="text-link font-bold" aria-pressed={pitQueued === c} onClick={() => queuePit(c)}>
+                      <span className="team-bar mr-1 inline-block" style={{ background: COMPOUND_COLOR[c] }} />{c === "hard" ? t.hardTyre : c === "medium" ? t.medium : t[c]}
+                    </button>
+                  ))}
+                  {pitQueued && <span className="text-sm text-[var(--dim)]">{t.pitQueue}</span>}
+                  {wk.pitTimer > 0 && <span className="font-bold" style={{ color: "var(--accent)" }}>{t.pitNow}</span>}
+                </span>
+              )}
+              {(phase === "finished" || phase === "idle") && (
+                <button type="button" className="driver-toggle" aria-pressed="true" onClick={startQualifying}>{phase === "finished" ? t.newWeekend : t.startQualifying}</button>
+              )}
+              {wk.penalties > 0 && <span className="tnum font-bold" style={{ color: "var(--accent)" }}>{t.penalty} +{wk.penalties}s</span>}
+              {wk.warnings > 0 && <span className="tnum text-sm text-[var(--dim)]">{t.warnings} {wk.warnings}</span>}
+            </div>
+          )}
+          <p className="mt-1 text-sm text-[var(--dim)]">{t.weekendNote}</p>
+          {quali.length > 0 && (phase === "grid" || phase === "formation") && (
+            <ol className="tnum mt-2 grid grid-cols-2 gap-x-6 text-sm sm:grid-cols-4">
+              {quali.map((q, i) => (
+                <li key={q.code} className={q.code === "YOU" ? "font-bold" : "text-[var(--dim)]"}>
+                  P{i + 1} <span className="team-bar mx-1 inline-block" style={{ background: q.color }} />{q.code} {q.time !== null ? fmtTime(q.time) : ""}
+                </li>
+              ))}
+            </ol>
+          )}
+          {phase === "finished" && classification.length > 0 && (
+            <div className="mt-3">
+              <h4 className="serif text-xl font-bold">{t.podium}</h4>
+              <div className="mt-1 flex flex-wrap items-end gap-2">
+                {[classification[1], classification[0], classification[2]].map((r, i) => r && (
+                  <div key={r.code} className="border px-4 py-2 text-center" style={{ borderColor: "var(--border)", background: "var(--panel-2)", minHeight: i === 1 ? 92 : 68 }}>
+                    <div className="serif text-2xl font-bold">P{i === 1 ? 1 : i === 0 ? 2 : 3}</div>
+                    <div className="font-bold"><span className="team-bar mr-1 inline-block" style={{ background: r.color }} />{r.code}</div>
+                    <div className="tnum text-sm text-[var(--dim)]">{r.points} {t.points}</div>
+                  </div>
+                ))}
+              </div>
+              <h4 className="serif mt-3 text-lg font-bold">{t.classification}</h4>
+              <ol className="tnum mt-1 grid grid-cols-2 gap-x-6 text-sm sm:grid-cols-4">
+                {classification.map((r, i) => (
+                  <li key={r.code} className={r.code === "YOU" ? "font-bold" : "text-[var(--dim)]"}>
+                    P{i + 1} <span className="team-bar mx-1 inline-block" style={{ background: r.color }} />{r.code} {r.gap} · {r.points}{t.points}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </div>
+
+        {/* Immersive fullscreen wrapper: HUD + viewport + controls */}
+        <div ref={immersiveRef} className="drive-immersive">
         {/* HUD */}
         <div className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 border-y py-2" style={{ borderColor: "var(--border)", background: "var(--panel)" }}>
           <span className="tnum px-2">
@@ -760,21 +1310,30 @@ export function DriveMode({
           <span className="tnum"><span className="eyebrow mr-2">{t.tyreWear}</span><span className="font-bold" style={{ color: car.tyreWear > 70 ? "var(--accent)" : undefined }}>{Math.round(car.tyreWear)}%</span></span>
           <span className="tnum"><span className="eyebrow mr-2">{t.fuel}</span><span className="font-bold" style={{ color: car.fuel < 15 ? "var(--accent)" : undefined }}>{Math.round(car.fuel)}%</span></span>
           <span className="tnum font-bold" style={{ color: car.drsOpen ? "var(--good)" : "var(--faint)" }}>{t.drs}{car.drsOpen ? " OPEN" : ""}</span>
+          <span className="flex items-center gap-1" aria-label="Shift lights">
+            {Array.from({ length: 10 }, (_, i) => {
+              const on = rpm > 6500 + i * 620;
+              return <span key={i} style={{ width: 10, height: 10, borderRadius: "50%", background: on ? (i < 5 ? "#2fbf71" : i < 8 ? "#ffd12e" : "#e10600") : "#2c2c35", display: "inline-block" }} />;
+            })}
+          </span>
+          <span className="tnum"><span className="eyebrow mr-2">{t.compound}</span><span className="font-bold" style={{ color: COMPOUND_COLOR[car.compound] }}>{COMPOUND_LETTER[car.compound]}</span></span>
+          {mode === "weekend" && myPosition > 0 && <span className="tnum"><span className="eyebrow mr-2">{t.position}</span><span className="text-xl font-bold">P{myPosition}</span><span className="text-[var(--dim)]">/20</span></span>}
+          {ghostDelta !== null && <span className="tnum"><span className="eyebrow mr-2">{t.ghostDelta}</span><span className="font-bold" style={{ color: ghostDelta <= 0 ? "var(--good)" : "var(--accent)" }}>{ghostDelta >= 0 ? "+" : ""}{ghostDelta.toFixed(2)}</span></span>}
           <span className="ml-auto px-2 font-bold" style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
             {car.offTrack ? t.offTrack : t.onTrack}
           </span>
         </div>
 
         <div
-          className="relative"
-          style={{ background: rainOn ? "#0c1016" : "#101216", touchAction: "none", overscrollBehavior: "contain" }}
+          className="drive-viewport relative"
+          style={{ background: timeOfDay === "night" ? "#070a12" : timeOfDay === "sunset" ? "#241a26" : rainOn ? "#3d4a55" : "#2c4426", touchAction: "none", overscrollBehavior: "contain" }}
           onTouchMove={(e) => e.preventDefault()}
         >
           {view3d ? (
-            <div style={{ height: "min(62vw, 82dvh)", minHeight: 280 }}>
+            <div className="drive-canvas" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }}>
               <Suspense fallback={<p className="p-4 text-[var(--dim)]">Loading 3D…</p>}>
               <Drive3D
-                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}`}
+                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}-${quality}`}
                 geom={geom}
                 carRef={carRef}
                 aiRef={aiRef}
@@ -782,19 +1341,146 @@ export function DriveMode({
                 lapClockRef={lapClockRef}
                 design={design}
                 rain={rainOn}
-                showAi={opponentsOn}
+                showAi={opponentsOn || mode === "weekend"}
                 showGhost={ghostOn || Boolean(rivalGhost)}
+                timeOfDay={timeOfDay}
+                quality={quality}
+                brakingRef={brakingRef}
+                throttleRef={throttleRef}
               />
               </Suspense>
             </div>
           ) : (
-          <svg viewBox={viewBox} className="block w-full" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${geom.name} drive track`}>
-            {/* kerbs */}
+          <svg viewBox={viewBox} className="drive-canvas block w-full" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${geom.name} drive track`}>
+            <defs>
+              <pattern id="f1-grass" width="6" height="6" patternUnits="userSpaceOnUse">
+                <rect width="6" height="6" fill={timeOfDay === "night" ? "#14200f" : timeOfDay === "sunset" ? "#2a3320" : "#2c4426"} />
+                <rect x="1" y="1.5" width="0.7" height="1.8" fill="#33512c" opacity={0.7} />
+                <rect x="3.6" y="3.2" width="0.7" height="1.8" fill="#243a20" opacity={0.7} />
+                <rect x="4.8" y="0.6" width="0.6" height="1.4" fill="#3c5c33" opacity={0.6} />
+              </pattern>
+              <pattern id="f1-asphalt" width="18" height="18" patternUnits="userSpaceOnUse">
+                <rect width="18" height="18" fill="#26262e" />
+                <circle cx="4" cy="5" r="1.1" fill="#33333d" />
+                <circle cx="12" cy="11" r="1" fill="#1d1d24" />
+                <circle cx="8" cy="16" r="0.9" fill="#3a3a44" />
+              </pattern>
+            </defs>
+            {/* grass */}
+            <rect x={cam.cx - cam.w / 2} y={cam.cy - camH / 2} width={cam.w} height={camH} fill="url(#f1-grass)" />
+            {/* runoff (gravel) */}
+            <path d={geom.path} fill="none" stroke="#8a7a5c" strokeWidth={ROAD_HALF * 2 + 11} strokeLinejoin="round" opacity={0.9} />
+            {/* trees (deterministic, off-track) */}
+            {Array.from({ length: quality === "low" ? 40 : 110 }, (_, i) => {
+              const idx = (i * 67) % SAMPLES;
+              const pt = pointAtArc(geom, idx / SAMPLES);
+              const side = i % 2 === 0 ? 1 : -1;
+              const off = side * (26 + ((i * 37) % 70));
+              const x = pt.x - Math.sin(pt.heading) * off;
+              const y = pt.y + Math.cos(pt.heading) * off;
+              if (Math.abs(x - cam.cx) > cam.w * 0.75 || Math.abs(y - cam.cy) > camH * 0.9) return null;
+              const r = 4.5 + ((i * 13) % 5);
+              return (
+                <g key={`tree${i}`}>
+                  <circle cx={x} cy={y} r={r} fill={timeOfDay === "night" ? "#1d3319" : "#2e4a2c"} />
+                  <circle cx={x - r * 0.3} cy={y - r * 0.3} r={r * 0.55} fill={timeOfDay === "night" ? "#24401f" : "#3c5c33"} />
+                </g>
+              );
+            })}
+            {/* grandstands */}
+            {[0.0, 0.3, 0.55, 0.8].map((arc) => {
+              const pt = pointAtArc(geom, arc);
+              const off = arc === 0.55 ? -34 : 34;
+              const x = pt.x - Math.sin(pt.heading) * off;
+              const y = pt.y + Math.cos(pt.heading) * off;
+              return (
+                <g key={`stand${arc}`} transform={`translate(${x} ${y}) rotate(${(pt.heading * 180) / Math.PI})`}>
+                  <rect x={-34} y={-9} width={68} height={18} fill="#23232c" stroke="#3a3a44" />
+                  {Array.from({ length: 36 }, (_, i) => (
+                    <circle key={i} cx={-31 + (i % 12) * 5.6} cy={-5 + Math.floor(i / 12) * 5} r={1.15} fill={["#e8e4da", "#c8102e", "#3671c6", "#ffd12e"][i % 4]} opacity={0.85} />
+                  ))}
+                  <rect x={-36} y={-11} width={72} height={3} fill="#16161d" />
+                </g>
+              );
+            })}
+            {/* pit lane + building (offset from start straight) */}
+            {(() => {
+              const pitPts = Array.from({ length: 25 }, (_, i) => {
+                const pt = pointAtArc(geom, ((i - 12) / SAMPLES + 1) % 1);
+                return `${pt.x + Math.sin(pt.heading) * 13.5},${pt.y - Math.cos(pt.heading) * 13.5}`;
+              }).join(" ");
+              const pt = pointAtArc(geom, 0);
+              const bx = pt.x + Math.sin(pt.heading) * 27;
+              const by = pt.y - Math.cos(pt.heading) * 27;
+              return (
+                <g>
+                  <polyline points={pitPts} fill="none" stroke="#3a3a44" strokeWidth={7} strokeLinejoin="round" />
+                  <polyline points={pitPts} fill="none" stroke="#e8e4da" strokeWidth={0.5} strokeDasharray="5 5" />
+                  <g transform={`translate(${bx} ${by}) rotate(${(pt.heading * 180) / Math.PI})`}>
+                    <rect x={-62} y={-8} width={124} height={16} fill="#23232c" stroke="#3a3a44" />
+                    {Array.from({ length: 10 }, (_, i) => (
+                      <rect key={i} x={-56 + i * 12} y={-5} width={8} height={10} fill={["#c8102e", "#3671c6", "#f47600", "#27a79c"][i % 4]} opacity={0.9} />
+                    ))}
+                    <text x={0} y={-12} fontSize={7} fontWeight={700} fill="#ffd12e" textAnchor="middle">PIT</text>
+                  </g>
+                </g>
+              );
+            })()}
+            {/* kerbs (red/white) */}
             <path d={geom.path} fill="none" stroke="#e8e4da" strokeWidth={ROAD_HALF * 2 + 3.4} strokeLinejoin="round" />
             <path d={geom.path} fill="none" stroke="#c8102e" strokeWidth={ROAD_HALF * 2 + 3.4} strokeDasharray="14 14" strokeLinejoin="round" />
-            {/* asphalt */}
-            <path d={geom.path} fill="none" stroke="#26262e" strokeWidth={ROAD_HALF * 2} strokeLinejoin="round" />
-            <path d={geom.path} fill="none" stroke="#3a3a44" strokeWidth={0.5} strokeDasharray="8 10" />
+            {/* asphalt (procedural speckle) + edge lines */}
+            <path d={geom.path} fill="none" stroke="url(#f1-asphalt)" strokeWidth={ROAD_HALF * 2} strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="#e8e4da" strokeWidth={ROAD_HALF * 2 - 0.7} strokeLinejoin="round" opacity={0.14} />
+            <path d={geom.path} fill="none" stroke="#454552" strokeWidth={0.5} strokeDasharray="8 10" />
+            {/* grid slots */}
+            {Array.from({ length: 20 }, (_, slot) => {
+              const row = Math.floor(slot / 2);
+              const lane = slot % 2 === 0 ? -3.2 : 3.2;
+              const arc = (((-(18 + row * 16)) / geom.total) % 1 + 1) % 1;
+              const pt = pointAtArc(geom, arc);
+              const x = pt.x - Math.sin(pt.heading) * lane;
+              const y = pt.y + Math.cos(pt.heading) * lane;
+              return (
+                <rect key={`slot${slot}`} x={-3.1} y={-1.3} width={6.2} height={2.6} fill="none" stroke="#f2f0ea" strokeWidth={0.35} opacity={0.75}
+                  transform={`translate(${x} ${y}) rotate(${(pt.heading * 180) / Math.PI})`} />
+              );
+            })}
+            {/* skid marks */}
+            {skidRef.current.map((sk, i) => (
+              <line key={`skid${i}`} x1={sk.x1} y1={sk.y1} x2={sk.x2} y2={sk.y2} stroke="#0a0a0c" strokeWidth={0.55} opacity={0.5} />
+            ))}
+            {/* floodlights */}
+            {Array.from({ length: 16 }, (_, i) => {
+              const pt = pointAtArc(geom, i / 16);
+              const off = i % 2 === 0 ? 17 : -17;
+              const x = pt.x - Math.sin(pt.heading) * off;
+              const y = pt.y + Math.cos(pt.heading) * off;
+              if (Math.abs(x - cam.cx) > cam.w * 0.7 || Math.abs(y - cam.cy) > camH * 0.9) return null;
+              return (
+                <g key={`flood${i}`}>
+                  {timeOfDay !== "day" && <circle cx={x} cy={y} r={16} fill="#dfeaff" opacity={timeOfDay === "night" ? 0.16 : 0.08} />}
+                  <circle cx={x} cy={y} r={1.1} fill={timeOfDay === "day" ? "#3a3a44" : "#f2f6ff"} />
+                </g>
+              );
+            })}
+            {/* distance boards before slow corners */}
+            {[0.18, 0.42, 0.66, 0.88].map((arc) => [150, 100, 50].map((d) => {
+              const pt = pointAtArc(geom, (((arc - d / geom.total) % 1) + 1) % 1);
+              const x = pt.x - Math.sin(pt.heading) * 11.5;
+              const y = pt.y + Math.cos(pt.heading) * 11.5;
+              return (
+                <g key={`board${arc}-${d}`}>
+                  <rect x={x - 3.4} y={y - 2.2} width={6.8} height={4.4} fill="#f2f0ea" />
+                  <text x={x} y={y + 1.5} fontSize={3.6} fontWeight={700} fill="#16161d" textAnchor="middle">{d}</text>
+                </g>
+              );
+            }))}
+            {/* sunset / night tint */}
+            {timeOfDay !== "day" && (
+              <rect x={cam.cx - cam.w / 2} y={cam.cy - camH / 2} width={cam.w} height={camH}
+                fill={timeOfDay === "night" ? "#060a18" : "#ff7a2a"} opacity={timeOfDay === "night" ? 0.34 : 0.12} pointerEvents="none" />
+            )}
             {/* sector markers */}
             {[1 / 3, 2 / 3].map((arc, i) => {
               const p = pointAtArc(geom, arc);
@@ -876,7 +1562,7 @@ export function DriveMode({
               );
             })()}
             {/* AI opponents */}
-            {opponentsOn && aiRef.current.map((ai) => {
+            {(opponentsOn || mode === "weekend") && aiRef.current.map((ai) => {
               const p = pointAtArc(geom, ai.arc);
               const nx = -Math.sin(p.heading);
               const ny = Math.cos(p.heading);
@@ -885,7 +1571,7 @@ export function DriveMode({
               return (
                 <g key={ai.code}>
                   <g transform={`translate(${x} ${y}) rotate(${(p.heading * 180) / Math.PI}) scale(2.1)`}>
-                    <CarShape design={{ body: ai.color, stripe: "#f2f0ea", wing: "#16161d", wingStyle: "standard", number: "", team: ai.code }} />
+                    <CarShape design={{ body: ai.color, stripe: "#f2f0ea", wing: "#16161d", wingStyle: "standard", number: "", team: ai.code }} compound={ai.compound} />
                   </g>
                   <text x={x} y={y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#f2f0ea" textAnchor="middle">{ai.code}</text>
                 </g>
@@ -897,26 +1583,91 @@ export function DriveMode({
               const ry = cam.cy - camH / 2 + ((i * 89.3 + nowRef.current * 420) % camH);
               return <line key={`rain${i}`} x1={rx} y1={ry} x2={rx - cam.w * 0.008} y2={ry + camH * 0.03} stroke="#7aa7c7" strokeWidth={Math.max(0.4, cam.w / 500)} opacity={0.5} />;
             })}
+            {/* smoke / spray behind the car */}
+            {(rainOn && speedKmh > 60) || (throttleRef.current && speedKmh < 45) || car.offTrack ? (
+              <g opacity={0.5}>
+                {Array.from({ length: quality === "low" ? 6 : 14 }, (_, i) => {
+                  const back = 5 + i * 1.7;
+                  const wob = Math.sin(nowRef.current * 9 + i * 1.7) * (1 + i * 0.22);
+                  return (
+                    <circle key={`puff${i}`}
+                      cx={car.x - Math.cos(car.heading) * back - Math.sin(car.heading) * wob}
+                      cy={car.y - Math.sin(car.heading) * back + Math.cos(car.heading) * wob}
+                      r={1.1 + i * 0.34}
+                      fill={rainOn ? "#bcd2e8" : car.offTrack ? "#a3916b" : "#d8d5cc"} />
+                  );
+                })}
+              </g>
+            ) : null}
             {/* the car */}
             <g transform={`translate(${car.x} ${car.y}) rotate(${(car.heading * 180) / Math.PI}) scale(2.1)`}>
-              <CarShape design={design} />
+              <CarShape design={design} steer={car.steer} braking={brakingRef.current} drsOpen={car.drsOpen} compound={car.compound} />
             </g>
           </svg>
           )}
           {/* minimap */}
           <svg
             viewBox={`${geom.bounds.minX} ${geom.bounds.minY} ${geom.bounds.w} ${geom.bounds.h}`}
-            className="absolute right-2 top-2 hidden w-32 sm:block"
+            className="absolute right-2 top-2 w-24 sm:w-32"
             style={{ background: "rgba(14,14,18,0.75)", border: "1px solid var(--border)" }}
             aria-hidden="true"
           >
             <path d={geom.path} fill="none" stroke="#9b978c" strokeWidth={geom.bounds.w / 90} />
-            {opponentsOn && aiRef.current.map((ai) => {
+            {(opponentsOn || mode === "weekend") && aiRef.current.map((ai) => {
               const p = pointAtArc(geom, ai.arc);
               return <circle key={ai.code} cx={p.x} cy={p.y} r={geom.bounds.w / 80} fill={ai.color} />;
             })}
             <circle cx={car.x} cy={car.y} r={geom.bounds.w / 55} fill="var(--accent)" stroke="#fff" strokeWidth={geom.bounds.w / 220} />
           </svg>
+          {/* fullscreen / exit + rotate suggestion */}
+          <button
+            type="button"
+            className="absolute left-2 top-2 border px-3 font-bold"
+            style={{ background: "rgba(14,14,18,0.82)", color: "#f2f0ea", borderColor: "var(--border)", minHeight: 44 }}
+            aria-label={isFullscreen ? t.exitFullscreen : t.fullscreen}
+            onClick={() => void toggleFullscreen()}
+          >
+            {isFullscreen ? `✕ ${t.exitFullscreen}` : `⛶ ${t.fullscreen}`}
+          </button>
+          {portrait && (
+            <div className="absolute left-1/2 top-2 -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.82)", color: "#ffd12e", borderColor: "var(--border)" }}>
+              ⟳ {t.rotateHint}
+            </div>
+          )}
+          {/* live timing tower (Race Weekend) */}
+          {mode === "weekend" && standings.length > 0 && (phase === "race" || phase === "formation" || phase === "lights" || phase === "grid") && (
+            <div className="tnum absolute left-2 top-16 hidden max-h-[68%] overflow-hidden border px-2 py-1 text-xs min-[480px]:block" style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
+              {standings.slice(0, 20).map((e, i) => (
+                <div key={e.code} className={e.code === "YOU" ? "font-bold" : ""} style={e.code === "YOU" ? { color: "#ffd12e" } : undefined}>
+                  {String(i + 1).padStart(2, " ")} <span className="team-bar mx-1 inline-block" style={{ background: e.color, height: 10 }} />{e.code}
+                  <span className="ml-1" style={{ color: COMPOUND_COLOR[e.compound] }}>{COMPOUND_LETTER[e.compound]}</span>
+                  <span className="ml-1 text-[var(--dim)]">{i === 0 ? t.lap + " " + Math.min(raceLaps, car.lapCount + 1) : `+${(((standings[0]?.dist ?? 0) - e.dist) / 42).toFixed(1)}`}</span>
+                  {e.pitted && <span className="ml-1 text-[var(--dim)]">PIT</span>}
+                </div>
+              ))}
+            </div>
+          )}
+          {/* flag banner */}
+          {mode === "weekend" && flag !== "green" && (
+            <div className="serif absolute left-1/2 top-14 -translate-x-1/2 px-4 py-1 text-xl font-bold"
+              style={{ background: flag === "red" ? "#c8102e" : "#ffd12e", color: flag === "red" ? "#fff" : "#16161d" }}>
+              {flag === "yellow" ? t.flagYellow : flag === "safety" ? t.flagSafety : t.flagRed}
+            </div>
+          )}
+          {/* 5-light start */}
+          {phase === "lights" && (
+            <div className="absolute left-1/2 top-[16%] flex -translate-x-1/2 gap-2 border px-4 py-3" style={{ background: "rgba(10,10,14,0.92)", borderColor: "var(--border)" }} aria-label="Start lights">
+              {Array.from({ length: 5 }, (_, i) => (
+                <span key={i} style={{ width: 34, height: 34, borderRadius: "50%", display: "inline-block", background: lights > i ? "#e10600" : "#2c2c35", boxShadow: lights > i ? "0 0 18px #e10600" : "none" }} />
+              ))}
+            </div>
+          )}
+          {/* engineer radio */}
+          {radio && mode === "weekend" && (
+            <div className="absolute bottom-24 left-1/2 w-max max-w-[92%] -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.85)", color: "#f2f0ea", borderColor: "var(--accent)" }}>
+              <span className="eyebrow mr-2" style={{ color: "var(--accent)" }}>{t.radio}</span>{radio}
+            </div>
+          )}
           {/* touch controls */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-3 pb-safe">
             <div className="pointer-events-auto flex gap-2">
@@ -949,6 +1700,9 @@ export function DriveMode({
               </button>
             ))}
           </span>
+          <button type="button" className="text-link font-bold" aria-label={isFullscreen ? t.exitFullscreen : t.fullscreen} onClick={() => void toggleFullscreen()}>
+            {isFullscreen ? t.exitFullscreen : t.fullscreen}
+          </button>
           <button
             type="button"
             className="text-link ml-auto font-bold"
@@ -972,12 +1726,13 @@ export function DriveMode({
           <button
             type="button"
             className="text-link font-bold"
-            onClick={() => { car.tyreWear = 0; car.fuel = 100; }}
+            onClick={() => { car.tyreWear = 0; car.fuel = 100; car.compound = rainOn ? "wet" : "medium"; }}
           >
             {t.pitReset}
           </button>
         </div>
-        <p className="mt-2 max-w-3xl text-sm text-[var(--dim)]">{t.note} {t.view3dNote} {t.aiNote} {t.drsNote} {t.gamepad}{rivalGhost ? ` ${t.rival}: ${rivalGhost.name} (${fmtTime(rivalGhost.best)}).` : ""}</p>
+        </div>{/* /drive-immersive */}
+        <p className="mt-2 max-w-3xl text-sm text-[var(--dim)]">{t.note} {t.weekendNote} {t.view3dNote} {t.aiNote} {t.drsNote} {t.gamepad}{rivalGhost ? ` ${t.rival}: ${rivalGhost.name} (${fmtTime(rivalGhost.best)}).` : ""}</p>
         <p className="text-sm text-[var(--dim)]">{t.credit} — {geom.name}</p>
       </section>
 

@@ -4,7 +4,8 @@
 
 Formula 1 race data analysis in a single page (code-split, lazy-loaded
 tabs) — ML race predictions, a
-driveable car on real circuit outlines (2D + Three.js 3D chase camera),
+driveable car on real circuit outlines (2D + Three.js 3D chase camera)
+with a full arcade Race Weekend and immersive fullscreen driving,
 track-map race replay with synthesized engine sound and Myanmar/English
 commentary, OpenF1 telemetry, lap/pit/tyre analysis, iconic moments,
 season statistics, driver/team profiles, a race-weekend calendar, and a
@@ -49,11 +50,34 @@ Everything runs on free data only — no account, no API key, no card.
   Weather (Open-Meteo, training time) and Elo features included.
   Downloadable 1200x630 share-card PNG and prediction CSV export
 - **Drive mode** — drive an F1 car around the real circuit outline
-  (keyboard WASD/arrows or on-screen touch pedals and steering), AI
-  opponents, ghost car, tyre wear, fuel, rain, DRS, lap/sector/best-lap
-  timing, camera follow, engine sound tied to RPM, a car customizer
+  (keyboard WASD/arrows, gamepad, or on-screen touch pedals and
+  steering), AI opponents, ghost car with live ghost delta, tyre wear,
+  fuel, rain, DRS, lap/sector/best-lap timing, look-ahead camera follow,
+  engine sound tied to RPM, shift lights, minimap, and a car customizer
   (body colour, livery stripe, wing colour/style, driver number, team
-  name, saved on your device), and a Three.js 3D chase-camera view
+  name, saved on your device). Graphics in both 2D and the Three.js 3D
+  chase-camera view: procedural asphalt/kerbs/runoff/grass, grid slots,
+  pit lane and pit building, grandstands, trees, floodlights,
+  sector/distance/DRS boards, a detailed car (halo, rotating steering
+  wheel and front tyres, compound rings, brake glow, opening DRS flap,
+  rain light), tyre smoke, rain spray and skid marks, day/sunset/night
+  plus rain, and quality settings with FPS auto-scaling (Auto/High/
+  Medium/Low)
+- **Race Weekend (Drive tab)** — full arcade weekend against 19 AI:
+  qualifying (set a flying lap; no lap = back of the grid), grid,
+  formation lap, 5-light start with jump-start penalty, a 20-car race
+  (3/5/10 laps) with live timing tower, pit stops with compound change
+  (soft/medium/hard/wet — queued stops trigger at pit entry; AI stops
+  too), yellow-flag / safety-car / red-flag periods, track-limits
+  warnings and penalties, DRS rules (race only, from lap 2, within
+  about 1s of the car ahead, green flag only), podium, full
+  classification, career points saved on your device, engineer radio in
+  English/Myanmar, and Easy/Medium/Hard difficulty
+- **Fullscreen driving** — immersive fullscreen on phone, tablet and
+  desktop (Fullscreen API with landscape lock where the browser
+  supports it, `100dvh` fallback otherwise), edge touch controls, HUD,
+  timing tower and minimap overlays, an always-visible exit button, and
+  a rotate suggestion in portrait (portrait stays playable)
 - **Game tab** — async ghost-race rooms with 6-letter room codes,
   per-circuit lap leaderboard, and an 8-round career-mode championship
   against 19 AI benchmark drivers (progress saved on this device).
@@ -97,8 +121,8 @@ and Weekend — so first load is only the track-map + race shell.
 
 - Before: single-file `index.html` of 1,843,930 bytes, all parsed up front
 - After: `index.html` 2,954 bytes + first-load JS 424,886 bytes
-  (gzip about 137 KB) + CSS 28,713 bytes; the remaining chunks
-  (about 1.46 MB) load only when their tab is opened
+  (gzip about 137 KB) + CSS 30,020 bytes; the remaining chunks
+  (about 1.51 MB) load only when their tab is opened
 
 Chunk URLs are relative, so the same build works at the GitHub Pages
 subpath (`/f1-analysis/`), on Vercel, and from any static folder.
@@ -172,10 +196,12 @@ as such in the app.
   Telemetry tab, from an estimate elsewhere), not recorded audio. Tyre
   compound in the Jolpica views is not in the free data and is shown as
   unknown rather than guessed (real compounds appear in Telemetry).
-- Drive mode is an arcade simulation on the real circuit shape, not
-  real car physics or telemetry. DRS zones in Drive mode are
-  approximated. Career AI benchmark laps are arcade targets derived
-  from circuit length, not real F1 times.
+- Drive mode and Race Weekend are arcade simulations on the real
+  circuit shape, not real car physics or telemetry. DRS zones in Drive
+  mode are approximated; Race Weekend qualifying/race pace, flags, pit
+  times and penalties are simulated, not real F1 data. Career AI
+  benchmark laps are arcade targets derived from circuit length, not
+  real F1 times.
 
 ## Android
 

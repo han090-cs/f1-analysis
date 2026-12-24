@@ -213,3 +213,23 @@ input[type="range"].scrub::-moz-range-thumb {
     min-height: 2.75rem;
   }
 }
+
+/* Drive immersive fullscreen: HUD + viewport + edge controls fill the
+   screen (100dvh fallback where the Fullscreen API is unavailable). */
+.drive-immersive { background: var(--bg); }
+.drive-immersive:fullscreen {
+  height: 100dvh;
+  width: 100dvw;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.drive-immersive:fullscreen .drive-viewport { flex: 1 1 auto; min-height: 0; }
+.drive-immersive:fullscreen .drive-canvas {
+  height: 100% !important;
+  min-height: 0 !important;
+  width: 100%;
+}
+@media (orientation: portrait) and (pointer: coarse) {
+  .drive-immersive:fullscreen .drive-canvas { height: 100% !important; }
+}
