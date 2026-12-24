@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { LineChart, type ChartSeries } from "./charts";
 import { EngineSound } from "./audio";
 import { fmtLap, median, type Lang, type RaceData } from "./lib";
+import { downloadCsv } from "./csv";
 import {
   carDataForLap,
   findRaceSession,
@@ -63,6 +64,17 @@ const T = {
     driversCol: "Driver",
     lapTime: "Lap time",
     speedTrap: "Speed trap",
+    compareTitle: "Two-driver compare — distance overlay + delta",
+    compareNote: "Distance is integrated from the real speed trace (speed x time), so both laps align by metres around the lap, not by clock time. Delta = time of driver A minus driver B at the same distance: negative means A is ahead. Sector deltas are exact OpenF1 sector times. Braking zones are contiguous brake-on samples, positioned as % of lap distance — sampled at about 3.7 Hz, so edges are approximate.",
+    pickCompare: "Pick a second driver above to see the distance overlay, delta trace, exact sector deltas and braking zones.",
+    speedVsDistance: "Speed vs lap distance (%)",
+    deltaTrace: "Delta A - B (s) vs lap distance (%)",
+    sectorDeltas: "Sector deltas (exact)",
+    totalDelta: "Lap delta",
+    brakingZones: "Braking zones (% of lap distance)",
+    zone: "Zone",
+    entrySpeed: "Entry speed",
+    csv: "Download telemetry CSV",
   },
   my: {
     title: "Telemetry — OpenF1 (ဒေတာအစစ်)",
@@ -107,6 +119,17 @@ const T = {
     driversCol: "Driver",
     lapTime: "Lap အချိန်",
     speedTrap: "Speed trap",
+    compareTitle: "Two-driver compare — distance overlay + delta",
+    compareNote: "Distance is integrated from the real speed trace (speed x time), so both laps align by metres around the lap, not by clock time. Delta = time of driver A minus driver B at the same distance: negative means A is ahead. Sector deltas are exact OpenF1 sector times. Braking zones are contiguous brake-on samples, positioned as % of lap distance — sampled at about 3.7 Hz, so edges are approximate.",
+    pickCompare: "Pick a second driver above to see the distance overlay, delta trace, exact sector deltas and braking zones.",
+    speedVsDistance: "Speed vs lap distance (%)",
+    deltaTrace: "Delta A - B (s) vs lap distance (%)",
+    sectorDeltas: "Sector deltas (exact)",
+    totalDelta: "Lap delta",
+    brakingZones: "Braking zones (% of lap distance)",
+    zone: "Zone",
+    entrySpeed: "Entry speed",
+    csv: "Download telemetry CSV",
   },
 } as const;
 
@@ -122,6 +145,61 @@ function tracePoints(data: Of1CarData[], pick: (d: Of1CarData) => number) {
   if (data.length === 0) return [];
   const t0 = new Date(data[0]?.date ?? "").getTime();
   return data.map((d) => ({ x: (new Date(d.date).getTime() - t0) / 1000, y: pick(d) }));
+}
+
+interface DistPoint { pct: number; distM: number; timeSec: number; speed: number; throttle: number; brake: number; gear: number; rpm: number }
+
+/** Integrate speed over time to get distance around the lap. */
+function distancePoints(data: Of1CarData[]): DistPoint[] {
+  if (data.length === 0) return [];
+  const t0 = new Date(data[0]?.date ?? "").getTime();
+  let dist = 0;
+  const raw = data.map((d, i) => {
+    const timeSec = (new Date(d.date).getTime() - t0) / 1000;
+    if (i > 0) {
+      const prev = data[i - 1] as Of1CarData;
+      const dt = timeSec - (new Date(prev.date).getTime() - t0) / 1000;
+      dist += ((prev.speed + d.speed) / 2 / 3.6) * Math.max(0, dt);
+    }
+    return { distM: dist, timeSec, speed: d.speed, throttle: d.throttle, brake: d.brake, gear: d.n_gear, rpm: d.rpm };
+  });
+  const total = raw[raw.length - 1]?.distM ?? 0;
+  return raw.map((r) => ({ ...r, pct: total > 0 ? (r.distM / total) * 100 : 0 }));
+}
+
+function timeAtPct(points: DistPoint[], pct: number): number | null {
+  if (points.length === 0) return null;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1] as DistPoint;
+    const b = points[i] as DistPoint;
+    if (b.pct >= pct) {
+      const span = b.pct - a.pct;
+      const f = span > 0 ? (pct - a.pct) / span : 0;
+      return a.timeSec + f * (b.timeSec - a.timeSec);
+    }
+  }
+  return points[points.length - 1]?.timeSec ?? null;
+}
+
+interface BrakeZone { startPct: number; endPct: number; entrySpeed: number; minSpeed: number }
+function brakingZones(points: DistPoint[]): BrakeZone[] {
+  const zones: BrakeZone[] = [];
+  let start: DistPoint | null = null;
+  let minSpeed = Infinity;
+  for (const pt of points) {
+    if (pt.brake > 0) {
+      if (!start) { start = pt; minSpeed = pt.speed; }
+      minSpeed = Math.min(minSpeed, pt.speed);
+    } else if (start) {
+      zones.push({ startPct: start.pct, endPct: pt.pct, entrySpeed: start.speed, minSpeed });
+      start = null;
+    }
+  }
+  if (start) {
+    const last = points[points.length - 1] as DistPoint;
+    zones.push({ startPct: start.pct, endPct: last.pct, entrySpeed: start.speed, minSpeed });
+  }
+  return zones.filter((z) => z.endPct - z.startPct > 0.05);
 }
 
 export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
@@ -155,6 +233,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
   const bundle = bundleQ.data;
 
   const winnerCode = race.results[0]?.driver.code;
+  const runnerUpCode = race.results[1]?.driver.code;
   const [driverNum, setDriverNum] = useState<number | null>(null);
   const [compareNum, setCompareNum] = useState<number | null>(null);
   const [lapNum, setLapNum] = useState<number | null>(null);
@@ -182,10 +261,15 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
   );
   const activeLapNum = lapNum ?? fastest?.lap_number ?? myLaps[0]?.lap_number ?? null;
   const activeLap = myLaps.find((l) => l.lap_number === activeLapNum) ?? null;
+  const effectiveCompareNum =
+    compareNum ??
+    bundle?.drivers.find((d) => d.name_acronym === runnerUpCode && d.driver_number !== activeDriver)
+      ?.driver_number ??
+    null;
   const compareLap =
-    compareNum !== null
-      ? lapsOf(compareNum).find((l) => l.lap_number === activeLapNum) ??
-        lapsOf(compareNum).reduce<Of1Lap | null>(
+    effectiveCompareNum !== null
+      ? lapsOf(effectiveCompareNum).find((l) => l.lap_number === activeLapNum) ??
+        lapsOf(effectiveCompareNum).reduce<Of1Lap | null>(
           (best, l) => (best === null || (l.lap_duration ?? 1e9) < (best.lap_duration ?? 1e9) ? l : best),
           null,
         )
@@ -198,10 +282,10 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
     queryFn: () => carDataForLap(sk as number, activeDriver as number, activeLap as Of1Lap),
   });
   const compareCarQ = useQuery({
-    queryKey: ["openf1-car", sk, compareNum, compareLap?.lap_number],
-    enabled: sk !== undefined && compareNum !== null && compareLap !== null,
+    queryKey: ["openf1-car", sk, effectiveCompareNum, compareLap?.lap_number],
+    enabled: sk !== undefined && effectiveCompareNum !== null && compareLap !== null,
     staleTime: Infinity,
-    queryFn: () => carDataForLap(sk as number, compareNum as number, compareLap as Of1Lap),
+    queryFn: () => carDataForLap(sk as number, effectiveCompareNum as number, compareLap as Of1Lap),
   });
 
   // Engine sound from the real RPM trace.
@@ -280,17 +364,43 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
     const out: ChartSeries[] = [
       { id: "a", code: codeOf(activeDriver), color: colorOf(activeDriver), points: tracePoints(carQ.data ?? [], pick) },
     ];
-    if (compareNum !== null && (compareCarQ.data?.length ?? 0) > 0) {
+    if (effectiveCompareNum !== null && (compareCarQ.data?.length ?? 0) > 0) {
       out.push({
         id: "b",
-        code: codeOf(compareNum),
-        color: colorOf(compareNum) === colorOf(activeDriver) ? "#f2f0ea" : colorOf(compareNum),
+        code: codeOf(effectiveCompareNum),
+        color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#f2f0ea" : colorOf(effectiveCompareNum),
         points: tracePoints(compareCarQ.data ?? [], pick),
       });
     }
     return out;
   };
   const topSpeed = Math.max(0, ...(carQ.data ?? []).map((d) => d.speed));
+  const distA = distancePoints(carQ.data ?? []);
+  const distB = distancePoints(compareCarQ.data ?? []);
+  const deltaPoints =
+    distA.length > 0 && distB.length > 0
+      ? Array.from({ length: 101 }, (_, pct) => {
+          const ta = timeAtPct(distA, pct);
+          const tb = timeAtPct(distB, pct);
+          return { x: pct, y: ta !== null && tb !== null ? ta - tb : null };
+        })
+      : [];
+  const sectorDelta =
+    activeLap && compareLap
+      ? [0, 1, 2].map((i) => {
+          const a = [activeLap.duration_sector_1, activeLap.duration_sector_2, activeLap.duration_sector_3][i];
+          const b = [compareLap.duration_sector_1, compareLap.duration_sector_2, compareLap.duration_sector_3][i];
+          return a !== null && a !== undefined && b !== null && b !== undefined ? a - b : null;
+        })
+      : [];
+  const lapDelta =
+    activeLap?.lap_duration != null && compareLap?.lap_duration != null
+      ? activeLap.lap_duration - compareLap.lap_duration
+      : null;
+  const zonesA = brakingZones(distA);
+  const zonesB = brakingZones(distB);
+  const fmtDelta = (v: number | null) =>
+    v === null ? "—" : `${v >= 0 ? "+" : "-"}${Math.abs(v).toFixed(3)}`;
 
   const sectorRows = bundle.laps
     .filter((l) => l.lap_number === activeLapNum && l.lap_duration !== null)
@@ -341,7 +451,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
             <select
               className="u-select font-bold"
               aria-label={t.compare}
-              value={compareNum ?? ""}
+              value={effectiveCompareNum ?? ""}
               onChange={(e) => setCompareNum(e.target.value === "" ? null : Number(e.target.value))}
             >
               <option value="">{t.none}</option>
@@ -383,7 +493,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
               )}
               {compareLap && (
                 <span className="ml-4 text-[var(--dim)]">
-                  {codeOf(compareNum)} {t.lap} {compareLap.lap_number}{" "}
+                  {codeOf(effectiveCompareNum)} {t.lap} {compareLap.lap_number}{" "}
                   <span className="font-bold text-[var(--text)]">
                     {compareLap.lap_duration !== null ? fmtLap(compareLap.lap_duration) : "—"}
                   </span>
@@ -439,6 +549,119 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
               <p className="mt-1 max-w-3xl text-sm text-[var(--dim)]">{t.soundNote}</p>
             </div>
           </div>
+        )}
+      </section>
+
+      <section>
+        <h3 className="serif text-2xl font-bold">{t.compareTitle}</h3>
+        <p className="mt-1 max-w-3xl text-sm text-[var(--dim)]">{t.compareNote}</p>
+        {effectiveCompareNum === null || !compareLap ? (
+          <p className="mt-3 text-[var(--dim)]">{t.pickCompare}</p>
+        ) : (
+          <>
+            <p className="tnum mt-3">
+              <span className="font-bold">{codeOf(activeDriver)}</span> {t.lap} {activeLap?.lap_number}{" "}
+              {activeLap?.lap_duration != null ? fmtLap(activeLap.lap_duration) : "—"}
+              {"  vs  "}
+              <span className="font-bold">{codeOf(effectiveCompareNum)}</span> {t.lap} {compareLap.lap_number}{" "}
+              {compareLap.lap_duration != null ? fmtLap(compareLap.lap_duration) : "—"}
+              {lapDelta !== null && (
+                <span className="ml-3 font-bold" style={{ color: lapDelta < 0 ? "var(--good)" : "var(--accent)" }}>
+                  {t.totalDelta} {fmtDelta(lapDelta)}s
+                </span>
+              )}
+            </p>
+            {sectorDelta.length === 3 && (
+              <div className="mt-3 overflow-x-auto">
+                <div className="eyebrow">{t.sectorDeltas} ({codeOf(activeDriver)} − {codeOf(effectiveCompareNum)})</div>
+                <table className="timing-table mt-1 text-sm sm:text-base">
+                  <thead>
+                    <tr><th>S1</th><th className="text-right">S2</th><th className="text-right">S3</th><th className="text-right">{t.totalDelta}</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      {sectorDelta.map((d, i) => (
+                        <td key={i} className="tnum text-right font-bold" style={{ color: d !== null && d < 0 ? "var(--good)" : "var(--accent)" }}>
+                          {fmtDelta(d)}s
+                        </td>
+                      ))}
+                      <td className="tnum text-right font-bold" style={{ color: lapDelta !== null && lapDelta < 0 ? "var(--good)" : "var(--accent)" }}>
+                        {fmtDelta(lapDelta)}s
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {distA.length > 0 && distB.length > 0 && (
+              <div className="mt-5 space-y-8">
+                <div>
+                  <div className="eyebrow">{t.speedVsDistance}</div>
+                  <LineChart
+                    series={[
+                      { id: "da", code: codeOf(activeDriver), color: colorOf(activeDriver), points: distA.map((d) => ({ x: d.pct, y: d.speed })) },
+                      { id: "db", code: codeOf(effectiveCompareNum), color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#f2f0ea" : colorOf(effectiveCompareNum), points: distB.map((d) => ({ x: d.pct, y: d.speed })) },
+                    ]}
+                    yFormat={(v) => `${Math.round(v)}`}
+                    xLabel="% lap"
+                    ariaLabel={t.speedVsDistance}
+                    height={220}
+                  />
+                </div>
+                <div>
+                  <div className="eyebrow">{t.deltaTrace}</div>
+                  <LineChart
+                    series={[{ id: "delta", code: `${codeOf(activeDriver)}−${codeOf(effectiveCompareNum)}`, color: "#e10600", points: deltaPoints }]}
+                    yFormat={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}s`}
+                    xLabel="% lap"
+                    ariaLabel={t.deltaTrace}
+                    height={180}
+                  />
+                </div>
+                <div className="grid gap-8 lg:grid-cols-2">
+                  {[
+                    { code: codeOf(activeDriver), zones: zonesA },
+                    { code: codeOf(effectiveCompareNum), zones: zonesB },
+                  ].map(({ code, zones }) => (
+                    <div key={code}>
+                      <div className="eyebrow">{t.brakingZones} — {code} ({zones.length})</div>
+                      <table className="timing-table mt-1 text-sm">
+                        <thead>
+                          <tr><th>{t.zone}</th><th className="text-right">% lap</th><th className="text-right">{t.entrySpeed}</th><th className="text-right">Min</th></tr>
+                        </thead>
+                        <tbody>
+                          {zones.map((z, i) => (
+                            <tr key={i}>
+                              <td className="tnum text-[var(--dim)]">{i + 1}</td>
+                              <td className="tnum text-right">{z.startPct.toFixed(1)}–{z.endPct.toFixed(1)}%</td>
+                              <td className="tnum text-right">{Math.round(z.entrySpeed)} km/h</td>
+                              <td className="tnum text-right">{Math.round(z.minSpeed)} km/h</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="text-link font-bold"
+                  onClick={() =>
+                    downloadCsv(
+                      `f1-telemetry-${race.race.season}-${race.race.round}-${codeOf(activeDriver)}-vs-${codeOf(effectiveCompareNum)}.csv`,
+                      ["driver", "lap", "distance_pct", "distance_m", "time_sec", "speed_kmh", "throttle_pct", "brake", "gear", "rpm"],
+                      [
+                        ...distA.map((d) => [codeOf(activeDriver), activeLap?.lap_number ?? "", d.pct.toFixed(2), d.distM.toFixed(1), d.timeSec.toFixed(3), d.speed, d.throttle, d.brake, d.gear, d.rpm]),
+                        ...distB.map((d) => [codeOf(effectiveCompareNum), compareLap.lap_number, d.pct.toFixed(2), d.distM.toFixed(1), d.timeSec.toFixed(3), d.speed, d.throttle, d.brake, d.gear, d.rpm]),
+                      ],
+                    )
+                  }
+                >
+                  {t.csv}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
 

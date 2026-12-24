@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { teamColor, type Lang, type SeasonData } from "./lib";
 import { ELO_RATINGS } from "./ml-upgrade-data";
+import { CircuitWeather, SprintWeekends } from "./quality";
 
 const W = {
   en: {
@@ -380,6 +381,27 @@ export function WeekendTab({ season, lang }: { season: SeasonData; lang: Lang })
           </>
         )}
       </section>
+
+      <SprintWeekends
+        season={season.season}
+        sprintRounds={weekends
+          .filter((w) => w.sessions.some((x) => x.name === "Sprint"))
+          .map((w) => ({ round: w.round, raceName: w.raceName, date: w.date }))}
+        lang={lang}
+      />
+
+      <CircuitWeather
+        places={weekends.map((w) => ({
+          round: w.round,
+          raceName: w.raceName,
+          circuitName: w.circuitName,
+          locality: w.locality,
+          country: w.country,
+          lat: w.lat,
+          lon: w.lon,
+        }))}
+        lang={lang}
+      />
 
       <section>
         <h3 className="serif text-2xl font-bold">{t.outlookTitle}</h3>

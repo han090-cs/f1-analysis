@@ -4,6 +4,8 @@
 // exported model. Backtest numbers are shown honestly against baselines.
 import { useMemo, useState } from "react";
 import { median, regress, teamColor, type DriverSeries, type Lang, type RaceData } from "./lib";
+import { downloadCsv } from "./csv";
+import { downloadShareCard } from "./quality";
 import {
   eloRatings,
   latestRaceFeatures,
@@ -265,6 +267,52 @@ export function PredictionTab({ lang, race, series }: { lang: Lang; race: RaceDa
           </table>
         </div>
         <p className="mt-2 max-w-3xl text-sm text-[var(--dim)]">{t.deltaNote}</p>
+        <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
+          <button
+            type="button"
+            className="text-link font-bold"
+            onClick={() =>
+              downloadShareCard({
+                title: `2026 ${races.find((r) => r.round === round)?.raceName ?? "Grand Prix"}`,
+                subtitle:
+                  lang === "my"
+                    ? "ML win probability — model estimate (1200x630 share card)"
+                    : "ML win probability — model estimate (1200x630 share card)",
+                rows: rows.map((r) => ({
+                  code: r.code,
+                  name: r.driverName,
+                  constructorName: r.constructorName,
+                  constructorId: r.constructorId,
+                  winP: r.win_p,
+                  podiumP: r.pod_p,
+                })),
+                lang,
+              })
+            }
+          >
+            {lang === "my" ? "Share card PNG download (1200x630)" : "Download share card PNG (1200x630)"}
+          </button>
+          <button
+            type="button"
+            className="text-link font-bold"
+            onClick={() =>
+              downloadCsv(
+                `f1-prediction-2026-${round}.csv`,
+                ["round", "race", "driver_code", "driver", "constructor", "grid", "win_pct", "podium_pct", "pred_finish", "dnf_pct", "actual_finish", "actual_dnf"],
+                rows.map((r) => [
+                  round,
+                  races.find((x) => x.round === round)?.raceName ?? "",
+                  r.code, r.driverName, r.constructorName, r.grid,
+                  (r.win_p * 100).toFixed(2), (r.pod_p * 100).toFixed(2),
+                  r.pred_finish.toFixed(2), (r.dnf_p * 100).toFixed(2),
+                  r.actual_finish, r.actual_dnf ? 1 : 0,
+                ]),
+              )
+            }
+          >
+            {lang === "my" ? "Prediction CSV download" : "Download prediction CSV"}
+          </button>
+        </div>
       </section>
 
       <section>

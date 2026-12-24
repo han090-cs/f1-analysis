@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Install (frozen lockfile)
+        run: bun install --frozen-lockfile
+      - name: Typecheck
+        run: bun run typecheck
+      - name: Build
+        run: bun run build
+      - name: Committed build drift check
+        run: |
+          git status --porcelain index.html assets/
+          git diff --exit-code index.html assets/
+          test -z "$(git status --porcelain index.html assets/)"
+      - name: Size report
+        run: |
+          echo "index.html: $(stat -c%s index.html) bytes"
+          du -b assets/* | sort -nr
+          echo "assets total: $(du -sb assets | cut -f1) bytes"

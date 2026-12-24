@@ -1,16 +1,21 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { LineChart, type ChartSeries } from "./charts";
 import { TrackMap } from "./TrackMap";
-import { AnalysisTab } from "./AnalysisTab";
-import { PredictionTab } from "./PredictionTab";
-import { DriveMode } from "./DriveMode";
-import { TelemetryTab } from "./TelemetryTab";
-import { WeekendTab } from "./WeekendTab";
-import { ProfilesTab } from "./ProfilesTab";
-import { GameTab } from "./GameTab";
-import { SimTab } from "./SimTab";
+import { ChampionshipWhatIf, GuidePanel, HighlightsLink } from "./quality";
+import { downloadCsv } from "./csv";
+// Heavy tabs are lazy chunks: ML payload (Prediction/Simulator), Three.js
+// (Drive/Game), telemetry, analysis, profiles and weekend load on demand,
+// keeping first load to the track map + race shell.
+const AnalysisTab = lazy(() => import("./AnalysisTab").then((m) => ({ default: m.AnalysisTab })));
+const PredictionTab = lazy(() => import("./PredictionTab").then((m) => ({ default: m.PredictionTab })));
+const DriveMode = lazy(() => import("./DriveMode").then((m) => ({ default: m.DriveMode })));
+const TelemetryTab = lazy(() => import("./TelemetryTab").then((m) => ({ default: m.TelemetryTab })));
+const WeekendTab = lazy(() => import("./WeekendTab").then((m) => ({ default: m.WeekendTab })));
+const ProfilesTab = lazy(() => import("./ProfilesTab").then((m) => ({ default: m.ProfilesTab })));
+const GameTab = lazy(() => import("./GameTab").then((m) => ({ default: m.GameTab })));
+const SimTab = lazy(() => import("./SimTab").then((m) => ({ default: m.SimTab })));
 import { MOMENTS } from "./moments";
 import {
   STR,
@@ -42,7 +47,18 @@ export function App() {
     try { window.localStorage.setItem("f1-lang", next); } catch { /* ignore */ }
   };
   const t: Strings = STR[lang];
-  const [tab, setTab] = useState<Tab>("race");
+  const [tab, setTab] = useState<Tab>("track");
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("f1-guide-seen") !== "1";
+    } catch {
+      return true;
+    }
+  });
+  const closeGuide = () => {
+    setGuideOpen(false);
+    try { window.localStorage.setItem("f1-guide-seen", "1"); } catch { /* ignore */ }
+  };
   const [seasonSel, setSeasonSel] = useState<number | null>(null);
   const [roundSel, setRoundSel] = useState<number | null>(null);
   const [soundOn, setSoundOn] = useState(false);
@@ -181,8 +197,8 @@ export function App() {
   const totalLaps = race ? Math.max(0, ...race.results.map((r) => r.laps)) : 0;
 
   const tabs: { id: Tab; label: string }[] = [
-    { id: "race", label: t.tabRace },
     { id: "track", label: t.tabTrack },
+    { id: "race", label: t.tabRace },
     { id: "telemetry", label: t.tabTelemetry },
     { id: "analysis", label: t.tabAnalysis },
     { id: "prediction", label: t.tabPrediction },
@@ -208,6 +224,15 @@ export function App() {
               <h1 className="serif whitespace-nowrap text-[27px] font-bold leading-none tracking-wide sm:text-3xl">{t.title}<span style={{ color: "var(--accent)" }}>.</span></h1>
             </div>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                className="text-link whitespace-nowrap"
+                style={{ lineHeight: 1.9 }}
+                aria-label={lang === "my" ? "Guide ဖွင့်ရန်" : "Open guide"}
+                onClick={() => setGuideOpen(true)}
+              >
+                {lang === "my" ? "Guide" : "Guide"}
+              </button>
               <button
                 type="button"
                 className="text-link whitespace-nowrap"
@@ -283,6 +308,8 @@ export function App() {
           )}
         </header>
 
+        {guideOpen && <GuidePanel lang={lang} onClose={closeGuide} />}
+
         {isOffline && (
           <p className="mt-3 border px-3 py-2 font-bold" style={{ borderColor: "var(--border)", background: "var(--panel)" }} role="status">
             {lang === "my"
@@ -320,6 +347,9 @@ export function App() {
               <p className="mt-1 text-[var(--dim)]">
                 {race.race.circuitName} · {race.race.locality}, {race.race.country} ·{" "}
                 <span className="tnum">{race.race.date}</span>
+              </p>
+              <p className="mt-1">
+                <HighlightsLink season={race.race.season} raceName={race.race.raceName} lang={lang} />
               </p>
               <dl className="mt-4 grid grid-cols-2 gap-x-6 sm:grid-cols-5">
                 <KeyFigure
@@ -361,6 +391,7 @@ export function App() {
             </nav>
 
             <div className="pt-6">
+              <Suspense fallback={<p className="py-10 text-[var(--dim)]">{t.loading}</p>}>
               {tab === "race" && (
                 <RaceTab
                   race={race}
@@ -370,6 +401,7 @@ export function App() {
                   favouriteId={favouriteId}
                   onFavourite={setFavourite}
                   t={t}
+                  lang={lang}
                 />
               )}
               {tab === "track" && (
@@ -400,18 +432,22 @@ export function App() {
                 <SeasonTab
                   season={seasonData}
                   t={t}
+                  lang={lang}
                   onPickRace={(r) => {
                     setRoundSel(r);
                     setTab("race");
                   }}
                 />
               )}
+              </Suspense>
             </div>
           </>
         )}
 
         <footer className="rule mt-14 pt-3 text-sm text-[var(--dim)]">
-          {t.source}
+          {lang === "my"
+            ? "ဒေတာ: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, F1 နှင့် မသက်ဆိုင်) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outline: bacinger/f1-circuits (MIT) · Highlights: official F1 YouTube link-out သာ · ဒါက unofficial fan project ဖြစ်ပြီး Formula 1၊ FIA သို့မဟုတ် အသင်းများနှင့် မသက်ဆိုင်ပါ။"
+            : "Data: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, not affiliated with F1) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outlines: bacinger/f1-circuits (MIT) · Highlights: official F1 YouTube link-out only · Unofficial fan project — not affiliated with Formula 1, the FIA or any team."}
           {race?.fetchedAt && (
             <>
               {" · "}
@@ -467,6 +503,7 @@ function RaceTab({
   favouriteId,
   onFavourite,
   t,
+  lang,
 }: {
   race: RaceData;
   series: Map<string, DriverSeries>;
@@ -475,6 +512,7 @@ function RaceTab({
   favouriteId: string | null;
   onFavourite: (id: string | null) => void;
   t: Strings;
+  lang: Lang;
 }) {
   const [clean, setClean] = useState(true);
   const hasLaps = race.laps.length > 0;
@@ -619,8 +657,105 @@ function RaceTab({
       <Degradation race={race} series={series} selected={selected} t={t} />
       <FastestLaps race={race} t={t} />
       <GainLoss race={race} t={t} />
+      {race.sprint.length > 0 && <SprintTable race={race} lang={lang} />}
       <ResultsTable race={race} t={t} />
+      <section>
+        <SectionTitle>{lang === "my" ? "CSV export" : "CSV export"}</SectionTitle>
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
+          <button
+            type="button"
+            className="text-link font-bold"
+            onClick={() =>
+              downloadCsv(
+                `f1-results-${race.race.season}-${race.race.round}.csv`,
+                ["season", "round", "race", "position", "driver_code", "driver", "constructor", "grid", "laps", "time_or_status", "points", "fastest_lap", "fastest_lap_lap"],
+                race.results.map((r) => [
+                  race.race.season, race.race.round, race.race.raceName, r.position, r.driver.code,
+                  r.driver.name, r.driver.constructorName, r.grid, r.laps, r.timeText ?? r.status,
+                  r.points, r.fastestLapTime ?? "", r.fastestLapLap ?? "",
+                ]),
+              )
+            }
+          >
+            {lang === "my" ? "Results CSV download" : "Download results CSV"}
+          </button>
+          <button
+            type="button"
+            className="text-link font-bold"
+            disabled={race.laps.length === 0}
+            onClick={() =>
+              downloadCsv(
+                `f1-laps-${race.race.season}-${race.race.round}.csv`,
+                ["season", "round", "race", "lap", "driver_id", "driver_code", "position", "lap_time_sec"],
+                race.laps.flatMap((l) =>
+                  l.timings.map((tm) => [
+                    race.race.season, race.race.round, race.race.raceName, l.lap, tm.driverId,
+                    series.get(tm.driverId)?.ref.code ?? tm.driverId, tm.position, tm.timeSec,
+                  ]),
+                ),
+              )
+            }
+          >
+            {lang === "my" ? "Lap times CSV download" : "Download lap times CSV"}
+          </button>
+          {race.sprint.length > 0 && (
+            <button
+              type="button"
+              className="text-link font-bold"
+              onClick={() =>
+                downloadCsv(
+                  `f1-sprint-${race.race.season}-${race.race.round}.csv`,
+                  ["season", "round", "race", "position", "driver_code", "driver", "constructor", "grid", "laps", "time_or_status", "points"],
+                  race.sprint.map((r) => [
+                    race.race.season, race.race.round, race.race.raceName, r.position, r.driver.code,
+                    r.driver.name, r.driver.constructorName, r.grid, r.laps, r.timeText ?? r.status, r.points,
+                  ]),
+                )
+              }
+            >
+              {lang === "my" ? "Sprint CSV download" : "Download sprint CSV"}
+            </button>
+          )}
+        </div>
+      </section>
     </div>
+  );
+}
+
+function SprintTable({ race, lang }: { race: RaceData; lang: Lang }) {
+  return (
+    <section>
+      <SectionTitle
+        note={
+          lang === "my"
+            ? "Sprint race ရလဒ် အစစ် (Jolpica) — points 8-7-6-5-4-3-2-1။ Sprint qualifying ကို Weekend tab တွင် ကြည့်ပါ။"
+            : "Real sprint race result (Jolpica) — points 8-7-6-5-4-3-2-1. Sprint qualifying is in the Weekend tab."
+        }
+      >
+        {lang === "my" ? "Sprint race ရလဒ်" : "Sprint race result"}
+      </SectionTitle>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-left text-sm sm:text-base">
+          <tbody>
+            {race.sprint.map((r) => (
+              <tr key={r.driver.driverId} className="border-b" style={{ borderColor: "var(--border)" }}>
+                <td className="tnum py-2 pr-3 text-[var(--dim)]">{r.positionText}</td>
+                <td className="py-2 pr-3">
+                  <span className="flex items-center gap-2">
+                    <span className="team-bar" style={{ background: teamColor(r.driver.constructorId) }} />
+                    <span className="font-bold">{r.driver.code}</span>
+                    <span className="hidden sm:inline">{r.driver.name}</span>
+                  </span>
+                </td>
+                <td className="tnum py-2 pr-3">{r.grid === 0 ? "PL" : `P${r.grid}`}</td>
+                <td className="tnum py-2 pr-3">{r.timeText ?? r.status}</td>
+                <td className="tnum py-2 text-right font-bold">{r.points}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
   );
 }
 
@@ -952,10 +1087,12 @@ function CompareTab({ race, series, t }: { race: RaceData; series: Map<string, D
 function SeasonTab({
   season,
   t,
+  lang,
   onPickRace,
 }: {
   season: SeasonData;
   t: Strings;
+  lang: Lang;
   onPickRace: (round: number) => void;
 }) {
   const pointsSeries: ChartSeries[] = season.pointsProgression.slice(0, 6).map((p) => ({
@@ -1005,6 +1142,8 @@ function SeasonTab({
           ))}
         </section>
       </div>
+
+      <ChampionshipWhatIf season={season} lang={lang} />
 
       {pointsSeries.length > 0 && (
         <section>

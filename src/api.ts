@@ -22,6 +22,8 @@ export interface RaceMeta {
   locality: string;
   country: string;
   date: string;
+  lat: number | null;
+  lon: number | null;
 }
 
 export interface RefreshStatus {
@@ -125,6 +127,8 @@ function raceMetaOf(race: Json): RaceMeta {
     locality: asStr(loc.locality),
     country: asStr(loc.country),
     date: asStr(race.date),
+    lat: loc.lat !== undefined && loc.lat !== "" ? asNum(loc.lat) : null,
+    lon: loc.long !== undefined && loc.long !== "" ? asNum(loc.long) : null,
   };
 }
 
@@ -228,17 +232,48 @@ async function fetchSeason(season: number, signal: AbortSignal) {
   };
 }
 
+function sprintRowsOf(pages: Json[]) {
+  return pages
+    .flatMap(racesOf)
+    .flatMap((r) => asArr(r.SprintResults))
+    .map((row) => ({
+      position: asNum(row.position),
+      positionText: asStr(row.positionText),
+      grid: asNum(row.grid),
+      laps: asNum(row.laps),
+      status: asStr(row.status),
+      points: asNum(row.points),
+      timeText: asStr(asObj(row.Time).time) || null,
+      driver: driverRefOf(row),
+    }))
+    .sort((a, b) => a.position - b.position);
+}
+
+async function fetchSprint(season: number, round: number, signal: AbortSignal) {
+  const pages = await fetchAllPages(`${season}/${round}/sprint.json`, signal).catch(
+    () => [] as Json[],
+  );
+  const raceRow = pages.flatMap(racesOf)[0];
+  return {
+    season,
+    round,
+    raceName: raceRow ? asStr(raceRow.raceName) : "",
+    results: sprintRowsOf(pages),
+  };
+}
+
 async function fetchRace(
   season: number,
   round: number,
   signal: AbortSignal,
 ) {
   const base = `${season}/${round}`;
-  const [resultPages, lapPages, pitPages, qualiPages] = await Promise.all([
+  const [resultPages, lapPages, pitPages, qualiPages, sprintPages] = await Promise.all([
     fetchAllPages(`${base}/results.json`, signal),
     fetchAllPages(`${base}/laps.json`, signal).catch(() => [] as Json[]),
     fetchAllPages(`${base}/pitstops.json`, signal).catch(() => [] as Json[]),
     fetchAllPages(`${base}/qualifying.json`, signal).catch(() => [] as Json[]),
+    fetchAllPages(`${base}/sprint.json`, signal).catch(() => [] as Json[]),
   ]);
 
   const raceRow = resultPages.flatMap(racesOf)[0];
@@ -329,7 +364,8 @@ async function fetchRace(
     })
     .sort((a, b) => a.position - b.position);
 
-  return { race, results, laps, pitStops, qualifying };
+  const sprint = sprintRowsOf(sprintPages);
+  return { race, results, laps, pitStops, qualifying, sprint };
 }
 
 /**
@@ -796,6 +832,10 @@ export const api = {
     load(`race:${args.season}:${args.round}`, !!args.force, () => fetchRace(args.season, args.round, sig())),
   getSeasonAnalysis: (args: { season: number; force?: boolean }) =>
     load(`season-analysis:${args.season}`, !!args.force, () => fetchSeasonAnalysis(args.season, sig())),
+  getSprint: (args: { season: number; round: number }) =>
+    load(`sprint:${args.season}:${args.round}`, false, () =>
+      fetchSprint(args.season, args.round, sig()),
+    ),
   getCalendar: (args: { season: number; force?: boolean }) =>
     load(`calendar:${args.season}`, !!args.force, () => fetchCalendar(args.season, sig())),
   getDriverProfile: (args: { driverId: string; force?: boolean }) =>

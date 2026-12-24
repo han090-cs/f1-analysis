@@ -2,11 +2,12 @@
 // f1-circuits, MIT). Own-drawn top-down F1 car, customizable livery.
 // Physics is an arcade model (acceleration, braking, grip, off-track
 // slowdown) — not real telemetry or a real car simulation.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { CIRCUITS } from "./circuits-data";
 import { EngineSound, gearAndRpm } from "./audio";
 import { CIRCUIT_OUTLINE, type Lang, type RaceData } from "./lib";
-import { Drive3D } from "./Drive3D";
+// Three.js 3D view is a lazy chunk — only loaded when 3D is switched on.
+const Drive3D = lazy(() => import("./Drive3D").then((m) => ({ default: m.Drive3D })));
 
 const D = {
   en: {
@@ -771,6 +772,7 @@ export function DriveMode({
         >
           {view3d ? (
             <div style={{ height: "min(62vw, 82dvh)", minHeight: 280 }}>
+              <Suspense fallback={<p className="p-4 text-[var(--dim)]">Loading 3D…</p>}>
               <Drive3D
                 key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}`}
                 geom={geom}
@@ -783,6 +785,7 @@ export function DriveMode({
                 showAi={opponentsOn}
                 showGhost={ghostOn || Boolean(rivalGhost)}
               />
+              </Suspense>
             </div>
           ) : (
           <svg viewBox={viewBox} className="block w-full" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${geom.name} drive track`}>

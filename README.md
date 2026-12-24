@@ -1,6 +1,9 @@
 # F1 Analysis
 
-Formula 1 race data analysis in a single page — ML race predictions, a
+[![CI](https://github.com/han090-cs/f1-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/han090-cs/f1-analysis/actions/workflows/ci.yml)
+
+Formula 1 race data analysis in a single page (code-split, lazy-loaded
+tabs) — ML race predictions, a
 driveable car on real circuit outlines (2D + Three.js 3D chase camera),
 track-map race replay with synthesized engine sound and Myanmar/English
 commentary, OpenF1 telemetry, lap/pit/tyre analysis, iconic moments,
@@ -16,7 +19,9 @@ Everything runs on free data only — no account, no API key, no card.
 
 ## Features
 
-- **Track map replay** — real circuit outlines with one labelled dot per
+- **First-visit guide** — dismissible, remembered on your device, and
+  reopenable any time with the Guide button
+- **Track map replay** (first/default tab) — real circuit outlines with one labelled dot per
   driver, play/pause/restart, 0.25x–8x speeds including slow motion, lap
   scrubber, timing tower, camera follow, synthesized engine sound
   (Web Audio, off by default), and a Myanmar/English commentary ticker
@@ -24,10 +29,15 @@ Everything runs on free data only — no account, no API key, no card.
 - **Race view** — lap-time chart (clean/raw), gap to leader computed from
   cumulative lap times, position chart, stint bars, pit-stop analysis,
   fastest-lap table, grid-to-finish gain/loss, head-to-head driver
-  compare, favourite-driver pin, chart PNG export
+  compare, favourite-driver pin, chart PNG export, sprint result table
+  on sprint weekends, CSV export (results / lap times / sprint), and an
+  official F1 YouTube highlights link-out per race (search link only —
+  no video embedded or copied)
 - **Telemetry (OpenF1, 2023+)** — real speed/throttle/brake/gear/RPM
   traces, sector times and real tyre compounds from the free historical
-  OpenF1 API
+  OpenF1 API, plus a two-driver compare: distance overlay (distance
+  integrated from the speed trace), delta trace, exact sector deltas,
+  braking zones as % of lap distance, and telemetry CSV export
 - **Analysis tab** — median clean-lap pace, consistency (SD/IQR, box
   plot), stint degradation slopes with R², fuel-corrected pace estimate,
   undercut/overcut gap swing, pit strategy classification and pit
@@ -36,7 +46,8 @@ Everything runs on free data only — no account, no API key, no card.
 - **Prediction tab (ML)** — win %, podium %, predicted finish and DNF
   risk per driver for every 2026 race, plus a grid what-if that re-runs
   the model live in the browser when you change a driver's grid slot.
-  Weather (Open-Meteo, training time) and Elo features included
+  Weather (Open-Meteo, training time) and Elo features included.
+  Downloadable 1200x630 share-card PNG and prediction CSV export
 - **Drive mode** — drive an F1 car around the real circuit outline
   (keyboard WASD/arrows or on-screen touch pedals and steering), AI
   opponents, ghost car, tyre wear, fuel, rain, DRS, lap/sector/best-lap
@@ -56,13 +67,19 @@ Everything runs on free data only — no account, no API key, no card.
   differ across eras)
 - **Season view** — standings, points progression, calendar,
   wins/podiums/poles/DNF reliability table, teammate head-to-head
-  scorecards, constructor qualifying pace ranking
+  scorecards, constructor qualifying pace ranking, a championship
+  what-if calculator (hypothetical race/sprint finishes recompute the
+  standings instantly) and standings CSV export
 - **Weekend tab** — session times (Myanmar time first), countdown,
   session-aware live-status panel, `.ics` calendar reminders with alarms
   and in-page notifications while the tab is open. Real-time live
   timing is paid (OpenF1 real-time / F1 TV), so it is deliberately not
   faked: historical timing/telemetry becomes free about 30 minutes
-  after a session ends, in the Telemetry tab
+  after a session ends, in the Telemetry tab. Complete sprint weekends:
+  sprint race results (Jolpica) and sprint-qualifying fastest laps
+  (OpenF1 when published; an honest empty state under live-session
+  lockdown), sprint CSV export, and circuit weather (Open-Meteo) with a
+  RainViewer rain-radar tile, frame time and coverage labels
 - **Profiles** — driver and constructor career totals from Jolpica
 - **Iconic moments** — eight famous races with stories, key numbers, and
   in-app replay links
@@ -70,6 +87,21 @@ Everything runs on free data only — no account, no API key, no card.
   app shell cache-first, API network-first with cache fallback, so
   Drive/Game/Simulator and the last saved data work offline
 - Season selector 1950–2026 and race selector; English/Myanmar toggle
+
+## Performance (code-splitting)
+
+The build is code-split: a small `index.html` shell plus hashed chunks
+in `assets/`. Heavy tabs load on demand — ML payload (Prediction /
+Simulator), Three.js (Drive 3D / Game), Telemetry, Analysis, Profiles
+and Weekend — so first load is only the track-map + race shell.
+
+- Before: single-file `index.html` of 1,843,930 bytes, all parsed up front
+- After: `index.html` 2,954 bytes + first-load JS 424,886 bytes
+  (gzip about 137 KB) + CSS 28,713 bytes; the remaining chunks
+  (about 1.46 MB) load only when their tab is opened
+
+Chunk URLs are relative, so the same build works at the GitHub Pages
+subpath (`/f1-analysis/`), on Vercel, and from any static folder.
 
 ## Standalone limit (rooms & leaderboard)
 
@@ -122,7 +154,16 @@ as such in the app.
 - Race data: free [Jolpica/Ergast API](https://api.jolpi.ca/ergast/f1/),
   fetched directly from the browser — no account, no API key
 - Telemetry: free historical [OpenF1 API](https://api.openf1.org/v1/)
-  (2023+; real-time is paid there and is skipped, free-only)
+  (2023+; real-time is paid there and is skipped, free-only). OpenF1 is
+  unofficial and not affiliated with Formula 1
+- Race/season data is Jolpica/Ergast, CC BY-NC-SA 4.0
+- Circuit weather: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0);
+  rain radar tiles: [RainViewer](https://www.rainviewer.com/) —
+  coverage varies by region and the frame time is shown in the app
+- Highlights link out to a search on the official Formula 1 YouTube
+  channel; no video is embedded or copied
+- This is an unofficial fan project, not affiliated with Formula 1,
+  the FIA or any team
 - Circuit outlines: [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits)
   (MIT, © Tomislav Bacinger)
 - Intra-lap car position and speed on the track map are constant-speed
@@ -147,12 +188,23 @@ fully bundled offline Capacitor path.
 
 ## Run it
 
-Open `index.html` in a browser, or serve the folder:
+Serve the folder over HTTP — **opening `index.html` as a `file://` URL
+no longer works**, because the code-split chunks are ES modules and
+browsers block module loading from `file://`:
 
 ```sh
 bun install
-bun run build   # rebuilds the single-file index.html from src/
+bun run build        # rebuilds index.html + assets/ chunks from src/
+bunx serve .         # or: python3 -m http.server
+# then open http://localhost:3000 (serve) or http://localhost:8000
 ```
+
+`bun run typecheck` runs the TypeScript check. CI (GitHub Actions,
+free tier, no secrets) runs install with the frozen lockfile,
+typecheck, build, a committed-build drift check
+(`git diff --exit-code index.html assets/`) and a size report on every
+push and pull request to `main` — so commit the rebuilt `index.html`
+and `assets/` together with any `src/` change.
 
 ## Deploy on Vercel
 
