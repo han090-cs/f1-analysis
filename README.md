@@ -14,7 +14,9 @@ mode, a championship Monte Carlo simulator, a fantasy picker and an
 era comparison. English first, with a Myanmar language toggle in the app.
 Dark broadcast timing-screen design.
 
-**Live:** https://han090-cs.github.io/f1-analysis/
+**Live demo:** https://f1-analysis-fawn.vercel.app
+
+**GitHub Pages:** https://han090-cs.github.io/f1-analysis/
 
 Everything runs on free data only — no account, no API key, no card.
 
