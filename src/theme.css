@@ -233,3 +233,82 @@ input[type="range"].scrub::-moz-range-thumb {
 @media (orientation: portrait) and (pointer: coarse) {
   .drive-immersive:fullscreen .drive-canvas { height: 100% !important; }
 }
+
+/* Phone fullscreen / immersive fallback (2026-12-25): the drive area must
+   fill the VISUAL viewport (Android browser chrome shows/hides), respect
+   safe areas, never scroll or pinch-zoom, and keep pedals reachable in
+   portrait and landscape. --drive-vh is fed from visualViewport. */
+.drive-immersive { background: var(--bg); }
+.drive-immersive:fullscreen,
+.drive-immersive-on {
+  height: var(--drive-vh, 100dvh);
+  width: 100dvw;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  touch-action: none;
+  overscroll-behavior: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  box-sizing: border-box;
+}
+.drive-immersive-on {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+.drive-immersive:fullscreen .drive-viewport,
+.drive-immersive-on .drive-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.drive-immersive:fullscreen .drive-canvas,
+.drive-immersive-on .drive-canvas {
+  height: 100% !important;
+  min-height: 0 !important;
+  width: 100%;
+}
+.drive-viewport { touch-action: none; overscroll-behavior: contain; }
+.drive-pad {
+  width: min(19vw, 84px);
+  height: min(19vw, 84px);
+  min-height: 56px;
+  min-width: 56px;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .drive-pad { width: 64px; height: 64px; min-height: 52px; min-width: 52px; }
+  .drive-immersive:fullscreen .drive-canvas,
+  .drive-immersive-on .drive-canvas { min-height: 0 !important; }
+}
+@media (orientation: portrait) and (pointer: coarse) {
+  .drive-pad { width: min(21vw, 80px); height: min(21vw, 80px); }
+}
+/* Pit crew figures (DOM overlay, works over 2D and 3D) */
+.pit-crew-member {
+  display: inline-block;
+  width: 14px;
+  height: 34px;
+  border-radius: 7px 7px 3px 3px;
+  border: 1px solid rgba(242, 240, 234, 0.35);
+  animation: pit-crew-bob 0.42s ease-in-out infinite alternate;
+}
+@keyframes pit-crew-bob {
+  from { transform: translateY(0) rotate(-4deg); }
+  to { transform: translateY(-5px) rotate(4deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pit-crew-member { animation: none; }
+}
+
+/* Fullscreen: only HUD + viewport (pedals/exit/pause inside it) — setup
+   and toggle rows would overflow a phone screen, they return on exit. */
+.drive-immersive:fullscreen .drive-extra,
+.drive-immersive-on .drive-extra { display: none !important; }
+.drive-immersive:fullscreen > div:first-child,
+.drive-immersive-on > div:first-child { flex: 0 0 auto; }
+@media (max-width: 560px) {
+  .drive-immersive:fullscreen .hud-optional,
+  .drive-immersive-on .hud-optional { display: none !important; }
+  .drive-immersive:fullscreen .drive-viewport,
+  .drive-immersive-on .drive-viewport { min-height: 0; }
+}
+select.u-select { max-width: 100%; }

@@ -4,5 +4,15 @@
   "bunVersion": "1.x",
   "installCommand": "bun install",
   "buildCommand": "bun run build",
-  "outputDirectory": "."
+  "outputDirectory": ".",
+  "cleanUrls": false,
+  "trailingSlash": false,
+  "headers": [
+    { "source": "/index.html", "headers": [{ "key": "Cache-Control", "value": "no-cache, must-revalidate" }] },
+    { "source": "/sw.js", "headers": [
+      { "key": "Cache-Control", "value": "no-cache, must-revalidate" },
+      { "key": "Service-Worker-Allowed", "value": "/" }
+    ] },
+    { "source": "/assets/(.*)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }] }
+  ]
 }

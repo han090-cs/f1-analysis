@@ -50,10 +50,20 @@ Everything runs on free data only — no account, no API key, no card.
   Weather (Open-Meteo, training time) and Elo features included.
   Downloadable 1200x630 share-card PNG and prediction CSV export
 - **Drive mode** — drive an F1 car around the real circuit outline
-  (keyboard WASD/arrows, gamepad, or on-screen touch pedals and
-  steering), AI opponents, ghost car with live ghost delta, tyre wear,
-  fuel, rain, DRS, lap/sector/best-lap timing, look-ahead camera follow,
-  engine sound tied to RPM, shift lights, minimap, and a car customizer
+  (keyboard WASD/arrows, gamepad, multi-touch pedals/steering, or tilt
+  steering with permission + calibration), AI opponents that overtake,
+  defend and occasionally spin (AI vs AI too), ghost car with live ghost
+  delta, tyre wear, fuel, rain, DRS, lap/sector/best-lap timing,
+  follow/full-track/cockpit cameras with a rear-mirror strip (2D) and a
+  real mirror render (3D), pause/resume/restart, haptics (kerb/collision
+  vibration, toggleable), and a car customizer. Handling model (arcade,
+  labelled in-app): ramping brake pressure with brake-balance lock-up,
+  front-tyre saturation understeer, rear-slip oversteer, collision
+  front-wing damage (cooldown-capped, needs closing speed; pit stop
+  repairs), and setup tuning — wing angle, tyre pressure, brake balance.
+  Engine sound is synthesized and off by default: gear-shift cut/blip,
+  tyre screech from slip, kerb rumble, crowd swell at start/finish,
+  collision thud
   (body colour, livery stripe, wing colour/style, driver number, team
   name, saved on your device). Graphics in both 2D and the Three.js 3D
   chase-camera view: procedural asphalt/kerbs/runoff/grass, grid slots,
@@ -72,16 +82,26 @@ Everything runs on free data only — no account, no API key, no card.
   warnings and penalties, DRS rules (race only, from lap 2, within
   about 1s of the car ahead, green flag only), podium, full
   classification, career points saved on your device, engineer radio in
-  English/Myanmar, and Easy/Medium/Hard difficulty
+  English/Myanmar, Easy/Medium/Hard difficulty, animated pit crew during
+  stops (2D overlay + 3D figures), and optional dynamic weather that
+  changes mid-race with engineer warnings
 - **Fullscreen driving** — immersive fullscreen on phone, tablet and
-  desktop (Fullscreen API with landscape lock where the browser
-  supports it, `100dvh` fallback otherwise), edge touch controls, HUD,
-  timing tower and minimap overlays, an always-visible exit button, and
-  a rotate suggestion in portrait (portrait stays playable)
-- **Game tab** — async ghost-race rooms with 6-letter room codes,
-  per-circuit lap leaderboard, and an 8-round career-mode championship
-  against 19 AI benchmark drivers (progress saved on this device).
-  See the standalone limit below
+  desktop (Fullscreen API with landscape lock where supported, plus a
+  fixed immersive overlay fallback sized to the visual viewport when the
+  API is unavailable/rejected), safe-area padding, no scroll/pinch-zoom,
+  edge touch controls that stay inside the viewport in portrait and
+  landscape, HUD/timing-tower/minimap/mirror overlays, an
+  always-reachable exit button, and a rotate suggestion in portrait
+  (portrait stays playable)
+- **Game tab** — **live P2P racing**: real-time wheel-to-wheel over a
+  direct WebRTC data channel between two browsers (positions sync live,
+  free public STUN, no account/server; signalling is manual offer/answer
+  code exchange by chat, and strict-NAT pairs without a TURN relay may
+  fail — labelled in-app), plus async ghost-race rooms with 6-letter
+  room codes, per-circuit lap leaderboard, an 8-round career-mode
+  championship against 19 AI benchmark drivers, and **save-code sync**
+  (export/import one code carrying leaderboard, rooms, career and custom
+  car — no signup, no cloud). See the standalone limit below
 - **Simulator tab** — championship Monte Carlo simulator (2,000–20,000 simulated seasons; a 20,000-run at the
   default car factors gave Verstappen the title in about 69.17% of runs), fantasy picker from the ML
   probabilities (exhaustive 5-driver search under a $100m budget,
@@ -103,13 +123,24 @@ Everything runs on free data only — no account, no API key, no card.
   sprint race results (Jolpica) and sprint-qualifying fastest laps
   (OpenF1 when published; an honest empty state under live-session
   lockdown), sprint CSV export, and circuit weather (Open-Meteo) with a
-  RainViewer rain-radar tile, frame time and coverage labels
+  RainViewer rain-radar tile, frame time and coverage labels.
+  **2027 calendar**: Jolpica has no 2027 data yet (verified 2026-12-25),
+  but OpenF1 has published 25 meetings (24 GPs + pre-season testing,
+  Bahrain race 2027-03-14 to Abu Dhabi 2027-12-12) — fetched live from
+  OpenF1 with session times in Myanmar time and a source label; no dates
+  are invented, and the end-of-2026 Elo outlook stays as form guide
 - **Profiles** — driver and constructor career totals from Jolpica
 - **Iconic moments** — eight famous races with stories, key numbers, and
   in-app replay links
-- **PWA** — installable (`manifest.webmanifest` + `sw.js` + icons):
-  app shell cache-first, API network-first with cache fallback, so
-  Drive/Game/Simulator and the last saved data work offline
+- **PWA** — installable (`manifest.webmanifest` + `sw.js` + icons).
+  Service worker: navigations/index.html network-first (a stale cached
+  shell pinning old hashed chunks after a redeploy was the 2026-12-25
+  "track map doesn't work on Vercel" root cause — fixed, with the cache
+  name stamped per build and old caches purged on activate), hashed
+  `assets/` chunks cache-first, API network-first with cache fallback,
+  so Drive/Game/Simulator and the last saved data work offline.
+  `vercel.json` sends no-cache for `index.html`/`sw.js` and immutable
+  caching for hashed assets
 - Season selector 1950–2026 and race selector; English/Myanmar toggle
 
 ## Performance (code-splitting)

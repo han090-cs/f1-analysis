@@ -33,6 +33,10 @@ export class EngineSound {
   private noiseGain: GainNode | null = null;
   private noiseFilter: BiquadFilterNode | null = null;
   private rumbleGain: GainNode | null = null;
+  private screechGain: GainNode | null = null;
+  private screechFilter: BiquadFilterNode | null = null;
+  private crowdGain: GainNode | null = null;
+  private crowdFilter: BiquadFilterNode | null = null;
   private running = false;
   private lastGear = 0;
   private level = 0; // current master target, for smooth envelopes
@@ -158,6 +162,14 @@ export class EngineSound {
     this.noiseGain = hiss.g;
     const rumble = mkNoise("lowpass", 240, 0.4);
     this.rumbleGain = rumble.g;
+    // Tyre screech: narrow band-passed noise, gain driven by slip.
+    const screech = mkNoise("bandpass", 950, 7);
+    this.screechFilter = screech.f;
+    this.screechGain = screech.g;
+    // Crowd: broad low-passed noise swell (grandstands / finish).
+    const crowd = mkNoise("lowpass", 720, 0.3);
+    this.crowdFilter = crowd.f;
+    this.crowdGain = crowd.g;
 
     return ctx;
   }
@@ -199,8 +211,49 @@ export class EngineSound {
     this.oscA = this.oscB = this.harm2 = this.harm3 = this.sub = null;
     this.harm2Gain = this.harm3Gain = this.subGain = null;
     this.noiseGain = this.rumbleGain = null;
+    this.screechGain = this.crowdGain = null;
+    this.screechFilter = this.crowdFilter = null;
     this.noiseFilter = null;
     if (ctx) window.setTimeout(() => void ctx.close().catch(() => undefined), 380);
+  }
+
+  /**
+   * Arcade FX layer (synthesized, same master): tyre screech from slip
+   * 0..1, crowd swell 0..1 (near grandstands / start-finish), kerb rumble
+   * 0..1. All zero = silent. Only audible while the engine sound is on.
+   */
+  setFx(fx: { slip?: number; crowd?: number; kerb?: number }): void {
+    if (!this.ctx || !this.running) return;
+    const t = this.ctx.currentTime;
+    const slip = Math.min(1, Math.max(0, fx.slip ?? 0));
+    this.screechGain?.gain.setTargetAtTime(slip * slip * 0.05, t, 0.05);
+    this.screechFilter?.frequency.setTargetAtTime(820 + slip * 520, t, 0.06);
+    const crowd = Math.min(1, Math.max(0, fx.crowd ?? 0));
+    this.crowdGain?.gain.setTargetAtTime(crowd * 0.035, t, 0.35);
+    this.crowdFilter?.frequency.setTargetAtTime(560 + crowd * 520, t, 0.4);
+    const kerb = Math.min(1, Math.max(0, fx.kerb ?? 0));
+    if (kerb > 0) {
+      // Kerb buzz: amplitude-modulated rumble via quick gain steps.
+      this.rumbleGain?.gain.setTargetAtTime(0.02 + kerb * 0.05, t, 0.02);
+    }
+  }
+
+  /** Short synthesized thud for a collision (strength 0..1). */
+  thud(strength = 0.6): void {
+    if (!this.ctx || !this.running || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(110, t);
+    osc.frequency.exponentialRampToValueAtTime(42, t + 0.18);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(Math.min(1, strength) * 0.5, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(t);
+    osc.stop(t + 0.25);
   }
 
   /**

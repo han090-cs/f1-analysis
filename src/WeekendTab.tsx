@@ -1,13 +1,16 @@
 // Race weekend tab: session schedule + countdown from Jolpica calendar
 // times, shown in Myanmar time (UTC+6:30) and the viewer's local time.
-// 2027 is not in the Jolpica data yet (verified empty 2026-12-24) — shown
-// honestly with a model outlook from end-of-2026 Elo, no invented dates.
+// 2027: Jolpica has no 2027 calendar yet (verified empty 2026-12-25), but
+// OpenF1 published the 2027 meetings/sessions (verified 2026-12-25:
+// 24 GPs + pre-season testing) — fetched live below, no invented dates.
+// End-of-2026 Elo outlook stays as the pre-season form guide.
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { teamColor, type Lang, type SeasonData } from "./lib";
 import { ELO_RATINGS } from "./ml-upgrade-data";
 import { CircuitWeather, SprintWeekends } from "./quality";
+import { openF1 } from "./openf1";
 
 const W = {
   en: {
@@ -23,9 +26,12 @@ const W = {
     loading: "Loading calendar…",
     loadError: "Could not load the calendar.",
     retry: "Retry",
-    outlookTitle: "2027 — calendar not in the data yet",
+    outlookTitle: "2027 calendar — published on OpenF1",
     outlookNote:
-      "Jolpica has no 2027 calendar yet (seasons run 1950–2026 in the free data), so no 2027 dates are shown rather than inventing them. Below is a pre-season model outlook only: end-of-2026 driver Elo ratings (pairwise-vs-field, K=32) as the form guide going into 2027. It is not a prediction of any specific race.",
+      "Jolpica has no 2027 calendar yet (its seasons run 1950–2026), but OpenF1 has published the 2027 meetings and session times — fetched live below, nothing invented. If OpenF1 is unreachable, no dates are shown rather than guessing. The Elo table under it is the pre-season form guide (end of 2026), not a race prediction.",
+    cal2027Loading: "Loading 2027 calendar from OpenF1…",
+    cal2027Error: "2027 calendar could not be loaded from OpenF1 right now — no dates shown rather than guessing.",
+    cal2027Note: "Source: OpenF1 meetings/sessions (free). Times in Myanmar time first. Jolpica results/standings for 2027 will appear once its data starts.",
     eloCol: "Elo (end of 2026)",
     driverCol: "Driver",
     reminders: "Race reminders",
@@ -59,9 +65,12 @@ const W = {
     loading: "Calendar ယူနေသည်…",
     loadError: "Calendar မရပါ။",
     retry: "ပြန်ကြိုးစား",
-    outlookTitle: "2027 — calendar က data တွင် မရှိသေးပါ",
+    outlookTitle: "2027 calendar — OpenF1 မှာ ထွက်ပြီ",
     outlookNote:
-      "Jolpica တွင် 2027 calendar မရှိသေးပါ (free data တွင် season 1950–2026 သာ ရှိသည်)၊ ထို့ကြောင့် ရက်စွဲများ မခန့်မှန်းဘဲ မပြပါ။ အောက်ကဟာက pre-season model outlook သာဖြစ်သည် — 2026 အဆုံး driver Elo rating (pairwise-vs-field, K=32) ကို 2027 အတွက် form guide အဖြစ် ပြထားသည်။ ပြိုင်ပွဲတစ်ခုချင်း ခန့်မှန်းချက် မဟုတ်ပါ။",
+      "Jolpica မှာ 2027 calendar မရှိသေးပါ (season 1950–2026 သာ)၊ ဒါပေမယ့် OpenF1 က 2027 meeting နဲ့ session အချိန်တွေ ထုတ်ပြီးပြီ — အောက်မှာ live ယူပြထားသည်၊ မခန့်မှန်းပါ။ OpenF1 မရရင် ရက်စွဲ မပြပါ။ အောက်က Elo ဇယားက pre-season form guide (2026 အဆုံး) သာဖြစ်ပြီး ပြိုင်ပွဲ ခန့်မှန်းချက် မဟုတ်ပါ။",
+    cal2027Loading: "OpenF1 ကနေ 2027 calendar ယူနေသည်…",
+    cal2027Error: "OpenF1 ကနေ 2027 calendar အခုမရပါ — မခန့်မှန်းဘဲ ရက်စွဲ မပြပါ။",
+    cal2027Note: "Source: OpenF1 meetings/sessions (free)။ မြန်မာအချိန် အရင်ပြထားသည်။ Jolpica 2027 result/standing က သူ့ data စမှ ပေါ်မည်။",
     eloCol: "Elo (2026 အဆုံး)",
     driverCol: "Driver",
     reminders: "ပြိုင်ပွဲ သတိပေးချက်များ",
@@ -142,6 +151,97 @@ function downloadIcs(filename: string, sessions: IcsSession[], leadMinutes: numb
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+
+interface Of1Meeting {
+  meeting_key: number;
+  meeting_name: string;
+  location: string;
+  country_name: string;
+  circuit_short_name: string;
+  date_start: string;
+  is_cancelled?: boolean;
+}
+interface Of1Session2027 {
+  meeting_key: number;
+  session_name: string;
+  date_start: string;
+}
+
+/** 2027 calendar from OpenF1 (published; Jolpica has none yet). Live fetch,
+ *  honest empty/error states — dates are never invented. */
+function Calendar2027({ lang, t }: { lang: Lang; t: Record<keyof (typeof W)["en"], string> }) {
+  const q = useQuery({
+    queryKey: ["openf1-2027"],
+    queryFn: async () => {
+      const [meetings, sessions] = await Promise.all([
+        openF1<Of1Meeting>("meetings?year=2027"),
+        openF1<Of1Session2027>("sessions?year=2027"),
+      ]);
+      return { meetings: meetings.filter((m) => !m.is_cancelled), sessions };
+    },
+    staleTime: 6 * 60 * 60 * 1000,
+    retry: 1,
+  });
+  if (q.isPending) return <p className="py-6 text-[var(--dim)]">{t.cal2027Loading}</p>;
+  if (q.isError || !q.data || q.data.meetings.length === 0) {
+    return (
+      <div className="py-6">
+        <p className="text-[var(--dim)]">{t.cal2027Error}</p>
+        <button type="button" className="text-link font-bold" onClick={() => void q.refetch()}>{t.retry}</button>
+      </div>
+    );
+  }
+  const { meetings, sessions } = q.data;
+  const gps = meetings.filter((m) => m.meeting_name.includes("Grand Prix"));
+  return (
+    <div className="mt-4">
+      <p className="tnum font-bold">
+        {gps.length} Grands Prix · {meetings.length - gps.length} testing · {sessions.length} sessions
+      </p>
+      <p className="mt-1 text-sm text-[var(--dim)]">{t.cal2027Note}</p>
+      <div className="mt-4 space-y-6">
+        {meetings.map((m, i) => {
+          const mine = sessions
+            .filter((s) => s.meeting_key === m.meeting_key)
+            .sort((a, b) => a.date_start.localeCompare(b.date_start));
+          const raceSession = mine.find((s) => s.session_name === "Race");
+          return (
+            <div key={m.meeting_key} className="rule pt-3">
+              <p className="flex flex-wrap items-baseline gap-x-4">
+                <span className="eyebrow">{m.meeting_name.includes("Grand Prix") ? `${t.round} ${gps.indexOf(m) + 1}` : "Testing"}</span>
+                <span className="serif text-xl font-bold">{m.meeting_name}</span>
+                <span className="text-sm text-[var(--dim)]">
+                  {m.circuit_short_name} · {m.location}, {m.country_name}
+                </span>
+                {raceSession && (
+                  <span className="tnum ml-auto font-bold">
+                    {fmtInZone(raceSession.date_start, "Asia/Yangon", lang)}
+                    <span className="ml-1 text-xs text-[var(--dim)]">{t.myanmar}</span>
+                  </span>
+                )}
+              </p>
+              <table className="timing-table mt-2 text-sm sm:text-base">
+                <tbody>
+                  {mine.map((s) => (
+                    <tr key={`${s.session_name}-${s.date_start}`}>
+                      <td className={s.session_name === "Race" ? "font-bold" : undefined}>{s.session_name}</td>
+                      <td className="tnum text-right">
+                        {fmtInZone(s.date_start, "Asia/Yangon", lang)}
+                        <span className="ml-1 text-xs text-[var(--dim)]">{t.myanmar}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <span className="hidden">{i}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 export function WeekendTab({ season, lang }: { season: SeasonData; lang: Lang }) {
@@ -406,6 +506,7 @@ export function WeekendTab({ season, lang }: { season: SeasonData; lang: Lang })
       <section>
         <h3 className="serif text-2xl font-bold">{t.outlookTitle}</h3>
         <p className="mt-2 max-w-3xl text-[var(--dim)]">{t.outlookNote}</p>
+        <Calendar2027 lang={lang} t={t} />
         <div className="mt-3 overflow-x-auto">
           <table className="timing-table text-sm sm:text-base">
             <thead>

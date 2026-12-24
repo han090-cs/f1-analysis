@@ -4,18 +4,21 @@
 // this is turn-based ghost racing on the free Space backend — you drive a
 // lap, your trace is stored, friends race your ghost whenever they open
 // the room. Labelled as async everywhere it appears.
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { CIRCUITS } from "./circuits-data";
 import { DriveMode, type CompletedLap, type RivalGhost } from "./DriveMode";
 import type { Lang, RaceData } from "./lib";
+import { P2PRace, type PeerState, type P2PStatus } from "./p2p";
+import { applySaveCode, collectSave, inspectSaveCode } from "./savecode";
+import type { RemoteCarState } from "./DriveMode";
 
 const G = {
   en: {
     title: "Game — rooms, leaderboard, career",
     asyncNote:
-      "Async ghost racing: create a room and race ghost traces turn-by-turn. Standalone limit: this static site has no backend, so rooms, leaderboard laps and ghosts are stored on this device/browser only — a room code does not sync to a friend's device. Real-time wheel-to-wheel would need a paid server, so it is not faked.",
+      "Two ways to race a friend, both free with no account: (1) LIVE P2P below — real-time wheel-to-wheel over a direct WebRTC connection between your browsers, positions sync live; you swap two codes by chat to connect (no server). (2) Async ghost rooms — race stored ghost traces turn-by-turn; standalone limit: rooms/leaderboard/ghosts live on this device only, so ghost room codes do not sync to a friend's device.",
     yourName: "Your driver name",
     circuit: "Circuit",
     createRoom: "Create room",
@@ -63,7 +66,7 @@ const G = {
   my: {
     title: "Game — room၊ leaderboard၊ career",
     asyncNote:
-      "Async ghost racing: room ဖွင့်ပြီး ghost trace တွေကို အလှည့်ကျ ပြိုင်ရသည်။ Standalone limit: ဒီ static site မှာ backend မရှိသဖြင့် room၊ leaderboard lap နှင့် ghost များက ဒီ device/browser မှာပဲ သိမ်းထားသည် — room code က သူငယ်ချင်း device ဆီ sync မဖြစ်ပါ။ Real-time တစ်ပြိုင်တည်း ပြိုင်ဖို့ paid server လိုသဖြင့် အတု မလုပ်ထားပါ။",
+      "သူငယ်ချင်းနဲ့ ပြိုင်နည်း ၂ မျိုး၊ နှစ်မျိုးလုံး free၊ account မလို: (1) အောက်က LIVE P2P — browser နှစ်ခုကြား တိုက်ရိုက် WebRTC connection ဖြင့် real-time တစ်ပြိုင်တည်း ပြိုင်၊ position တွေ live sync ဖြစ်သည်၊ connect လုပ်ဖို့ code ၂ ခု chat ကနေ လဲရမည် (server မလို)။ (2) Async ghost room — သိမ်းထားတဲ့ ghost trace တွေကို အလှည့်ကျ ပြိုင်၊ standalone limit: room/leaderboard/ghost က ဒီ device မှာပဲ ရှိသဖြင့် ghost room code က သူငယ်ချင်း device ဆီ sync မဖြစ်ပါ။",
     yourName: "ကိုယ့် driver နာမည်",
     circuit: "Circuit",
     createRoom: "Room ဖွင့်ရန်",
@@ -164,6 +167,151 @@ function aiBenchmarks(circuitId: string): { name: string; lap: number }[] {
   })).sort((a, b) => a.lap - b.lap);
 }
 
+
+// ---- Live P2P race (WebRTC, manual code exchange, free/no signup) ----
+function P2PPanel({ lang, circuitId, onCircuit, remoteRef, sendRef }: {
+  lang: Lang;
+  circuitId: string;
+  onCircuit: (id: string) => void;
+  remoteRef: { current: RemoteCarState | null };
+  sendRef: { current: ((s: RemoteCarState) => void) | null };
+}) {
+  const my = lang === "my";
+  const p2pRef = useRef<P2PRace | null>(null);
+  const [status, setStatus] = useState<P2PStatus>("idle");
+  const [detail, setDetail] = useState("");
+  const [myCode, setMyCode] = useState("");
+  const [theirCode, setTheirCode] = useState("");
+  const [remoteName, setRemoteName] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!p2pRef.current) p2pRef.current = new P2PRace();
+  const p2p = p2pRef.current;
+  useEffect(() => {
+    p2p.onStatus = (s, d) => { setStatus(s); setDetail(d ?? ""); };
+    p2p.onRemote = (s: PeerState) => {
+      remoteRef.current = { ...s };
+      setRemoteName(s.name);
+      if (s.circuitId && s.circuitId !== circuitId) onCircuit(s.circuitId);
+    };
+    sendRef.current = (s) => p2p.sendState({ ...s, number: s.number ?? "" });
+    return () => { sendRef.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [circuitId]);
+  useEffect(() => () => { p2p.close(); remoteRef.current = null; }, [p2p, remoteRef]);
+  const run = async (fn: () => Promise<string | void>) => {
+    setBusy(true);
+    try {
+      const code = await fn();
+      if (typeof code === "string") setMyCode(code);
+    } catch (e) {
+      setStatus("error");
+      setDetail(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  };
+  const statusText = status === "connected"
+    ? (my ? `ချိတ်ဆက်ပြီး — ${remoteName ?? "ပြိုင်ဘက်"} နဲ့ live ပြိုင်နေသည်။ အောက်မှာ မောင်း!` : `Connected — racing live vs ${remoteName ?? "your rival"}. Drive below!`)
+    : status === "offer-ready" ? (my ? "Offer code ကို သူငယ်ချင်းဆီ ပို့ပါ၊ သူ့ answer code ပြန်ရရင် အောက်မှာ paste လုပ်ပါ။" : "Send this offer code to your friend; paste their answer code back below.")
+    : status === "answer-ready" ? (my ? "Answer code ကို host ဆီ ပြန်ပို့ပါ — သူ paste လုပ်တာနဲ့ ချိတ်မည်။" : "Send this answer code back to the host — you connect when they paste it.")
+    : status === "connecting" ? (my ? "ချိတ်ဆက်နေသည်…" : "Connecting…")
+    : status === "error" ? detail
+    : status === "closed" ? (my ? "Connection ပိတ်သွားပြီ။" : "Connection closed.")
+    : (my ? "Host အဖြစ် offer code ဖွင့်ပါ၊ သို့မဟုတ် သူငယ်ချင်းရဲ့ offer code paste လုပ်ပါ။" : "Create an offer code as host, or paste a friend's offer code to join.");
+  return (
+    <div className="rule-strong mt-5 px-3 py-4" style={{ background: "var(--panel)" }} aria-label="Live P2P race">
+      <h4 className="serif text-xl font-bold">{my ? "Live P2P race — real-time (free, account မလို)" : "Live P2P race — real-time (free, no signup)"}</h4>
+      <p className="mt-1 max-w-3xl text-sm text-[var(--dim)]">
+        {my
+          ? "Browser နှစ်ခုကြား တိုက်ရိုက် WebRTC data channel — position တွေ live sync ဖြစ်သည်၊ paid server မလို။ Signalling က code လဲလှယ်ခြင်း ဖြစ်သည် (Messenger စသည်ဖြင့် ပို့နိုင်သည်)။ STUN က free public server သုံးသည်၊ TURN relay မရှိသဖြင့် strict NAT တချို့ ချိတ်မရနိုင်ပါ — အဲဒီအခါ network ပြောင်းစမ်းပါ။ နှစ်ယောက်လုံး circuit တစ်ခုတည်း ရွေးထားပါ (remote circuit ကို အလိုအလျောက် လိုက်ပြောင်းပေးသည်)။"
+          : "Direct WebRTC data channel between the two browsers — positions sync live, no paid server. Signalling is manual code exchange (send the codes by any chat). Free public STUN is used; there is no TURN relay, so some strict-NAT pairs may fail — try another network then. Both drivers use the same circuit (yours auto-switches to the remote driver's circuit)."}
+      </p>
+      <p className="mt-2 font-bold" role="status" style={{ color: status === "connected" ? "var(--good)" : status === "error" ? "var(--accent)" : undefined }}>{statusText}</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className="driver-toggle font-bold" disabled={busy} onClick={() => void run(() => p2p.createOffer())}>
+          {my ? "၁။ Host — offer code ဖွင့်" : "1. Host — create offer code"}
+        </button>
+        <button type="button" className="driver-toggle font-bold" disabled={busy || theirCode.trim().length < 10} onClick={() => void run(() => p2p.acceptOffer(theirCode))}>
+          {my ? "Join — offer paste ပြီး answer ယူ" : "Join — paste offer, get answer"}
+        </button>
+        <button type="button" className="driver-toggle font-bold" disabled={busy || theirCode.trim().length < 10} onClick={() => void run(() => p2p.acceptAnswer(theirCode))}>
+          {my ? "၂။ Host — answer paste ပြီး ချိတ်" : "2. Host — paste answer & connect"}
+        </button>
+        {status !== "idle" && (
+          <button type="button" className="text-link font-bold" onClick={() => { p2p.close(); remoteRef.current = null; setMyCode(""); setRemoteName(null); }}>
+            {my ? "ဖြုတ်ရန်" : "Disconnect"}
+          </button>
+        )}
+      </div>
+      {myCode && (
+        <label className="mt-3 flex flex-col">
+          <span className="eyebrow">{my ? "ကိုယ့် code (copy ပြီး ပို့ပါ)" : "Your code (copy & send)"}</span>
+          <textarea className="tnum w-full border p-2 text-xs" style={{ borderColor: "var(--border)", background: "var(--bg)", color: "var(--text)" }} rows={3} readOnly value={myCode} aria-label="Your P2P code" onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" className="text-link mt-1 self-start font-bold" onClick={() => { void navigator.clipboard?.writeText(myCode).catch(() => undefined); }}>
+            {my ? "Code copy" : "Copy code"}
+          </button>
+        </label>
+      )}
+      <label className="mt-3 flex flex-col">
+        <span className="eyebrow">{my ? "သူငယ်ချင်းရဲ့ code paste" : "Paste friend's code"}</span>
+        <textarea className="tnum w-full border p-2 text-xs" style={{ borderColor: "var(--border)", background: "var(--bg)", color: "var(--text)" }} rows={3} value={theirCode} onChange={(e) => setTheirCode(e.target.value)} aria-label="Friend's P2P code" placeholder="F1P2P1.…" />
+      </label>
+    </div>
+  );
+}
+
+// ---- Save-code sync (no signup) ----
+function SaveCodePanel({ lang }: { lang: Lang }) {
+  const my = lang === "my";
+  const [code, setCode] = useState("");
+  const [importText, setImportText] = useState("");
+  const [msg, setMsg] = useState("");
+  const summaryText = (s: ReturnType<typeof inspectSaveCode>) =>
+    `${s.laps} laps · ${s.rooms} rooms · career round ${s.careerRound ?? "—"} · career pts ${s.careerPoints ?? "—"} · ${s.carTeam ?? "—"} · ${s.driverName ?? "—"}`;
+  return (
+    <div className="mt-5 border px-3 py-4" style={{ borderColor: "var(--border)", background: "var(--panel)" }} aria-label="Save code sync">
+      <h4 className="serif text-xl font-bold">{my ? "Save code sync — account မလိုဘဲ device လဲ" : "Save-code sync — move devices, no signup"}</h4>
+      <p className="mt-1 max-w-3xl text-sm text-[var(--dim)]">
+        {my
+          ? "Leaderboard lap၊ room၊ career၊ custom car၊ driver နာမည် အကုန်ကို code တစ်ခုထဲ ထုပ်ပေးသည်။ တခြား device/browser မှာ paste လုပ်ရင် ပြန်ရမည်။ Cloud/account မရှိပါ — code ကိုယ်တိုင်က sync ဖြစ်သည်၊ code ရတဲ့သူက save ကို သုံးနိုင်သဖြင့် ကိုယ်ပိုင်သာ ထားပါ။"
+          : "Packs leaderboard laps, rooms, career, custom car and driver name into one code. Paste it on another device/browser to restore. No cloud or account — the code itself is the sync, so keep it private: anyone with the code can load your save."}
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" className="driver-toggle font-bold" onClick={() => {
+          const { code: c, summary } = collectSave();
+          setCode(c);
+          setMsg((my ? "Save code ထုတ်ပြီး: " : "Save code created: ") + summaryText(summary));
+        }}>
+          {my ? "Save code ထုတ်" : "Create save code"}
+        </button>
+        <button type="button" className="driver-toggle font-bold" disabled={importText.trim().length < 10} onClick={() => {
+          try {
+            const s = applySaveCode(importText);
+            setMsg((my ? "Import ပြီးပြီ — page reload လုပ်မည်: " : "Imported — reloading: ") + summaryText(s));
+            window.setTimeout(() => window.location.reload(), 900);
+          } catch (e) {
+            setMsg(e instanceof Error ? e.message : String(e));
+          }
+        }}>
+          {my ? "Save code import" : "Import save code"}
+        </button>
+      </div>
+      {msg && <p className="mt-2 font-bold" role="status">{msg}</p>}
+      {code && (
+        <label className="mt-3 flex flex-col">
+          <span className="eyebrow">{my ? "ကိုယ့် save code" : "Your save code"}</span>
+          <textarea className="tnum w-full border p-2 text-xs" style={{ borderColor: "var(--border)", background: "var(--bg)", color: "var(--text)" }} rows={4} readOnly value={code} aria-label="Your save code" onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" className="text-link mt-1 self-start font-bold" onClick={() => { void navigator.clipboard?.writeText(code).catch(() => undefined); }}>
+            {my ? "Code copy" : "Copy code"}
+          </button>
+        </label>
+      )}
+      <label className="mt-3 flex flex-col">
+        <span className="eyebrow">{my ? "Save code paste" : "Paste save code"}</span>
+        <textarea className="tnum w-full border p-2 text-xs" style={{ borderColor: "var(--border)", background: "var(--bg)", color: "var(--text)" }} rows={4} value={importText} onChange={(e) => setImportText(e.target.value)} aria-label="Paste save code" placeholder="F1SAVE1.…" />
+      </label>
+    </div>
+  );
+}
+
 export function GameTab({ race, lang }: { race: RaceData; lang: Lang }) {
   const t = G[lang];
   const queryClient = useQueryClient();
@@ -181,6 +329,8 @@ export function GameTab({ race, lang }: { race: RaceData; lang: Lang }) {
   const [driveCircuit, setDriveCircuit] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const bestSubmittedRef = useRef<Record<string, number>>({});
+  const remoteRef = useRef<RemoteCarState | null>(null);
+  const sendRef = useRef<((s: RemoteCarState) => void) | null>(null);
 
   const [career, setCareer] = useState<CareerState>(loadCareer);
   const [careerBest, setCareerBest] = useState<number | null>(null);
@@ -317,6 +467,14 @@ export function GameTab({ race, lang }: { race: RaceData; lang: Lang }) {
       <section>
         <h3 className="serif text-2xl font-bold">{t.title}</h3>
         <p className="mt-2 max-w-3xl text-[var(--dim)]">{t.asyncNote}</p>
+        <P2PPanel
+          lang={lang}
+          circuitId={driveCircuit ?? circuitId}
+          onCircuit={(id) => { setCircuitId(id); setDriveCircuit(id); }}
+          remoteRef={remoteRef}
+          sendRef={sendRef}
+        />
+        <SaveCodePanel lang={lang} />
 
         <div className="mt-4 flex flex-wrap items-end gap-x-6 gap-y-3">
           <label className="flex flex-col">
@@ -583,6 +741,8 @@ export function GameTab({ race, lang }: { race: RaceData; lang: Lang }) {
             forceOutlineId={driveCircuit}
             rivalGhost={rival}
             onLapComplete={onLapComplete}
+            remoteRef={remoteRef}
+            onLocalState={(s) => sendRef.current?.(s)}
           />
         </div>
       </section>

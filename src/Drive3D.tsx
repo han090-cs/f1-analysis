@@ -56,6 +56,9 @@ interface Props {
   quality?: Quality;
   brakingRef?: { current: boolean };
   throttleRef?: { current: boolean };
+  cameraMode?: "chase" | "cockpit";
+  remoteRef?: { current: { name: string; color: string; circuitId: string; x: number; y: number; h: number; ts: number } | null };
+  pitTimerRef?: { current: number };
 }
 
 const COMPOUND_RING: Record<string, string> = { soft: "#e10600", medium: "#ffd12e", hard: "#f2f0ea", wet: "#3671c6" };
@@ -638,6 +641,29 @@ export function Drive3D(props: Props) {
 
     const player = buildCar(stateRef.current.design.body, stateRef.current.design.stripe, stateRef.current.design.wing);
     scene.add(player.group);
+    let remoteRig: CarRig | null = null;
+    // Pit crew: simple animated figures at the pit box (visible in a stop).
+    const crew = new THREE.Group();
+    const crewBodies: THREE.Mesh[] = [];
+    for (let i = 0; i < 8; i++) {
+      const body = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.26, 0.85, 3, 8),
+        new THREE.MeshStandardMaterial({ color: i % 2 ? "#23232c" : "#c8102e", roughness: 0.8 }),
+      );
+      body.position.set(-3 + i * 0.9, 0.85, i % 2 ? 2.2 : -2.2);
+      body.castShadow = true;
+      crew.add(body);
+      crewBodies.push(body);
+      const tyreStack = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.36, 0.36, 0.5, 14),
+        new THREE.MeshStandardMaterial({ color: "#0b0b0d", roughness: 0.95 }),
+      );
+      tyreStack.position.set(-3 + i * 0.9, 0.25, i % 2 ? 3.1 : -3.1);
+      crew.add(tyreStack);
+    }
+    crew.visible = false;
+    scene.add(crew);
+    const mirrorCam = new THREE.PerspectiveCamera(48, 3.2, 0.5, 900);
     const ghost = buildCar("#f2f0ea", "#9b978c", "#55555f", true);
     ghost.group.visible = false;
     scene.add(ghost.group);
@@ -766,6 +792,33 @@ export function Drive3D(props: Props) {
           camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 3);
           camera.updateProjectionMatrix();
         }
+        if (st.cameraMode === "cockpit") {
+          // Driver eye point: just above/behind the halo, looking ahead.
+          camera.position.set(car.x + fx * 0.15, 1.18, car.y + fy * 0.15);
+          camera.lookAt(car.x + fx * 42, 0.72, car.y + fy * 42);
+          if (Math.abs(camera.fov - 68) > 0.05) { camera.fov = 68; camera.updateProjectionMatrix(); }
+        }
+        // Pit crew at the player's pit box while a stop runs.
+        const pitT = st.pitTimerRef?.current ?? 0;
+        crew.visible = pitT > 0;
+        if (crew.visible) {
+          crew.position.set(car.x, 0, car.y);
+          crew.rotation.y = -car.heading;
+          crewBodies.forEach((b, i) => { b.position.y = 0.85 + Math.abs(Math.sin(now / 130 + i * 1.3)) * 0.16; });
+        }
+        // P2P remote car (live position from the data channel).
+        const rem = st.remoteRef?.current;
+        if (rem && Date.now() - rem.ts < 4000) {
+          if (!remoteRig) {
+            remoteRig = buildCar(rem.color, "#f2f0ea", "#16161d");
+            scene.add(remoteRig.group);
+          }
+          remoteRig.group.visible = true;
+          remoteRig.group.position.set(rem.x, 0.05, rem.y);
+          remoteRig.group.rotation.y = -rem.h;
+        } else if (remoteRig) {
+          remoteRig.group.visible = false;
+        }
         sun.position.set(car.x + (tod === "sunset" ? -140 : 90), tod === "sunset" ? 42 : 130, car.y + 50);
         sun.target.position.set(car.x, 0, car.y);
         flood.position.set(car.x, 26, car.y);
@@ -848,6 +901,26 @@ export function Drive3D(props: Props) {
         ghost.group.visible = false;
       }
       renderer.render(scene, camera);
+      // Rear-view mirror: second render into a top-centre strip.
+      const carNow = carRef.current;
+      if (carNow && host.clientWidth > 420) {
+        const fx2 = Math.cos(carNow.heading);
+        const fy2 = Math.sin(carNow.heading);
+        mirrorCam.position.set(carNow.x + fx2 * 0.4, 1.35, carNow.y + fy2 * 0.4);
+        mirrorCam.lookAt(carNow.x - fx2 * 60, 0.9, carNow.y - fy2 * 60);
+        const w = host.clientWidth;
+        const h = host.clientHeight;
+        const mw = Math.min(300, Math.floor(w * 0.34));
+        const mh = Math.floor(mw / 3.2);
+        const mx = Math.floor((w - mw) / 2);
+        const my = h - mh - 10;
+        renderer.setScissorTest(true);
+        renderer.setScissor(mx, my, mw, mh);
+        renderer.setViewport(mx, my, mw, mh);
+        renderer.render(scene, mirrorCam);
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, w, h);
+      }
     };
     raf = requestAnimationFrame(render);
 

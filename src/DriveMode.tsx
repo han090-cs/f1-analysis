@@ -112,6 +112,18 @@ const D = {
     gap: "Gap",
     driver: "Driver",
     you: "YOU",
+    pause: "Pause", resume: "Resume", restart: "Restart",
+    cameraCockpit: "Cockpit cam", mirror: "Rear mirror",
+    tilt: "Tilt steering", tiltCalibrate: "Calibrate tilt", tiltDenied: "Tilt permission denied — touch/keyboard steering still works.",
+    haptics: "Haptics (vibration)",
+    setup: "Car setup (arcade)", wingAngle: "Wing angle", tyrePressure: "Tyre pressure", brakeBalance: "Brake balance (front %)",
+    setupNote: "Arcade setup model: more wing = more corner grip, less top speed. Higher tyre pressure = sharper turn-in, less grip. More front brake balance = shorter stops, easier front lock-up. Not real F1 setup data.",
+    damage: "Damage", brakePressure: "Brake pressure", gripState: "Grip",
+    understeer: "UNDERSTEER", oversteer: "OVERSTEER", gripping: "GRIPPING",
+    weatherAuto: "Dynamic weather", weatherDry: "Dry", weatherRain: "Rain",
+    pitCrew: "Pit crew", repairing: "Repairing wing + new tyres",
+    handlingNote: "Handling model (arcade): brake pressure ramps up, front tyres saturate into understeer if you steer too much at speed, rear steps out into oversteer on throttle in the wet / on worn tyres. Collisions damage the front wing (less grip + top speed) — a pit stop repairs it.",
+    immersive: "Immersive (fullscreen fallback)",
   },
   my: {
     title: "မောင်းရန် (Drive)",
@@ -214,6 +226,18 @@ const D = {
     gap: "Gap",
     driver: "Driver",
     you: "YOU",
+    pause: "ခဏရပ် (Pause)", resume: "ဆက်မောင်း (Resume)", restart: "အစက ပြန်စ (Restart)",
+    cameraCockpit: "Cockpit cam", mirror: "နောက်ကြည့်မှန် (Rear mirror)",
+    tilt: "Tilt steering (ဖုန်းစောင်း)", tiltCalibrate: "Tilt calibrate", tiltDenied: "Tilt permission မရပါ — touch/keyboard steering သုံးနိုင်သေးသည်။",
+    haptics: "Haptics (တုန်ခါမှု)",
+    setup: "ကား setup (arcade)", wingAngle: "Wing angle", tyrePressure: "Tyre pressure", brakeBalance: "Brake balance (ရှေ့ %)",
+    setupNote: "Arcade setup model: wing ပိုရင် corner grip ပို၊ top speed လျော့။ Tyre pressure ပိုရင် turn-in ထက်၊ grip လျော့။ Front brake balance ပိုရင် ရပ်တာ တို၊ front lock-up လွယ်။ F1 setup data အစစ် မဟုတ်ပါ။",
+    damage: "ပျက်စီးမှု (Damage)", brakePressure: "Brake pressure", gripState: "Grip",
+    understeer: "UNDERSTEER", oversteer: "OVERSTEER", gripping: "GRIPPING",
+    weatherAuto: "Dynamic weather (ရာသီဥတု ပြောင်း)", weatherDry: "ခြောက် (Dry)", weatherRain: "မိုး (Rain)",
+    pitCrew: "Pit crew", repairing: "Wing ပြင် + tyre အသစ်",
+    handlingNote: "Handling model (arcade): brake pressure တဖြည်းဖြည်း တက်သည်၊ အရှိန်နဲ့ steering အလွန်လှည့်ရင် front tyre ပြည့်ပြီး understeer ဖြစ်သည်၊ မိုးထဲ / tyre စားနေချိန် throttle နင်းရင် နောက်ပိုင်း လွတ်ပြီး oversteer ဖြစ်သည်။ တိုက်မိရင် front wing ပျက်သည် (grip + top speed လျော့) — pit stop မှာ ပြင်ပေးသည်။",
+    immersive: "Immersive (fullscreen fallback)",
   },
 } as const;
 
@@ -245,7 +269,13 @@ type Flag = "green" | "yellow" | "safety" | "red";
 interface AiCar {
   arc: number; speed: number; skill: number; lane: number; code: string; color: string;
   dist: number; compound: Compound; pitTimer: number; pitLap: number; pitted: boolean; grid: number;
+  spinTimer?: number; battleCooldown?: number;
 }
+export interface RemoteCarState {
+  name: string; color: string; number?: string; circuitId: string;
+  x: number; y: number; h: number; speedKmh: number; lap: number; dist: number; ts: number;
+}
+interface Setup { wing: number; pressure: number; brakeBalance: number }
 // 19 arcade AI opponents (codes/colours are generic labels, pace is simulated)
 const AI_ROSTER: [string, string, number][] = [
   ["VER", "#3671c6", 0.998], ["NOR", "#f47600", 0.992], ["LEC", "#c8102e", 0.988],
@@ -444,6 +474,7 @@ interface CarState {
   lastLap: number | null; bestLap: number | null;
   sectors: (number | null)[]; lapCount: number;
   tyreWear: number; fuel: number; drsOpen: boolean; compound: Compound;
+  damage: number; slip: number; brakePressure: number; gripState: "grip" | "under" | "over";
 }
 
 export interface LapSample { t: number; x: number; y: number; h: number }
@@ -465,12 +496,16 @@ export function DriveMode({
   forceOutlineId,
   rivalGhost,
   onLapComplete,
+  remoteRef,
+  onLocalState,
 }: {
   race: RaceData;
   lang: Lang;
   forceOutlineId?: string | null;
   rivalGhost?: RivalGhost | null;
   onLapComplete?: (lap: CompletedLap) => void;
+  remoteRef?: { current: RemoteCarState | null };
+  onLocalState?: (s: RemoteCarState) => void;
 }) {
   const t = D[lang];
   const circuitOptions = useMemo(() => {
@@ -532,6 +567,52 @@ export function DriveMode({
   const [pitQueued, setPitQueued] = useState<Compound | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [portrait, setPortrait] = useState(false);
+  const [immersive, setImmersive] = useState(false);
+  const [paused, setPausedState] = useState(false);
+  const pausedRef = useRef(false);
+  const setPaused = (v: boolean) => { pausedRef.current = v; setPausedState(v); };
+  const [cockpit, setCockpit] = useState(false);
+  const [tiltOn, setTiltOn] = useState(false);
+  const tiltRef = useRef({ on: false, steer: 0, zero: null as number | null });
+  const [hapticsOn, setHapticsOn] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("f1-haptics") !== "0"; } catch { return true; }
+  });
+  const hapticsRef = useRef(true);
+  hapticsRef.current = hapticsOn;
+  const lastBuzzRef = useRef(0);
+  const buzz = (pattern: number | number[]) => {
+    if (!hapticsRef.current) return;
+    const now = performance.now();
+    if (now - lastBuzzRef.current < 180) return;
+    lastBuzzRef.current = now;
+    try { navigator.vibrate?.(pattern); } catch { /* unsupported */ }
+  };
+  const buzzRef = useRef(buzz);
+  buzzRef.current = buzz;
+  const [autoWeather, setAutoWeather] = useState(false);
+  const autoWeatherRef = useRef(false);
+  autoWeatherRef.current = autoWeather;
+  const [setup, setSetupState] = useState<Setup>(() => {
+    try {
+      const raw = window.localStorage.getItem("f1-setup");
+      if (raw) return { wing: 5, pressure: 23, brakeBalance: 56, ...(JSON.parse(raw) as Partial<Setup>) };
+    } catch { /* ignore */ }
+    return { wing: 5, pressure: 23, brakeBalance: 56 };
+  });
+  const setupRef = useRef(setup);
+  setupRef.current = setup;
+  const updateSetup = (patch: Partial<Setup>) => {
+    setSetupState((prev) => {
+      const next = { ...prev, ...patch };
+      try { window.localStorage.setItem("f1-setup", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
+  const designRef = useRef(design);
+  designRef.current = design;
+  const onLocalStateRef = useRef(onLocalState);
+  onLocalStateRef.current = onLocalState;
+  const lastSendRef = useRef(0);
   const immersiveRef = useRef<HTMLDivElement>(null);
   const brakingRef = useRef(false);
   const throttleRef = useRef(false);
@@ -542,6 +623,7 @@ export function DriveMode({
     flag: "green" as Flag, flagUntil: 0, nextFlagAt: Infinity, raceStart: 0, jumpStart: false,
     pitTimer: 0, pitQueued: null as Compound | null, finished: false, gridOrder: [] as string[],
     onFormationDone: null as null | (() => void), offTrackPrev: false, qualiBest: null as number | null,
+    nextWeatherAt: Infinity, collisionCooldown: 0, kerbBuzzAt: 0,
   });
   weekendRef.current.mode = mode;
   weekendRef.current.difficulty = difficulty;
@@ -550,26 +632,95 @@ export function DriveMode({
   const setFlag = (f: Flag) => { weekendRef.current.flag = f; setFlagState(f); };
   const pushRadio = (en: string, my: string) => setRadio(lang === "my" ? my : en);
   useEffect(() => {
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFs = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      // Force a layout pass so the 3D ResizeObserver + 2D viewBox settle
+      // after the fullscreen/orientation size change (Xiaomi/Android).
+      window.setTimeout(() => window.dispatchEvent(new Event("resize")), 60);
+    };
     document.addEventListener("fullscreenchange", onFs);
     const mq = window.matchMedia("(orientation: portrait) and (pointer: coarse)");
     const onMq = () => setPortrait(mq.matches);
     onMq();
     mq.addEventListener?.("change", onMq);
-    return () => { document.removeEventListener("fullscreenchange", onFs); mq.removeEventListener?.("change", onMq); };
+    const onOrient = () => {
+      onMq();
+      window.setTimeout(() => window.dispatchEvent(new Event("resize")), 120);
+    };
+    window.addEventListener("orientationchange", onOrient);
+    // visualViewport tracks the real visible height when the Android
+    // browser chrome shows/hides — feed it to CSS as --drive-vh.
+    const vv = window.visualViewport;
+    const onVv = () => {
+      const el = immersiveRef.current;
+      if (el && vv) el.style.setProperty("--drive-vh", `${Math.round(vv.height)}px`);
+    };
+    onVv();
+    vv?.addEventListener("resize", onVv);
+    vv?.addEventListener("scroll", onVv);
+    const onGesture = (e: Event) => { if (document.fullscreenElement || immersiveRef.current?.classList.contains("drive-immersive-on")) e.preventDefault(); };
+    document.addEventListener("gesturestart", onGesture);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFs);
+      mq.removeEventListener?.("change", onMq);
+      window.removeEventListener("orientationchange", onOrient);
+      vv?.removeEventListener("resize", onVv);
+      vv?.removeEventListener("scroll", onVv);
+      document.removeEventListener("gesturestart", onGesture);
+    };
   }, []);
+  // Lock page scroll while immersive/fullscreen so pedals never scroll it.
+  useEffect(() => {
+    if (!immersive && !isFullscreen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; };
+  }, [immersive, isFullscreen]);
   const toggleFullscreen = async () => {
+    if (immersive) { setImmersive(false); return; }
     try {
       if (document.fullscreenElement) {
         await document.exitFullscreen();
         try { (screen.orientation as ScreenOrientation & { unlock?: () => void }).unlock?.(); } catch { /* noop */ }
-      } else if (immersiveRef.current) {
-        await immersiveRef.current.requestFullscreen();
+      } else if (immersiveRef.current && document.fullscreenEnabled) {
+        await immersiveRef.current.requestFullscreen({ navigationUI: "hide" } as FullscreenOptions);
         try {
           await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape");
-        } catch { /* landscape lock unsupported (iOS/desktop) — 100dvh fallback still applies */ }
+        } catch { /* landscape lock unsupported — portrait stays playable */ }
+      } else {
+        // Fullscreen API unavailable (some Android webviews): immersive
+        // fixed overlay sized to the visual viewport instead.
+        setImmersive(true);
       }
-    } catch { /* fullscreen unsupported — in-page view remains playable */ }
+    } catch {
+      setImmersive(true); // API rejected (gesture/policy) — fallback overlay
+    }
+  };
+  // Tilt steering (deviceorientation) with permission + calibration.
+  useEffect(() => {
+    if (!tiltOn) { tiltRef.current.on = false; tiltRef.current.steer = 0; return; }
+    tiltRef.current.on = true;
+    const onTilt = (e: DeviceOrientationEvent) => {
+      const angle = (screen.orientation?.angle ?? 0);
+      const raw = angle === 90 ? (e.beta ?? 0) : angle === -90 || angle === 270 ? -(e.beta ?? 0) : (e.gamma ?? 0);
+      if (tiltRef.current.zero === null) tiltRef.current.zero = raw;
+      const delta = raw - tiltRef.current.zero;
+      tiltRef.current.steer = Math.max(-1, Math.min(1, delta / 24));
+    };
+    window.addEventListener("deviceorientation", onTilt);
+    return () => window.removeEventListener("deviceorientation", onTilt);
+  }, [tiltOn]);
+  const enableTilt = async () => {
+    if (tiltOn) { setTiltOn(false); return; }
+    try {
+      const DOE = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
+      if (typeof DOE.requestPermission === "function") {
+        const res = await DOE.requestPermission();
+        if (res !== "granted") { pushRadio(t.tiltDenied, t.tiltDenied); return; }
+      }
+    } catch { pushRadio(t.tiltDenied, t.tiltDenied); return; }
+    tiltRef.current.zero = null;
+    setTiltOn(true);
   };
   const ghostRef = useRef<{ samples: { t: number; x: number; y: number; h: number }[]; best: number } | null>(null);
   const lapSamplesRef = useRef<{ t: number; x: number; y: number; h: number }[]>([]);
@@ -590,6 +741,7 @@ export function DriveMode({
       lapStart: null, sectorStart: null, sector: 0,
       lastLap: null, bestLap: null, sectors: [null, null, null], lapCount: 0,
       tyreWear: 0, fuel: 100, drsOpen: false, compound: rainOn ? "wet" : "medium",
+      damage: 0, slip: 0, brakePressure: 0, gripState: "grip" as const,
     };
   };
   if (geom && (!carRef.current || (carRef.current as CarState & { _g?: string })._g !== outlineId)) {
@@ -609,7 +761,11 @@ export function DriveMode({
       else return false;
       return true;
     };
-    const down = (e: KeyboardEvent) => { if (set(e.code, true)) e.preventDefault(); };
+    const down = (e: KeyboardEvent) => {
+      if (e.code === "KeyP" || e.code === "Escape") { setPaused(!pausedRef.current); return; }
+      if (e.code === "KeyC") { setCockpit((c) => !c); return; }
+      if (set(e.code, true)) e.preventDefault();
+    };
     const up = (e: KeyboardEvent) => { if (set(e.code, false)) e.preventDefault(); };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
@@ -641,7 +797,7 @@ export function DriveMode({
       last = now;
       nowRef.current += dt;
       const car = carRef.current;
-      if (car && dt > 0) {
+      if (car && dt > 0 && !pausedRef.current) {
         const inp = inputRef.current;
         // Gamepad: left stick steer, RT/LT pedals, d-pad fallback.
         try {
@@ -675,6 +831,21 @@ export function DriveMode({
           wk.pitTimer -= dt;
           if (wk.pitTimer <= 0) pushRadio("Pit stop complete — go, go, go!", "Pit stop ပြီးပြီ — သွား သွား သွား!");
         }
+        // Dynamic weather: mid-race change when Auto is on (engineer radio).
+        if (autoWeatherRef.current && inWeekend && wk.phase === "race" && !wk.finished) {
+          const raceT2 = nowRef.current - wk.raceStart;
+          if (wk.nextWeatherAt === Infinity) wk.nextWeatherAt = raceT2 + 35 + Math.random() * 45;
+          if (raceT2 > wk.nextWeatherAt) {
+            wk.nextWeatherAt = raceT2 + 60 + Math.random() * 70;
+            const toRain = !optsRef.current.rain;
+            setRainOn(toRain);
+            pushRadio(
+              toRain ? "Rain arriving — box for wets if it gets heavy, careful on the brakes." : "Rain easing, track drying — slicks will come back to you.",
+              toRain ? "မိုးလာနေပြီ — ပြင်းလာရင် wet tyre အတွက် box ဝင်၊ brake သတိထား။" : "မိုးစဲနေပြီ၊ လမ်း ခြောက်လာပြီ — slick tyre ပြန်ကောင်းလာမည်။",
+            );
+            buzzRef.current(60);
+          }
+        }
         // Flag events during the race
         if (inWeekend && wk.phase === "race" && !wk.finished) {
           const raceT = nowRef.current - wk.raceStart;
@@ -701,12 +872,32 @@ export function DriveMode({
         const fx = Math.cos(car.heading);
         const fy = Math.sin(car.heading);
         const fwdSpeed = car.vx * fx + car.vy * fy;
-        // Steering: smoothed input, less lock at high speed
-        const steerTarget = Math.max(-1, Math.min(1, (inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0) + inp.analogSteer));
+        // Steering: smoothed input (keys/touch/gamepad/tilt), less lock
+        // at high speed. Handling model: front-tyre saturation ->
+        // understeer (yaw stops answering), rear slip -> oversteer.
+        const su = setupRef.current;
+        const tiltSteer = tiltRef.current.on ? tiltRef.current.steer : 0;
+        const steerTarget = Math.max(-1, Math.min(1, (inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0) + inp.analogSteer + tiltSteer));
         car.steer += (steerTarget - car.steer) * Math.min(1, dt * 10);
-        const maxYaw = 1.9 / (1 + Math.abs(fwdSpeed) * 0.045);
+        const wingGrip = 0.9 + su.wing * 0.028; // setup: wing angle
+        const pressureGrip = 1.06 - Math.abs(su.pressure - 22) * 0.018; // setup: tyre pressure
+        const damageGrip = 1 - car.damage * 0.004;
+        const latNow = -car.vx * fy + car.vy * fx;
+        car.slip = Math.atan2(latNow, Math.max(4, Math.abs(fwdSpeed)));
+        const steerDemand = Math.abs(car.steer) * Math.min(1, Math.abs(fwdSpeed) / 46);
+        const frontLimit = 0.86 * wingGrip * pressureGrip * damageGrip * (rain ? (car.compound === "wet" ? 0.78 : 0.55) : 1) * (1 - car.tyreWear * 0.003);
+        const understeerAmt = Math.max(0, steerDemand - frontLimit);
+        const oversteerAmt = Math.max(0, Math.abs(car.slip) - 0.16) * (throttleIn ? 1.25 : 0.8);
+        car.gripState = oversteerAmt > 0.05 ? "over" : understeerAmt > 0.04 ? "under" : "grip";
+        const maxYaw = (1.9 / (1 + Math.abs(fwdSpeed) * 0.045)) * Math.min(1.12, wingGrip) * damageGrip;
         if (Math.abs(fwdSpeed) > 0.5) {
-          car.heading += car.steer * maxYaw * dt * Math.sign(fwdSpeed) * Math.min(1, Math.abs(fwdSpeed) / 8);
+          const yawAnswer = Math.max(0.32, 1 - understeerAmt * 2.6);
+          car.heading += car.steer * maxYaw * yawAnswer * dt * Math.sign(fwdSpeed) * Math.min(1, Math.abs(fwdSpeed) / 8);
+          // Oversteer: rear steps out — extra yaw in steer direction that
+          // counter-steering (steer against slip) can catch.
+          if (oversteerAmt > 0.02 && Math.abs(fwdSpeed) > 12) {
+            car.heading += Math.sign(car.slip) * oversteerAmt * 0.55 * dt * Math.sign(fwdSpeed);
+          }
         }
         const nfx = Math.cos(car.heading);
         const nfy = Math.sin(car.heading);
@@ -714,7 +905,7 @@ export function DriveMode({
         let fwd = car.vx * nfx + car.vy * nfy;
         let lat = -car.vx * nfy + car.vy * nfx;
         const compoundGrip = car.compound === "soft" ? 1.08 : car.compound === "hard" ? 0.94 : car.compound === "wet" ? (rain ? 1.15 : 0.8) : 1;
-        const grip = (car.offTrack ? 3.2 : 7.5) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * (1 - car.tyreWear * 0.004);
+        const grip = (car.offTrack ? 3.2 : 7.5) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * (1 - car.tyreWear * 0.003) * wingGrip * pressureGrip * damageGrip;
         lat *= Math.exp(-grip * dt);
         // Longitudinal forces
         const inDrs = geom.drsZone[car.nearest] ?? false;
@@ -726,12 +917,19 @@ export function DriveMode({
           drsAllowed = wk.phase === "race" && car.lapCount >= 1 && wk.flag === "green" && Boolean(ahead) && (ahead!.dist - wk.playerDist) < 58;
         }
         car.drsOpen = inDrs && throttleIn && !rain && fwd > 40 && drsAllowed;
-        const topSpeed = car.offTrack ? 30 : (rain ? 74 : 92) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05;
+        const topSpeed = car.offTrack ? 30 : (rain ? 74 : 92) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05 - (su.wing - 5) * 1.1 - car.damage * 0.16;
         const fuelFactor = car.fuel <= 0 ? 0.25 : 1 + (100 - car.fuel) * 0.0012;
         if (throttleIn) fwd += 16 * fuelFactor * Math.max(inp.analogThrottle, inp.throttle ? 1 : 0) * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
-        if (brakeIn) {
-          if (fwd > 0.5) fwd -= 17 * dt;
-          else fwd = Math.max(-9, fwd - 6 * dt); // reverse
+        // Brake pressure ramps (analog pedals set it directly); balance
+        // shifts stopping power vs front lock-up (lock = steer dies).
+        const brakeTarget = brakeIn ? Math.max(inp.analogBrake, inp.brake ? 1 : 0.75) : 0;
+        car.brakePressure += (brakeTarget - car.brakePressure) * Math.min(1, dt * (brakeTarget > car.brakePressure ? 7 : 11));
+        if (brakeIn || car.brakePressure > 0.03) {
+          const balanceFactor = 0.82 + (su.brakeBalance - 50) * 0.016;
+          const lockup = car.brakePressure > 0.93 && su.brakeBalance >= 60 && Math.abs(fwd) > 24;
+          if (lockup) car.gripState = "under";
+          if (fwd > 0.5) fwd -= (6 + 15 * car.brakePressure) * balanceFactor * (lockup ? 0.72 : 1) * dt;
+          else if (brakeIn) fwd = Math.max(-9, fwd - 6 * dt); // reverse
         }
         // Drag + rolling resistance (+ off-track drag)
         fwd -= fwd * (car.offTrack ? 0.55 : 0.12) * dt;
@@ -773,13 +971,42 @@ export function DriveMode({
               ai.compound = ai.compound === "soft" ? "hard" : "soft";
               if (rain) ai.compound = "wet";
             }
-            if (ai.pitTimer > 0) {
+            ai.battleCooldown = Math.max(0, (ai.battleCooldown ?? 0) - dt);
+            if ((ai.spinTimer ?? 0) > 0) {
+              // AI mistake / spin: pace collapses, car slews across the road.
+              ai.spinTimer = (ai.spinTimer ?? 0) - dt;
+              target = Math.min(target, 9);
+              ai.lane += Math.sin(nowRef.current * 7 + ai.grid) * dt * 5.5;
+              ai.lane = Math.max(-5.6, Math.min(5.6, ai.lane));
+            } else if (ai.pitTimer > 0) {
               ai.pitTimer -= dt;
               target = 0;
               ai.lane += (-13.5 - ai.lane) * Math.min(1, dt * 2);
-            } else if (inWeekend && wk.phase === "race") {
-              const raceLane = (ai.grid % 2 === 0 ? 1 : -1) * 2.4;
-              ai.lane += (raceLane - ai.lane) * Math.min(1, dt * 0.7);
+            } else if (inWeekend && (wk.phase === "race" || wk.phase === "formation")) {
+              // Overtake / defend (AI vs AI and AI vs player): attacker
+              // pulls to the free side, defender covers the inside once.
+              const rivals = [
+                ...aiRef.current.filter((o) => o !== ai).map((o) => ({ dist: o.dist, lane: o.lane })),
+                { dist: wk.playerDist, lane: Math.max(-4.6, Math.min(4.6, ((car.x - pointAtArc(geom, car.arc).x) * -Math.sin(car.heading) + (car.y - pointAtArc(geom, car.arc).y) * Math.cos(car.heading)) || 0)) },
+              ];
+              const ahead = rivals.filter((r) => r.dist > ai.dist && r.dist - ai.dist < 30).sort((a, b) => a.dist - b.dist)[0];
+              const behind = rivals.filter((r) => r.dist < ai.dist && ai.dist - r.dist < 16).sort((a, b) => b.dist - a.dist)[0];
+              let raceLane = (ai.grid % 2 === 0 ? 1 : -1) * 2.4;
+              if (ahead && wk.phase === "race") {
+                raceLane = ahead.lane > 0 ? -3.9 : 3.9; // pull out to overtake
+                if (ahead.dist - ai.dist < 13) target *= 1.035; // slipstream run
+                // Rare mistake while battling in a corner -> spin (AI vs AI too)
+                if (ai.battleCooldown <= 0 && Math.random() < dt * 0.006 && (geom.aiSpeed[idx] ?? 60) < 42) {
+                  ai.spinTimer = 1.7;
+                  ai.battleCooldown = 45;
+                  if (Math.abs(ai.dist - wk.playerDist) < 260) {
+                    pushRadio(`${ai.code} has spun! Yellow in that sector.`, `${ai.code} spin ဖြစ်သွားပြီ! အဲဒီ sector မှာ yellow။`);
+                  }
+                }
+              } else if (behind && wk.phase === "race") {
+                raceLane = Math.max(-3.6, Math.min(3.6, behind.lane * 0.85)); // defend the line
+              }
+              ai.lane += (raceLane - ai.lane) * Math.min(1, dt * 1.15);
             }
             const accel = target > ai.speed ? 13 : 24;
             ai.speed += Math.max(-accel * dt, Math.min(accel * dt, target - ai.speed));
@@ -802,6 +1029,60 @@ export function DriveMode({
         car.nearest = best;
         car.arc = best / SAMPLES;
         car.offTrack = Math.sqrt(bestD) > ROAD_HALF + 1.2;
+        // Kerb haptics: buzz while riding the kerb edge at speed.
+        const centreDist = Math.sqrt(bestD);
+        if (centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && Math.abs(fwd) > 16 && nowRef.current - wk.kerbBuzzAt > 0.22) {
+          wk.kerbBuzzAt = nowRef.current;
+          buzzRef.current(14);
+        }
+        // Collisions with AI / P2P remote: wing damage + speed loss.
+        wk.collisionCooldown = Math.max(0, wk.collisionCooldown - dt);
+        // Damage is cooldown-capped and needs real closing speed, so a
+        // stationary/slow car can never rack up 100% from rubbing contact.
+        if (wk.collisionCooldown <= 0 && Math.abs(fwd) > 9) {
+          const bodies: { x: number; y: number; code: string; ai?: AiCar }[] = [];
+          if (optsRef.current.opponents || inWeekend) {
+            for (const ai of aiRef.current) {
+              const p = pointAtArc(geom, ai.arc);
+              bodies.push({ x: p.x - Math.sin(p.heading) * ai.lane, y: p.y + Math.cos(p.heading) * ai.lane, code: ai.code, ai });
+            }
+          }
+          const rem = remoteRef?.current;
+          if (rem && rem.circuitId === outlineId && Date.now() - rem.ts < 4000) {
+            bodies.push({ x: rem.x, y: rem.y, code: rem.name });
+          }
+          for (const b of bodies) {
+            const dx = car.x - b.x;
+            const dy = car.y - b.y;
+            const d = Math.hypot(dx, dy);
+            if (d < 4.2 && d > 0.01) {
+              wk.collisionCooldown = 1.6;
+              const hit = Math.min(1, Math.abs(fwd) / 55);
+              car.damage = Math.min(100, car.damage + Math.min(16, 4 + hit * 13));
+              car.vx = car.vx * (1 - 0.42 * hit) + (dx / d) * (4 + hit * 7);
+              car.vy = car.vy * (1 - 0.42 * hit) + (dy / d) * (4 + hit * 7);
+              car.heading += (Math.random() - 0.5) * 0.22 * hit;
+              if (b.ai && hit > 0.45) b.ai.spinTimer = 1.5;
+              buzzRef.current([70, 40, 90]);
+              engineRef.current?.thud(0.4 + hit * 0.6);
+              pushRadio(
+                `Contact with ${b.code}! Front wing damage ${Math.round(car.damage)}% — pit to repair.`,
+                `${b.code} နဲ့ တိုက်မိပြီ! Front wing damage ${Math.round(car.damage)}% — ပြင်ဖို့ pit ဝင်။`,
+              );
+              break;
+            }
+          }
+        }
+        // P2P: broadcast local state ~10 Hz when a peer is connected.
+        if (onLocalStateRef.current && nowRef.current - lastSendRef.current > 0.1) {
+          lastSendRef.current = nowRef.current;
+          onLocalStateRef.current({
+            name: designRef.current.team || "YOU", color: designRef.current.body, number: designRef.current.number,
+            circuitId: outlineId, x: car.x, y: car.y, h: car.heading,
+            speedKmh: Math.hypot(car.vx, car.vy) * 3.6,
+            lap: car.lapCount + 1, dist: wk.playerDist, ts: Date.now(),
+          });
+        }
         // Player race distance (continuous metres, grid slots are negative)
         {
           let dArc = car.arc - wk.prevArc;
@@ -833,6 +1114,7 @@ export function DriveMode({
           wk.pitQueued = null;
           setPitQueued(null);
           wk.pitTimer = 3.0;
+          car.damage = 0; // pit crew repairs the front wing
           car.tyreWear = 0;
           car.fuel = Math.min(100, car.fuel + 45);
           pushRadio("Box box — pit crew ready, hold still.", "Box box — pit crew အဆင်သင့်၊ ငြိမ်ငြိမ်နေ။");
@@ -938,6 +1220,11 @@ export function DriveMode({
             throttle: throttleIn ? 1 : brakeIn ? 0.05 : 0.25,
             replaySpeed: 1,
           });
+          engineRef.current.setFx({
+            slip: Math.min(1, Math.abs(car.slip) * 3.2) * (kmh > 40 ? 1 : 0.3),
+            crowd: Math.max(0, 1 - Math.min(car.arc, 1 - car.arc) / 0.045) * (inWeekend ? 0.9 : 0.45),
+            kerb: centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && kmh > 60 ? 0.8 : 0,
+          });
         }
       }
       setFrame((f) => f + 1);
@@ -955,7 +1242,9 @@ export function DriveMode({
 
   // Camera
   const fullW = geom.bounds.w;
-  const target = followCam
+  const target = cockpit
+    ? { cx: car.x + Math.cos(car.heading) * 26 + car.vx * 0.3, cy: car.y + Math.sin(car.heading) * 26 + car.vy * 0.3, w: 96 }
+    : followCam
     ? { cx: car.x + car.vx * 0.45, cy: car.y + car.vy * 0.45, w: zoomW }
     : { cx: geom.bounds.minX + geom.bounds.w / 2, cy: geom.bounds.minY + geom.bounds.h / 2, w: fullW };
   if (!camRef.current) camRef.current = target;
@@ -1108,6 +1397,21 @@ export function DriveMode({
     ? currentLap - car.arc * ghostRef.current.best
     : null;
 
+  // QA hook (only with ?qa=1): lets automated end-to-end checks drive the
+  // state machine and read car state. Inert in normal use.
+  if (typeof window !== "undefined" && window.location.search.includes("qa=1")) {
+    (window as unknown as { __f1Drive?: unknown }).__f1Drive = {
+      carRef, aiRef, wk, geom, outlineId,
+      actions: { startQualifying, endQualifying, startFormation, startLights, queuePit, backToStart, resetToTrack, setPaused, setCockpit, setView3d, toggleFullscreen },
+      teleportArc: (arc: number, speedMs = 30) => {
+        const p = pointAtArc(geom, arc);
+        car.x = p.x; car.y = p.y; car.heading = p.heading;
+        car.vx = Math.cos(p.heading) * speedMs; car.vy = Math.sin(p.heading) * speedMs;
+        car.arc = arc; car.nearest = Math.floor(arc * SAMPLES) % SAMPLES;
+        wk.prevArc = arc;
+      },
+    };
+  }
   const padButton = (
     label: string,
     key: "throttle" | "brake" | "left" | "right",
@@ -1117,9 +1421,8 @@ export function DriveMode({
     <button
       type="button"
       aria-label={label}
-      className="flex select-none items-center justify-center border font-bold"
-      style={{
-        width: 78, height: 78, touchAction: "none", WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none",
+      className="drive-pad flex select-none items-center justify-center border font-bold"
+      style={{ touchAction: "none", WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none",
         background: accent ? "var(--accent)" : "rgba(22,22,29,0.88)",
         color: "#fff", borderColor: "var(--border)",
         fontFamily: "'Barlow Condensed', sans-serif", fontSize: 15, letterSpacing: "0.08em",
@@ -1177,10 +1480,10 @@ export function DriveMode({
               {t.length} {(geom.lengthM / 1000).toFixed(3)} km · {design.team} #{design.number}
             </p>
           </div>
-          <label className="flex flex-col">
+          <label className="flex min-w-0 max-w-full flex-col">
             <span className="eyebrow">{t.circuit}</span>
             <select
-              className="u-select font-bold"
+              className="u-select max-w-full font-bold"
               aria-label={t.circuit}
               value={outlineId}
               onChange={(e) => setOutlineId(e.target.value)}
@@ -1292,7 +1595,7 @@ export function DriveMode({
         </div>
 
         {/* Immersive fullscreen wrapper: HUD + viewport + controls */}
-        <div ref={immersiveRef} className="drive-immersive">
+        <div ref={immersiveRef} className={`drive-immersive${immersive ? " drive-immersive-on" : ""}`}>
         {/* HUD */}
         <div className="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 border-y py-2" style={{ borderColor: "var(--border)", background: "var(--panel)" }}>
           <span className="tnum px-2">
@@ -1302,9 +1605,9 @@ export function DriveMode({
           <span className="tnum"><span className="eyebrow mr-2">{t.gear}</span><span className="text-xl font-bold">{speedKmh < 1 ? "N" : gear}</span></span>
           <span className="tnum hidden sm:inline"><span className="eyebrow mr-2">{t.rpm}</span><span className="font-bold">{Math.round(rpm / 100) * 100}</span></span>
           <span className="tnum"><span className="eyebrow mr-2">{t.currentLap}</span><span className="text-xl font-bold">{currentLap !== null ? fmtTime(currentLap) : t.crossLine}</span></span>
-          <span className="tnum"><span className="eyebrow mr-2">{t.lastLap}</span><span className="font-bold">{fmtTime(car.lastLap)}</span></span>
+          <span className="tnum hud-optional"><span className="eyebrow mr-2">{t.lastLap}</span><span className="font-bold">{fmtTime(car.lastLap)}</span></span>
           <span className="tnum"><span className="eyebrow mr-2">{t.bestLap}</span><span className="font-bold" style={{ color: "var(--good)" }}>{fmtTime(car.bestLap)}</span></span>
-          <span className="tnum text-sm text-[var(--dim)]">
+          <span className="tnum hud-optional text-sm text-[var(--dim)]">
             S1 {fmtTime(car.sectors[0] ?? null)} · S2 {fmtTime(car.sectors[1] ?? null)} · S3 {fmtTime(car.sectors[2] ?? null)}
           </span>
           <span className="tnum"><span className="eyebrow mr-2">{t.tyreWear}</span><span className="font-bold" style={{ color: car.tyreWear > 70 ? "var(--accent)" : undefined }}>{Math.round(car.tyreWear)}%</span></span>
@@ -1319,6 +1622,17 @@ export function DriveMode({
           <span className="tnum"><span className="eyebrow mr-2">{t.compound}</span><span className="font-bold" style={{ color: COMPOUND_COLOR[car.compound] }}>{COMPOUND_LETTER[car.compound]}</span></span>
           {mode === "weekend" && myPosition > 0 && <span className="tnum"><span className="eyebrow mr-2">{t.position}</span><span className="text-xl font-bold">P{myPosition}</span><span className="text-[var(--dim)]">/20</span></span>}
           {ghostDelta !== null && <span className="tnum"><span className="eyebrow mr-2">{t.ghostDelta}</span><span className="font-bold" style={{ color: ghostDelta <= 0 ? "var(--good)" : "var(--accent)" }}>{ghostDelta >= 0 ? "+" : ""}{ghostDelta.toFixed(2)}</span></span>}
+          <span className="flex items-center gap-2" aria-label={t.brakePressure}>
+            <span className="eyebrow">{t.brakePressure}</span>
+            <span className="inline-block h-2 w-16 border" style={{ borderColor: "var(--border)" }}>
+              <span className="block h-full" style={{ width: `${Math.round(car.brakePressure * 100)}%`, background: "var(--accent)" }} />
+            </span>
+          </span>
+          <span className="tnum font-bold" style={{ color: car.gripState === "grip" ? "var(--good)" : "#ffd12e" }}>
+            {car.gripState === "under" ? t.understeer : car.gripState === "over" ? t.oversteer : t.gripping}
+          </span>
+          <span className="tnum"><span className="eyebrow mr-2">{t.damage}</span><span className="font-bold" style={{ color: car.damage > 35 ? "var(--accent)" : car.damage > 0 ? "#ffd12e" : undefined }}>{Math.round(car.damage)}%</span></span>
+          <span className="tnum font-bold" style={{ color: rainOn ? "#7aa7c7" : "var(--dim)" }}>{rainOn ? t.weatherRain : t.weatherDry}{autoWeather ? " · AUTO" : ""}</span>
           <span className="ml-auto px-2 font-bold" style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
             {car.offTrack ? t.offTrack : t.onTrack}
           </span>
@@ -1347,6 +1661,9 @@ export function DriveMode({
                 quality={quality}
                 brakingRef={brakingRef}
                 throttleRef={throttleRef}
+                cameraMode={cockpit ? "cockpit" : "chase"}
+                remoteRef={remoteRef}
+                pitTimerRef={{ current: wk.pitTimer }}
               />
               </Suspense>
             </div>
@@ -1599,8 +1916,17 @@ export function DriveMode({
                 })}
               </g>
             ) : null}
-            {/* the car */}
-            <g transform={`translate(${car.x} ${car.y}) rotate(${(car.heading * 180) / Math.PI}) scale(2.1)`}>
+            {/* P2P remote car (live) */}
+            {remoteRef?.current && remoteRef.current.circuitId === outlineId && Date.now() - remoteRef.current.ts < 4000 && (
+              <g>
+                <g transform={`translate(${remoteRef.current.x} ${remoteRef.current.y}) rotate(${(remoteRef.current.h * 180) / Math.PI}) scale(2.1)`}>
+                  <CarShape design={{ body: remoteRef.current.color, stripe: "#f2f0ea", wing: "#16161d", wingStyle: "standard", number: remoteRef.current.number ?? "", team: remoteRef.current.name }} />
+                </g>
+                <text x={remoteRef.current.x} y={remoteRef.current.y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#ffd12e" textAnchor="middle">{remoteRef.current.name}</text>
+              </g>
+            )}
+            {/* the car (hidden body in cockpit — frame overlay instead) */}
+            <g transform={`translate(${car.x} ${car.y}) rotate(${(car.heading * 180) / Math.PI}) scale(2.1)`} opacity={cockpit ? 0.25 : 1}>
               <CarShape design={design} steer={car.steer} braking={brakingRef.current} drsOpen={car.drsOpen} compound={car.compound} />
             </g>
           </svg>
@@ -1617,6 +1943,9 @@ export function DriveMode({
               const p = pointAtArc(geom, ai.arc);
               return <circle key={ai.code} cx={p.x} cy={p.y} r={geom.bounds.w / 80} fill={ai.color} />;
             })}
+            {remoteRef?.current && remoteRef.current.circuitId === outlineId && (
+              <circle cx={remoteRef.current.x} cy={remoteRef.current.y} r={geom.bounds.w / 60} fill="#ffd12e" stroke="#16161d" strokeWidth={geom.bounds.w / 220} />
+            )}
             <circle cx={car.x} cy={car.y} r={geom.bounds.w / 55} fill="var(--accent)" stroke="#fff" strokeWidth={geom.bounds.w / 220} />
           </svg>
           {/* fullscreen / exit + rotate suggestion */}
@@ -1627,7 +1956,16 @@ export function DriveMode({
             aria-label={isFullscreen ? t.exitFullscreen : t.fullscreen}
             onClick={() => void toggleFullscreen()}
           >
-            {isFullscreen ? `✕ ${t.exitFullscreen}` : `⛶ ${t.fullscreen}`}
+            {isFullscreen || immersive ? `✕ ${t.exitFullscreen}` : `⛶ ${t.fullscreen}`}
+          </button>
+          <button
+            type="button"
+            className="absolute left-2 top-16 border px-3 font-bold"
+            style={{ background: "rgba(14,14,18,0.82)", color: "#f2f0ea", borderColor: "var(--border)", minHeight: 44 }}
+            aria-label={paused ? t.resume : t.pause}
+            onClick={() => setPaused(!paused)}
+          >
+            {paused ? t.resume : t.pause}
           </button>
           {portrait && (
             <div className="absolute left-1/2 top-2 -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.82)", color: "#ffd12e", borderColor: "var(--border)" }}>
@@ -1636,7 +1974,7 @@ export function DriveMode({
           )}
           {/* live timing tower (Race Weekend) */}
           {mode === "weekend" && standings.length > 0 && (phase === "race" || phase === "formation" || phase === "lights" || phase === "grid") && (
-            <div className="tnum absolute left-2 top-16 hidden max-h-[68%] overflow-hidden border px-2 py-1 text-xs min-[480px]:block" style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
+            <div className="tnum absolute left-2 top-32 hidden max-h-[58%] overflow-hidden border px-2 py-1 text-xs min-[480px]:block" style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
               {standings.slice(0, 20).map((e, i) => (
                 <div key={e.code} className={e.code === "YOU" ? "font-bold" : ""} style={e.code === "YOU" ? { color: "#ffd12e" } : undefined}>
                   {String(i + 1).padStart(2, " ")} <span className="team-bar mx-1 inline-block" style={{ background: e.color, height: 10 }} />{e.code}
@@ -1668,6 +2006,65 @@ export function DriveMode({
               <span className="eyebrow mr-2" style={{ color: "var(--accent)" }}>{t.radio}</span>{radio}
             </div>
           )}
+          {/* cockpit frame (2D) + rear mirror strip */}
+          {cockpit && (
+            <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 62" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0,62 L0,44 Q28,34 38,40 L62,40 Q72,34 100,44 L100,62 Z" fill="rgba(10,10,14,0.92)" />
+              <path d="M38,40 Q50,30 62,40" fill="none" stroke="#16161d" strokeWidth="2.6" />
+              <rect x="46.5" y="34" width="7" height="9" fill="#16161d" />
+              <circle cx="50" cy="52" r="6.5" fill="none" stroke="#2c2c35" strokeWidth="1.6" transform={`rotate(${car.steer * 70} 50 52)`} />
+              <rect x="43" y="50.8" width="14" height="2.2" fill={design.body} transform={`rotate(${car.steer * 70} 50 52)`} />
+            </svg>
+          )}
+          {(cockpit || mode === "weekend" || remoteRef?.current) && (
+            <div className="absolute left-1/2 top-2 hidden w-56 -translate-x-1/2 border px-2 py-1 min-[560px]:block" style={{ background: "rgba(8,10,16,0.88)", borderColor: "var(--border)" }} aria-label={t.mirror}>
+              <div className="eyebrow text-center" style={{ fontSize: 10 }}>{t.mirror}</div>
+              <div className="relative h-6 overflow-hidden">
+                <div className="absolute inset-x-0 top-1/2 h-px" style={{ background: "var(--border)" }} />
+                {[
+                  ...aiRef.current.map((a) => ({ code: a.code, color: a.color, behind: wk.playerDist - a.dist })),
+                  ...(remoteRef?.current ? [{ code: remoteRef.current.name.slice(0, 8), color: "#ffd12e", behind: wk.playerDist - remoteRef.current.dist }] : []),
+                ].filter((b) => b.behind > -6 && b.behind < 130).sort((a, b) => a.behind - b.behind).slice(0, 4).map((b) => (
+                  <span key={b.code} className="absolute top-1/2 -translate-y-1/2 text-center" style={{ left: `${Math.max(2, Math.min(88, 46 - b.behind * 0.34))}%` }}>
+                    <span className="block h-2.5 w-2.5 rounded-full border border-white" style={{ background: b.color }} />
+                    <span className="block text-[9px] font-bold leading-none" style={{ color: "#f2f0ea" }}>{b.code}</span>
+                  </span>
+                ))}
+                <span className="absolute right-1 top-1/2 -translate-y-1/2 text-[9px] font-bold" style={{ color: "var(--dim)" }}>YOU</span>
+              </div>
+            </div>
+          )}
+          {/* pit crew animation */}
+          {wk.pitTimer > 0 && (
+            <div className="absolute inset-x-0 bottom-24 flex flex-col items-center" aria-label={t.pitCrew} role="status">
+              <div className="border px-4 py-2" style={{ background: "rgba(10,10,14,0.9)", borderColor: "var(--accent)" }}>
+                <div className="flex items-end gap-2">
+                  {[0, 1, 2, 3, 4, 5].map((i) => (
+                    <span key={i} className="pit-crew-member" style={{ animationDelay: `${i * 0.09}s`, background: i % 2 ? design.body : "#23232c" }} />
+                  ))}
+                  <span className="ml-2 font-bold" style={{ color: COMPOUND_COLOR[car.compound] }}>{COMPOUND_LETTER[car.compound]}</span>
+                </div>
+                <div className="mt-1 text-center text-sm font-bold" style={{ color: "#f2f0ea" }}>
+                  {t.pitCrew} — {t.repairing} · {Math.max(0, wk.pitTimer).toFixed(1)}s
+                </div>
+                <div className="mt-1 h-1.5 w-full" style={{ background: "#2c2c35" }}>
+                  <div className="h-full" style={{ width: `${Math.max(0, Math.min(100, (1 - wk.pitTimer / 3) * 100))}%`, background: "var(--accent)" }} />
+                </div>
+              </div>
+            </div>
+          )}
+          {/* pause overlay */}
+          {paused && (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3" style={{ background: "rgba(8,8,12,0.72)" }} role="dialog" aria-label={t.pause}>
+              <div className="serif text-3xl font-bold" style={{ color: "#f2f0ea" }}>{t.pause}</div>
+              <div className="flex flex-wrap justify-center gap-2 px-3">
+                <button type="button" className="driver-toggle font-bold" onClick={() => setPaused(false)}>{t.resume}</button>
+                <button type="button" className="driver-toggle font-bold" onClick={() => { setPaused(false); backToStart(); }}>{t.restart}</button>
+                <button type="button" className="driver-toggle font-bold" aria-pressed={soundOn} onClick={() => setSoundOn(!soundOn)}>{t.sound} — {soundOn ? t.soundOn : t.soundOff}</button>
+                <button type="button" className="driver-toggle font-bold" onClick={() => void toggleFullscreen()}>{isFullscreen || immersive ? t.exitFullscreen : t.fullscreen}</button>
+              </div>
+            </div>
+          )}
           {/* touch controls */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-3 pb-safe">
             <div className="pointer-events-auto flex gap-2">
@@ -1681,7 +2078,7 @@ export function DriveMode({
           </div>
         </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
+        <div className="drive-extra mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
           <button type="button" className="text-link font-bold" onClick={resetToTrack}>{t.resetCar}</button>
           <button type="button" className="text-link" onClick={backToStart}>{t.restartLap}</button>
           <span className="flex items-center gap-1" role="group" aria-label="View">
@@ -1689,9 +2086,11 @@ export function DriveMode({
             <button type="button" className="text-link font-bold" aria-pressed={view3d} aria-label={t.view3d} onClick={() => setView3d(true)}>{t.view3d}</button>
           </span>
           <span className="flex items-center gap-1" role="group" aria-label="Camera">
-            <button type="button" className="text-link" aria-pressed={followCam} onClick={() => setFollowCam(true)}>{t.cameraFollow}</button>
-            <button type="button" className="text-link" aria-pressed={!followCam} onClick={() => setFollowCam(false)}>{t.cameraFull}</button>
+            <button type="button" className="text-link" aria-pressed={followCam && !cockpit} onClick={() => { setFollowCam(true); setCockpit(false); }}>{t.cameraFollow}</button>
+            <button type="button" className="text-link" aria-pressed={!followCam && !cockpit} onClick={() => { setFollowCam(false); setCockpit(false); }}>{t.cameraFull}</button>
+            <button type="button" className="text-link font-bold" aria-pressed={cockpit} aria-label={t.cameraCockpit} onClick={() => setCockpit(!cockpit)}>{t.cameraCockpit}</button>
           </span>
+          <button type="button" className="text-link font-bold" aria-label={paused ? t.resume : t.pause} onClick={() => setPaused(!paused)}>{paused ? t.resume : t.pause}</button>
           <span className="flex items-center gap-1" role="group" aria-label={t.zoom}>
             <span className="eyebrow">{t.zoom}</span>
             {[140, 210, 320].map((w) => (
@@ -1713,7 +2112,7 @@ export function DriveMode({
             {t.sound} — {soundOn ? t.soundOn : t.soundOff}
           </button>
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">
+        <div className="drive-extra mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">
           <button type="button" className="text-link" aria-pressed={opponentsOn} aria-label={`${t.opponents} ${opponentsOn ? t.on : t.off}`} onClick={() => setOpponentsOn(!opponentsOn)}>
             {t.opponents} — {opponentsOn ? t.on : t.off}
           </button>
@@ -1726,10 +2125,57 @@ export function DriveMode({
           <button
             type="button"
             className="text-link font-bold"
-            onClick={() => { car.tyreWear = 0; car.fuel = 100; car.compound = rainOn ? "wet" : "medium"; }}
+            onClick={() => { car.tyreWear = 0; car.fuel = 100; car.damage = 0; car.compound = rainOn ? "wet" : "medium"; }}
           >
             {t.pitReset}
           </button>
+          <button type="button" className="text-link" aria-pressed={autoWeather} aria-label={`${t.weatherAuto} ${autoWeather ? t.on : t.off}`} onClick={() => setAutoWeather(!autoWeather)}>
+            {t.weatherAuto} — {autoWeather ? t.on : t.off}
+          </button>
+          <button type="button" className="text-link" aria-pressed={tiltOn} aria-label={`${t.tilt} ${tiltOn ? t.on : t.off}`} onClick={() => void enableTilt()}>
+            {t.tilt} — {tiltOn ? t.on : t.off}
+          </button>
+          {tiltOn && (
+            <button type="button" className="text-link" aria-label={t.tiltCalibrate} onClick={() => { tiltRef.current.zero = null; }}>
+              {t.tiltCalibrate}
+            </button>
+          )}
+          <button
+            type="button" className="text-link" aria-pressed={hapticsOn}
+            aria-label={`${t.haptics} ${hapticsOn ? t.on : t.off}`}
+            onClick={() => {
+              const next = !hapticsOn;
+              setHapticsOn(next);
+              try { window.localStorage.setItem("f1-haptics", next ? "1" : "0"); } catch { /* ignore */ }
+              if (next) { try { navigator.vibrate?.(30); } catch { /* noop */ } }
+            }}
+          >
+            {t.haptics} — {hapticsOn ? t.on : t.off}
+          </button>
+        </div>
+        {/* Setup tuning (arcade, labelled) */}
+        <div className="drive-extra mt-2 border p-3" style={{ borderColor: "var(--border)", background: "var(--panel)" }} aria-label={t.setup}>
+          <span className="eyebrow">{t.setup}</span>
+          <div className="mt-2 grid gap-x-8 gap-y-2 sm:grid-cols-3">
+            {([
+              ["wing", t.wingAngle, 0, 10, 1, ""],
+              ["pressure", t.tyrePressure, 19, 27, 0.5, " psi"],
+              ["brakeBalance", t.brakeBalance, 50, 66, 1, "%"],
+            ] as const).map(([key, label, min, max, step, unit]) => (
+              <label key={key} className="flex flex-col">
+                <span className="flex items-baseline justify-between">
+                  <span className="eyebrow">{label}</span>
+                  <span className="tnum font-bold">{setup[key]}{unit}</span>
+                </span>
+                <input
+                  type="range" className="scrub" aria-label={label}
+                  min={min} max={max} step={step} value={setup[key]}
+                  onChange={(e) => updateSetup({ [key]: Number(e.target.value) } as Partial<Setup>)}
+                />
+              </label>
+            ))}
+          </div>
+          <p className="mt-1 text-sm text-[var(--dim)]">{t.setupNote} {t.handlingNote}</p>
         </div>
         </div>{/* /drive-immersive */}
         <p className="mt-2 max-w-3xl text-sm text-[var(--dim)]">{t.note} {t.weekendNote} {t.view3dNote} {t.aiNote} {t.drsNote} {t.gamepad}{rivalGhost ? ` ${t.rival}: ${rivalGhost.name} (${fmtTime(rivalGhost.best)}).` : ""}</p>

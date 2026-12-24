@@ -94,6 +94,14 @@ const html = `<!doctype html>
 `;
 await Bun.write("./index.html", html);
 
+// Stamp the service-worker cache name with the entry hash so every release
+// purges the previous cache (stale-shell root cause, 2026-12-25).
+try {
+  const sw = await Bun.file("./sw.js").text();
+  const stamped = sw.replace(/const CACHE = "f1-analysis-[^"]+";/, `const CACHE = "f1-analysis-${entryJs.replace(/\.js$/, "")}";`);
+  if (stamped !== sw) await Bun.write("./sw.js", stamped);
+} catch { /* sw.js optional */ }
+
 chunks.sort((a, b) => b.bytes - a.bytes);
 let total = 0;
 for (const c of chunks) {

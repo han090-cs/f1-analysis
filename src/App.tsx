@@ -99,7 +99,24 @@ export function App() {
         window.location.protocol === "https:" &&
         !window.location.pathname.includes("/spaces/")
       ) {
-        void navigator.serviceWorker.register("./sw.js").catch(() => undefined);
+        void navigator.serviceWorker.register("./sw.js").then((reg) => {
+          // Pick up a new release promptly instead of running a stale shell.
+          void reg.update().catch(() => undefined);
+        }).catch(() => undefined);
+        // If a new worker takes over a page that was controlled by an old
+        // one, reload once so index + hashed chunks match the deployment.
+        if (navigator.serviceWorker.controller) {
+          let reloaded = false;
+          navigator.serviceWorker.addEventListener("controllerchange", () => {
+            if (reloaded) return;
+            reloaded = true;
+            try {
+              if (window.sessionStorage.getItem("f1-sw-reloaded") === "1") return;
+              window.sessionStorage.setItem("f1-sw-reloaded", "1");
+            } catch { /* ignore */ }
+            window.location.reload();
+          });
+        }
       }
     } catch { /* ignore */ }
     return () => {
@@ -109,13 +126,16 @@ export function App() {
     };
   }, []);
 
-  const latest = useQuery({ queryKey: ["latest"], queryFn: () => api.latestRace({}) });
+  const latest = useQuery({ queryKey: ["latest"], queryFn: () => api.latestRace({}), retry: 2 });
   const season = seasonSel ?? latest.data?.season ?? CURRENT_YEAR;
 
   const seasonQ = useQuery({
     queryKey: ["season", season],
     queryFn: () => api.getSeason({ season, force: false }),
-    enabled: latest.isSuccess || seasonSel !== null,
+    // Fallback: if the "latest race" lookup fails (Jolpica rate-limit /
+    // network), still load the current season instead of leaving the
+    // track map blank forever.
+    enabled: latest.isSuccess || latest.isError || seasonSel !== null,
     placeholderData: () => {
       try {
         const raw = window.localStorage.getItem("f1-offline-season");
