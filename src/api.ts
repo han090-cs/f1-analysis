@@ -1,0 +1,634 @@
+// Standalone data layer for the GitHub Pages build.
+// All data comes from the free Jolpica/Ergast API (https://api.jolpi.ca/ergast/f1/)
+// fetched directly from the browser — no account, no API key, no server.
+// Responses are cached in memory for the session; force=true refetches.
+
+const API = "https://api.jolpi.ca/ergast/f1";
+
+export interface DriverRef {
+  driverId: string;
+  code: string;
+  name: string;
+  constructorId: string;
+  constructorName: string;
+}
+
+export interface RaceMeta {
+  season: number;
+  round: number;
+  raceName: string;
+  circuitId: string;
+  circuitName: string;
+  locality: string;
+  country: string;
+  date: string;
+}
+
+export interface RefreshStatus {
+  state: "ok" | "idle";
+  lastSuccessAt: string | null;
+}
+
+// ---------- Ergast fetching ----------
+
+
+type Json = Record<string, unknown>;
+
+function asObj(v: unknown): Json {
+  return typeof v === "object" && v !== null ? (v as Json) : {};
+}
+function asArr(v: unknown): Json[] {
+  return Array.isArray(v) ? v.map(asObj) : [];
+}
+function asStr(v: unknown): string {
+  return typeof v === "string" ? v : "";
+}
+function asNum(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** "1:27.335" / "1:27:36.635" / "21.464" -> seconds, null when unparseable. */
+function parseTimeSec(text: string): number | null {
+  if (!text) return null;
+  const parts = text.split(":").map(Number);
+  if (parts.some((p) => !Number.isFinite(p))) return null;
+  return parts.reduce((acc, p) => acc * 60 + p, 0);
+}
+
+async function fetchJson(path: string, signal: AbortSignal): Promise<Json> {
+  const res = await fetch(`${API}/${path}`, {
+    signal,
+    headers: { accept: "application/json" },
+  });
+  if (!res.ok) throw new Error(`Jolpica API ${res.status} for ${path}`);
+  return asObj(await res.json());
+}
+
+/**
+ * Fetch every page of an Ergast list endpoint. The API caps `limit` at 100
+ * rows per page (verified against the laps endpoint), so page with offset
+ * until `total` rows are collected. Returns the MRData.RaceTable.Races (or
+ * StandingsTable) payloads merged by the caller's extractor.
+ */
+async function fetchAllPages(
+  basePath: string,
+  signal: AbortSignal,
+): Promise<Json[]> {
+  const sep = basePath.includes("?") ? "&" : "?";
+  const first = await fetchJson(`${basePath}${sep}limit=100&offset=0`, signal);
+  const total = asNum(asObj(first.MRData).total);
+  const pages: Json[] = [first];
+  const offsets: number[] = [];
+  for (let o = 100; o < total; o += 100) offsets.push(o);
+  // Small parallel batches: polite to a free API, still fast for laps.
+  for (let i = 0; i < offsets.length; i += 4) {
+    const batch = offsets.slice(i, i + 4);
+    const got = await Promise.all(
+      batch.map((o) => fetchJson(`${basePath}${sep}limit=100&offset=${o}`, signal)),
+    );
+    pages.push(...got);
+  }
+  return pages;
+}
+
+function racesOf(page: Json): Json[] {
+  return asArr(asObj(asObj(page.MRData).RaceTable).Races);
+}
+
+function driverRefOf(row: Json): DriverRef {
+  const d = asObj(row.Driver);
+  const c = asObj(row.Constructor);
+  const family = asStr(d.familyName);
+  const code =
+    asStr(d.code) ||
+    family.replace(/[^A-Za-z]/g, "").slice(0, 3).toUpperCase() ||
+    asStr(d.driverId).slice(0, 3).toUpperCase();
+  return {
+    driverId: asStr(d.driverId),
+    code,
+    name: `${asStr(d.givenName)} ${family}`.trim(),
+    constructorId: asStr(c.constructorId),
+    constructorName: asStr(c.name),
+  };
+}
+
+function raceMetaOf(race: Json): RaceMeta {
+  const circuit = asObj(race.Circuit);
+  const loc = asObj(circuit.Location);
+  return {
+    season: asNum(race.season),
+    round: asNum(race.round),
+    raceName: asStr(race.raceName),
+    circuitId: asStr(circuit.circuitId),
+    circuitName: asStr(circuit.circuitName),
+    locality: asStr(loc.locality),
+    country: asStr(loc.country),
+    date: asStr(race.date),
+  };
+}
+
+async function fetchSeason(season: number, signal: AbortSignal) {
+  const [calendarPage, driverPage, constructorPage, resultPages] =
+    await Promise.all([
+      fetchJson(`${season}.json?limit=100`, signal),
+      fetchJson(`${season}/driverstandings.json?limit=100`, signal).catch(() => ({})),
+      fetchJson(`${season}/constructorstandings.json?limit=100`, signal).catch(() => ({})),
+      fetchAllPages(`${season}/results.json`, signal).catch(() => [] as Json[]),
+    ]);
+
+  // Winners + cumulative race points from the season's results.
+  const winnerByRound = new Map<number, { code: string; name: string }>();
+  const pointsByDriver = new Map<
+    string,
+    { code: string; constructorId: string; perRound: Map<number, number> }
+  >();
+  let completedRounds = 0;
+  for (const page of resultPages) {
+    for (const race of racesOf(page)) {
+      const round = asNum(race.round);
+      completedRounds = Math.max(completedRounds, round);
+      for (const row of asArr(race.Results)) {
+        const ref = driverRefOf(row);
+        if (asNum(row.position) === 1) {
+          winnerByRound.set(round, { code: ref.code, name: ref.name });
+        }
+        let entry = pointsByDriver.get(ref.driverId);
+        if (!entry) {
+          entry = { code: ref.code, constructorId: ref.constructorId, perRound: new Map() };
+          pointsByDriver.set(ref.driverId, entry);
+        }
+        entry.perRound.set(round, (entry.perRound.get(round) ?? 0) + asNum(row.points));
+      }
+    }
+  }
+
+  const races = racesOf(calendarPage).map((race) => {
+    const meta = raceMetaOf(race);
+    const winner = winnerByRound.get(meta.round);
+    return {
+      ...meta,
+      winnerCode: winner?.code ?? null,
+      winnerName: winner?.name ?? null,
+      completed: meta.round <= completedRounds && winner !== undefined,
+    };
+  });
+  if (races.length === 0) throw new Error(`No calendar data for ${season}`);
+
+  const standingsLists = (page: Json) =>
+    asArr(asObj(asObj(page.MRData).StandingsTable).StandingsLists);
+  const driverStandings = asArr(standingsLists(driverPage)[0]?.DriverStandings).map(
+    (row) => {
+      const constructors = asArr(row.Constructors);
+      const ref = driverRefOf({ Driver: row.Driver, Constructor: constructors[0] ?? {} });
+      return {
+        position: asNum(row.position),
+        points: asNum(row.points),
+        wins: asNum(row.wins),
+        driver: ref,
+      };
+    },
+  );
+  const constructorStandings = asArr(
+    standingsLists(constructorPage)[0]?.ConstructorStandings,
+  ).map((row) => {
+    const c = asObj(row.Constructor);
+    return {
+      position: asNum(row.position),
+      points: asNum(row.points),
+      wins: asNum(row.wins),
+      constructorId: asStr(c.constructorId),
+      constructorName: asStr(c.name),
+    };
+  });
+
+  const pointsProgression = [...pointsByDriver.entries()]
+    .map(([driverId, e]) => {
+      const pointsByRound: number[] = [];
+      let cum = 0;
+      for (let r = 1; r <= completedRounds; r++) {
+        cum += e.perRound.get(r) ?? 0;
+        pointsByRound.push(cum);
+      }
+      return { driverId, code: e.code, constructorId: e.constructorId, pointsByRound };
+    })
+    .sort(
+      (a, b) =>
+        (b.pointsByRound[b.pointsByRound.length - 1] ?? 0) -
+        (a.pointsByRound[a.pointsByRound.length - 1] ?? 0),
+    );
+
+  return {
+    season,
+    races,
+    driverStandings,
+    constructorStandings,
+    pointsProgression,
+    completedRounds,
+  };
+}
+
+async function fetchRace(
+  season: number,
+  round: number,
+  signal: AbortSignal,
+) {
+  const base = `${season}/${round}`;
+  const [resultPages, lapPages, pitPages, qualiPages] = await Promise.all([
+    fetchAllPages(`${base}/results.json`, signal),
+    fetchAllPages(`${base}/laps.json`, signal).catch(() => [] as Json[]),
+    fetchAllPages(`${base}/pitstops.json`, signal).catch(() => [] as Json[]),
+    fetchAllPages(`${base}/qualifying.json`, signal).catch(() => [] as Json[]),
+  ]);
+
+  const raceRow = resultPages.flatMap(racesOf)[0];
+  if (!raceRow) throw new Error(`No results for ${season} round ${round}`);
+  const race = raceMetaOf(raceRow);
+
+  const results = resultPages
+    .flatMap(racesOf)
+    .flatMap((r) => asArr(r.Results))
+    .map((row) => {
+      const fl = asObj(row.FastestLap);
+      const flTime = asStr(asObj(fl.Time).time);
+      return {
+        position: asNum(row.position),
+        positionText: asStr(row.positionText),
+        grid: asNum(row.grid),
+        laps: asNum(row.laps),
+        status: asStr(row.status),
+        points: asNum(row.points),
+        timeText: asStr(asObj(row.Time).time) || null,
+        fastestLapRank: fl.rank ? asNum(fl.rank) : null,
+        fastestLapLap: fl.lap ? asNum(fl.lap) : null,
+        fastestLapTime: flTime || null,
+        driver: driverRefOf(row),
+      };
+    })
+    .sort((a, b) => a.position - b.position);
+
+  // Laps arrive split across pages, sometimes mid-lap: merge by lap number.
+  const lapMap = new Map<number, Map<string, { driverId: string; timeSec: number; position: number }>>();
+  for (const page of lapPages) {
+    for (const r of racesOf(page)) {
+      for (const lap of asArr(r.Laps)) {
+        const n = asNum(lap.number);
+        let timings = lapMap.get(n);
+        if (!timings) {
+          timings = new Map();
+          lapMap.set(n, timings);
+        }
+        for (const t of asArr(lap.Timings)) {
+          const sec = parseTimeSec(asStr(t.time));
+          if (sec === null) continue;
+          timings.set(asStr(t.driverId), {
+            driverId: asStr(t.driverId),
+            timeSec: sec,
+            position: asNum(t.position),
+          });
+        }
+      }
+    }
+  }
+  const laps = [...lapMap.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([lap, timings]) => ({
+      lap,
+      timings: [...timings.values()].sort((a, b) => a.position - b.position),
+    }));
+
+  const pitStops = pitPages
+    .flatMap(racesOf)
+    .flatMap((r) => asArr(r.PitStops))
+    .map((row) => ({
+      driverId: asStr(row.driverId),
+      lap: asNum(row.lap),
+      stop: asNum(row.stop),
+      durationSec: parseTimeSec(asStr(row.duration)),
+    }))
+    .sort((a, b) => a.lap - b.lap || a.stop - b.stop);
+
+  const qualifying = qualiPages
+    .flatMap(racesOf)
+    .flatMap((r) => asArr(r.QualifyingResults))
+    .map((row) => {
+      const q1 = asStr(row.Q1) || null;
+      const q2 = asStr(row.Q2) || null;
+      const q3 = asStr(row.Q3) || null;
+      const secs = [q1, q2, q3]
+        .map((q) => (q ? parseTimeSec(q) : null))
+        .filter((s): s is number => s !== null);
+      return {
+        position: asNum(row.position),
+        q1,
+        q2,
+        q3,
+        bestSec: secs.length ? Math.min(...secs) : null,
+        driver: driverRefOf(row),
+      };
+    })
+    .sort((a, b) => a.position - b.position);
+
+  return { race, results, laps, pitStops, qualifying };
+}
+
+/**
+ * Season-wide analysis aggregates from every race result + qualifying row:
+ * win/podium/pole counts, finishes vs DNF (status not Finished/+laps/Lapped),
+ * teammate head-to-head (the two most-used drivers per constructor, compared
+ * only in rounds both contested), and constructor qualifying pace (median
+ * gap to pole, % of pole time, across both cars).
+ */
+async function fetchSeasonAnalysis(
+  season: number,
+  signal: AbortSignal,
+) {
+  const [resultPages, qualiPages] = await Promise.all([
+    fetchAllPages(`${season}/results.json`, signal),
+    fetchAllPages(`${season}/qualifying.json`, signal).catch(() => [] as Json[]),
+  ]);
+
+  // Results arrive split across pages, sometimes mid-race: merge by round,
+  // dedupe by driver within a round.
+  const resultsByRound = new Map<number, Map<string, Json>>();
+  for (const page of resultPages) {
+    for (const race of racesOf(page)) {
+      const round = asNum(race.round);
+      let rows = resultsByRound.get(round);
+      if (!rows) {
+        rows = new Map();
+        resultsByRound.set(round, rows);
+      }
+      for (const row of asArr(race.Results)) {
+        rows.set(asStr(asObj(row.Driver).driverId), row);
+      }
+    }
+  }
+  if (resultsByRound.size === 0) throw new Error(`No results data for ${season}`);
+
+  const qualiByRound = new Map<number, Map<string, Json>>();
+  for (const page of qualiPages) {
+    for (const race of racesOf(page)) {
+      const round = asNum(race.round);
+      let rows = qualiByRound.get(round);
+      if (!rows) {
+        rows = new Map();
+        qualiByRound.set(round, rows);
+      }
+      for (const row of asArr(race.QualifyingResults)) {
+        rows.set(asStr(asObj(row.Driver).driverId), row);
+      }
+    }
+  }
+
+  const isFinish = (status: string) =>
+    status === "Finished" || status === "Lapped" || status.startsWith("+");
+
+  interface DriverAgg {
+    driver: DriverRef;
+    starts: number;
+    wins: number;
+    podiums: number;
+    poles: number;
+    finishes: number;
+    dnf: number;
+    points: number;
+    bestFinish: number | null;
+    finishSum: number;
+    gridSum: number;
+    gridCount: number;
+    constructorStarts: Map<string, number>;
+  }
+  const driverAgg = new Map<string, DriverAgg>();
+  const aggFor = (ref: DriverRef): DriverAgg => {
+    let a = driverAgg.get(ref.driverId);
+    if (!a) {
+      a = {
+        driver: ref,
+        starts: 0, wins: 0, podiums: 0, poles: 0, finishes: 0, dnf: 0,
+        points: 0, bestFinish: null, finishSum: 0, gridSum: 0, gridCount: 0,
+        constructorStarts: new Map(),
+      };
+      driverAgg.set(ref.driverId, a);
+    }
+    return a;
+  };
+
+  interface ConstructorAgg {
+    constructorId: string;
+    constructorName: string;
+    starts: number;
+    wins: number;
+    podiums: number;
+    poles: number;
+    dnf: number;
+    qualiGapPcts: number[];
+  }
+  const constructorAgg = new Map<string, ConstructorAgg>();
+  const cAggFor = (id: string, name: string): ConstructorAgg => {
+    let a = constructorAgg.get(id);
+    if (!a) {
+      a = {
+        constructorId: id, constructorName: name,
+        starts: 0, wins: 0, podiums: 0, poles: 0, dnf: 0, qualiGapPcts: [],
+      };
+      constructorAgg.set(id, a);
+    }
+    return a;
+  };
+
+  for (const rows of resultsByRound.values()) {
+    for (const row of rows.values()) {
+      const ref = driverRefOf(row);
+      const a = aggFor(ref);
+      const c = cAggFor(ref.constructorId, ref.constructorName);
+      const position = asNum(row.position);
+      const grid = asNum(row.grid);
+      a.driver = ref; // latest team shown for mid-season movers
+      a.starts += 1;
+      a.constructorStarts.set(
+        ref.constructorId,
+        (a.constructorStarts.get(ref.constructorId) ?? 0) + 1,
+      );
+      a.points += asNum(row.points);
+      a.finishSum += position;
+      if (a.bestFinish === null || position < a.bestFinish) a.bestFinish = position;
+      if (grid > 0) {
+        a.gridSum += grid;
+        a.gridCount += 1;
+      }
+      c.starts += 1;
+      if (position === 1) { a.wins += 1; c.wins += 1; }
+      if (position <= 3) { a.podiums += 1; c.podiums += 1; }
+      if (isFinish(asStr(row.status))) a.finishes += 1;
+      else { a.dnf += 1; c.dnf += 1; }
+    }
+  }
+
+  const bestQualiSec = (row: Json): number | null => {
+    const secs = ["Q1", "Q2", "Q3"]
+      .map((k) => parseTimeSec(asStr(row[k])))
+      .filter((s): s is number => s !== null);
+    return secs.length ? Math.min(...secs) : null;
+  };
+
+  for (const rows of qualiByRound.values()) {
+    let poleSec: number | null = null;
+    for (const row of rows.values()) {
+      const sec = bestQualiSec(row);
+      if (sec !== null && (poleSec === null || sec < poleSec)) poleSec = sec;
+    }
+    for (const row of rows.values()) {
+      const ref = driverRefOf(row);
+      const c = cAggFor(ref.constructorId, ref.constructorName);
+      if (asNum(row.position) === 1) {
+        aggFor(ref).poles += 1;
+        c.poles += 1;
+      }
+      const sec = bestQualiSec(row);
+      if (sec !== null && poleSec !== null && poleSec > 0) {
+        c.qualiGapPcts.push(((sec - poleSec) / poleSec) * 100);
+      }
+    }
+  }
+
+  // Teammate pairs: two most-used drivers per constructor (by starts for
+  // that constructor), compared only in rounds both contested for it.
+  const byConstructor = new Map<string, { ref: DriverRef; starts: number }[]>();
+  for (const a of driverAgg.values()) {
+    for (const [cid, starts] of a.constructorStarts) {
+      const arr = byConstructor.get(cid) ?? [];
+      arr.push({ ref: a.driver, starts });
+      byConstructor.set(cid, arr);
+    }
+  }
+  const teammates: any[] = [];
+  for (const [cid, members] of byConstructor) {
+    const sorted = [...members].sort((x, y) => y.starts - x.starts);
+    const [mA, mB] = sorted;
+    if (!mA || !mB) continue;
+    let qualiA = 0, qualiB = 0, qualiCompared = 0;
+    let raceA = 0, raceB = 0, raceCompared = 0;
+    for (const rows of qualiByRound.values()) {
+      const ra = rows.get(mA.ref.driverId);
+      const rb = rows.get(mB.ref.driverId);
+      if (!ra || !rb) continue;
+      if (asStr(asObj(ra.Constructor).constructorId) !== cid) continue;
+      if (asStr(asObj(rb.Constructor).constructorId) !== cid) continue;
+      qualiCompared += 1;
+      if (asNum(ra.position) < asNum(rb.position)) qualiA += 1;
+      else if (asNum(rb.position) < asNum(ra.position)) qualiB += 1;
+    }
+    for (const rows of resultsByRound.values()) {
+      const ra = rows.get(mA.ref.driverId);
+      const rb = rows.get(mB.ref.driverId);
+      if (!ra || !rb) continue;
+      if (asStr(asObj(ra.Constructor).constructorId) !== cid) continue;
+      if (asStr(asObj(rb.Constructor).constructorId) !== cid) continue;
+      raceCompared += 1;
+      if (asNum(ra.position) < asNum(rb.position)) raceA += 1;
+      else if (asNum(rb.position) < asNum(ra.position)) raceB += 1;
+    }
+    teammates.push({
+      constructorId: cid,
+      constructorName: constructorAgg.get(cid)?.constructorName ?? cid,
+      a: mA.ref,
+      b: mB.ref,
+      qualiA, qualiB, qualiCompared,
+      raceA, raceB, raceCompared,
+    });
+  }
+  teammates.sort((x, y) => y.raceCompared - x.raceCompared);
+
+  const medianOf = (xs: number[]): number | null => {
+    if (xs.length === 0) return null;
+    const s = [...xs].sort((a, b) => a - b);
+    const mid = Math.floor(s.length / 2);
+    return s.length % 2 ? (s[mid] ?? null) : ((s[mid - 1] ?? 0) + (s[mid] ?? 0)) / 2;
+  };
+
+  return {
+    season,
+    racesCount: resultsByRound.size,
+    qualiRacesCount: qualiByRound.size,
+    drivers: [...driverAgg.values()]
+      .map((a) => ({
+        driver: a.driver,
+        starts: a.starts,
+        wins: a.wins,
+        podiums: a.podiums,
+        poles: a.poles,
+        finishes: a.finishes,
+        dnf: a.dnf,
+        points: a.points,
+        bestFinish: a.bestFinish,
+        avgFinish: a.starts ? a.finishSum / a.starts : null,
+        avgGrid: a.gridCount ? a.gridSum / a.gridCount : null,
+      }))
+      .sort((x, y) => y.points - x.points || y.wins - x.wins),
+    teammates,
+    constructors: [...constructorAgg.values()]
+      .map((c) => ({
+        constructorId: c.constructorId,
+        constructorName: c.constructorName,
+        starts: c.starts,
+        wins: c.wins,
+        podiums: c.podiums,
+        poles: c.poles,
+        dnf: c.dnf,
+        medianQualiGapPct: medianOf(c.qualiGapPcts),
+        qualiSamples: c.qualiGapPcts.length,
+      }))
+      .sort((x, y) => {
+        const gx = x.medianQualiGapPct ?? Number.POSITIVE_INFINITY;
+        const gy = y.medianQualiGapPct ?? Number.POSITIVE_INFINITY;
+        return gx - gy;
+      }),
+  };
+}
+
+
+// ---------- client api (same shape the UI used against the server) ----------
+
+const cache = new Map<string, { data: unknown; fetchedAt: string }>();
+
+async function load<T>(key: string, force: boolean, fetcher: () => Promise<T>) {
+  const hit = cache.get(key);
+  if (hit && !force) {
+    return { ...(hit.data as object), fetchedAt: hit.fetchedAt,
+      status: { state: "ok", lastSuccessAt: hit.fetchedAt } as RefreshStatus } as T & { fetchedAt: string; status: RefreshStatus };
+  }
+  try {
+    const data = await fetcher();
+    const fetchedAt = new Date().toISOString();
+    cache.set(key, { data, fetchedAt });
+    return { ...(data as object), fetchedAt,
+      status: { state: "ok", lastSuccessAt: fetchedAt } as RefreshStatus } as T & { fetchedAt: string; status: RefreshStatus };
+  } catch (err) {
+    if (hit) {
+      return { ...(hit.data as object), fetchedAt: hit.fetchedAt,
+        status: { state: "ok", lastSuccessAt: hit.fetchedAt } as RefreshStatus } as T & { fetchedAt: string; status: RefreshStatus };
+    }
+    throw err;
+  }
+}
+
+const sig = () => new AbortController().signal;
+
+export const api = {
+  getSeason: (args: { season: number; force?: boolean }) =>
+    load(`season:${args.season}`, !!args.force, () => fetchSeason(args.season, sig())),
+  getRace: (args: { season: number; round: number; force?: boolean }) =>
+    load(`race:${args.season}:${args.round}`, !!args.force, () => fetchRace(args.season, args.round, sig())),
+  getSeasonAnalysis: (args: { season: number; force?: boolean }) =>
+    load(`season-analysis:${args.season}`, !!args.force, () => fetchSeasonAnalysis(args.season, sig())),
+  latestRace: async (_args: Record<string, never>) => {
+    const page = await fetchJson("current/last/results.json?limit=1", sig());
+    const race = racesOf(page)[0];
+    if (!race) throw new Error("No completed race found");
+    return { season: asNum(race.season), round: asNum(race.round) };
+  },
+};
+
+export type ApiResponse<T, K extends keyof T> = Awaited<ReturnType<T[K]>>;
+export type ApiRequest<T, K extends keyof T> = Parameters<T[K]>[0];
