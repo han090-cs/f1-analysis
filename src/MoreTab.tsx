@@ -16,6 +16,9 @@ const M = {
     language: "Language",
     mirror: "Rear mirror (Drive)", mirrorAuto: "Auto (off on phones)",
     coach: "Driving coach", coachVoice: "Coach voice",
+    racingLine: "Racing line assist (Drive)", lineLevel: "Racing line level (Drive)", lineFull: "Full", lineBraking: "Braking only", lineMinimal: "Minimal",
+    steerSens: "Steering sensitivity (Drive)", throttleCurve: "Throttle curve (Drive)", brakeCurve: "Brake curve (Drive)",
+    fovEffect: "Speed FOV effect (Drive 3D)", camHeight: "Camera height (Drive 3D)", camDistance: "Camera distance (Drive 3D)",
     on: "On", off: "Off",
     shortcuts: "Keyboard shortcuts",
     shortcutsNote: "Shortcuts work when you are not typing in a search box or select.",
@@ -41,6 +44,9 @@ const M = {
     language: "ဘာသာစကား",
     mirror: "နောက်ကြည့်မှန် (Drive)", mirrorAuto: "Auto (ဖုန်းတွင် ပိတ်)",
     coach: "Driving coach (နည်းပြ)", coachVoice: "Coach အသံ",
+    racingLine: "Racing line assist (Drive)", lineLevel: "Racing line level (Drive)", lineFull: "အပြည့် (Full)", lineBraking: "Braking သာ", lineMinimal: "Minimal",
+    steerSens: "Steering sensitivity (Drive)", throttleCurve: "Throttle curve (Drive)", brakeCurve: "Brake curve (Drive)",
+    fovEffect: "Speed FOV effect (Drive 3D)", camHeight: "Camera အမြင့် (Drive 3D)", camDistance: "Camera အကွာအဝေး (Drive 3D)",
     on: "ဖွင့်", off: "ပိတ်",
     shortcuts: "Keyboard shortcut များ",
     shortcutsNote: "Search box သို့မဟုတ် select တွင် စာရိုက်နေချိန် မဟုတ်လျှင် shortcut များ အလုပ်လုပ်သည်။",
@@ -67,11 +73,13 @@ const SHORTCUTS: [string, string, string][] = [
   ["C", "Drive: cockpit camera", "Drive: cockpit camera"],
   ["F", "Drive: fullscreen", "Drive: fullscreen"],
   ["M", "Drive: rear mirror on/off", "Drive: နောက်ကြည့်မှန် ဖွင့်/ပိတ်"],
+  ["O", "Drive: photo mode (orbit camera, save PNG)", "Drive: photo mode (orbit camera၊ PNG သိမ်း)"],
   ["Space", "Track map: play / pause replay", "Track map: replay play / pause"],
 ];
 
 const CREDITS: [string, string, string][] = [
-  ["Kenney — Car Kit 3.1, Racing Kit 2.0, Nature Kit 2.1 (3D car & trackside GLB models, kenney.nl)", "CC0 1.0 (public domain)", "CC0 1.0 (public domain)"],
+  ["Mint — Formula Race Car (3D Drive car GLB, mint.gg/free-3d-models/formula-race-car; wheels split + textures resized)", "CC0 1.0 (public domain)", "CC0 1.0 (public domain)"],
+  ["Kenney — Racing Kit 2.0, Nature Kit 2.1 (3D trackside GLB models, kenney.nl)", "CC0 1.0 (public domain)", "CC0 1.0 (public domain)"],
   ["bacinger/f1-circuits — circuit outlines/GeoJSON", "MIT", "MIT"],
   ["Jolpica / Ergast F1 API — race, standings, profiles data", "CC BY-NC-SA 4.0 (data)", "CC BY-NC-SA 4.0 (data)"],
   ["OpenF1 — telemetry & session data (unofficial, not affiliated with F1)", "Free public API", "Free public API"],
@@ -83,7 +91,7 @@ const CREDITS: [string, string, string][] = [
 ];
 
 const CHANGELOG: [string, string, string][] = [
-  ["2026-12-25", "Drive phone fixes (compact HUD, small toggleable mirror, closer chase camera, minimap clear of pedals), Kenney CC0 open-source 3D car + trackside models with generic liveries, Explore tab (driver comparison, circuit guide, auto recap EN/MM, news headlines, beginner guide), global search, driving coach with optional voice, Settings/credits/changelog/shortcuts/feedback, skeletons + clearer error states.", "Drive ဖုန်း ပြင်ဆင်မှုများ၊ Kenney CC0 3D model များ၊ Explore tab၊ global search၊ driving coach၊ Settings/credits/changelog/shortcut/feedback၊ skeleton + error state ရှင်းလင်းမှု။"],
+  ["2026-12-25", "Drive phone fixes (compact HUD, small toggleable mirror, closer chase camera, minimap clear of pedals), Mint CC0 formula car + Kenney CC0 trackside models with generic liveries, Explore tab (driver comparison, circuit guide, auto recap EN/MM, news headlines, beginner guide), global search, driving coach with optional voice, Settings/credits/changelog/shortcuts/feedback, skeletons + clearer error states.", "Drive ဖုန်း ပြင်ဆင်မှုများ၊ Mint CC0 ကား + Kenney CC0 model များ၊ Explore tab၊ global search၊ driving coach၊ Settings/credits/changelog/shortcut/feedback၊ skeleton + error state ရှင်းလင်းမှု။"],
   ["2026-12-24", "Drive overhaul: Race Weekend vs 19 AI, 3D chase/cockpit, fullscreen, P2P rooms, save codes, 2027 calendar from OpenF1, Vercel track-map fix (service-worker cache root cause).", "Drive အကြီးစား upgrade: Race Weekend၊ 3D၊ fullscreen၊ P2P room၊ save code၊ 2027 calendar၊ Vercel track-map ပြင်ဆင်မှု။"],
   ["2026-12-24", "Code-split build + CI, telemetry compare, championship what-if, sprint, circuit weather/radar, ML prediction with honest backtests, Elo ratings.", "Code-split build + CI၊ telemetry compare၊ what-if၊ sprint၊ weather/radar၊ ML prediction၊ Elo rating။"],
   ["2026-12-24", "Game rooms/leaderboard/career, Monte Carlo simulator, fantasy picker, era comparison, PWA + Android shell, profiles, iconic moments.", "Game room/leaderboard/career၊ Monte Carlo simulator၊ fantasy၊ era comparison၊ PWA + Android၊ profile၊ iconic moment။"],
@@ -153,6 +161,27 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
           </div>
           {toggle(t.coach, settings.coach, (v) => update({ coach: v }))}
           {toggle(t.coachVoice, settings.coachVoice, (v) => update({ coachVoice: v }))}
+          {toggle(t.racingLine, settings.racingLine, (v) => update({ racingLine: v }))}
+          {choice(t.lineLevel, settings.racingLineLevel, [["full", t.lineFull], ["braking", t.lineBraking], ["minimal", t.lineMinimal]], (v) => update({ racingLineLevel: v }))}
+          {([
+            ["steerSensitivity", t.steerSens, 0.6, 1.6],
+            ["throttleCurve", t.throttleCurve, 0.6, 1.8],
+            ["brakeCurve", t.brakeCurve, 0.6, 1.8],
+            ["cameraHeight", t.camHeight, 0.7, 1.6],
+            ["cameraDistance", t.camDistance, 0.7, 1.5],
+          ] as const).map(([key, label, min, max]) => (
+            <div key={key} className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
+              <label className="min-w-52 font-bold" htmlFor={`f1-${key}`}>{label}</label>
+              <input
+                id={`f1-${key}`} type="range" min={min} max={max} step={0.05} value={settings[key]}
+                aria-label={label}
+                onChange={(e) => update({ [key]: Number(e.target.value) })}
+                className="scrub w-56"
+              />
+              <span className="tnum font-bold">{settings[key].toFixed(2)}×</span>
+            </div>
+          ))}
+          {toggle(t.fovEffect, settings.fovEffect, (v) => update({ fovEffect: v }))}
         </div>
       </section>
 

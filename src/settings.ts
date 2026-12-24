@@ -1,5 +1,7 @@
 // Shared user settings (localStorage, this device only). Settings page
 // and Drive mode read/write the same record so toggles stay in sync.
+export type RacingLineLevel = "full" | "braking" | "minimal";
+
 export interface F1Settings {
   units: "kmh" | "mph";
   sound: boolean;
@@ -8,6 +10,15 @@ export interface F1Settings {
   mirror: boolean | null; // null = auto (off on phones)
   coach: boolean;
   coachVoice: boolean;
+  // Driving assists + feel (Drive mode; same record as Settings page)
+  racingLine: boolean;
+  racingLineLevel: RacingLineLevel;
+  steerSensitivity: number; // 0.6..1.6
+  throttleCurve: number; // exponent 0.6..1.8 (lower = sharper)
+  brakeCurve: number; // exponent 0.6..1.8 (lower = sharper)
+  fovEffect: boolean; // speed-sensitive field of view (3D)
+  cameraHeight: number; // multiplier 0.7..1.6 (3D chase)
+  cameraDistance: number; // multiplier 0.7..1.5 (3D chase)
 }
 
 const KEY = "f1-settings";
@@ -19,12 +30,38 @@ const DEFAULTS: F1Settings = {
   mirror: null,
   coach: true,
   coachVoice: false,
+  racingLine: true,
+  racingLineLevel: "full",
+  steerSensitivity: 1,
+  throttleCurve: 1,
+  brakeCurve: 1,
+  fovEffect: true,
+  cameraHeight: 1,
+  cameraDistance: 1,
 };
+
+const clampNum = (v: unknown, lo: number, hi: number, fallback: number): number =>
+  typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
+
+function sanitize(s: F1Settings): F1Settings {
+  return {
+    ...s,
+    volume: clampNum(s.volume, 0, 1, DEFAULTS.volume),
+    racingLineLevel: ["full", "braking", "minimal"].includes(s.racingLineLevel)
+      ? s.racingLineLevel
+      : DEFAULTS.racingLineLevel,
+    steerSensitivity: clampNum(s.steerSensitivity, 0.6, 1.6, 1),
+    throttleCurve: clampNum(s.throttleCurve, 0.6, 1.8, 1),
+    brakeCurve: clampNum(s.brakeCurve, 0.6, 1.8, 1),
+    cameraHeight: clampNum(s.cameraHeight, 0.7, 1.6, 1),
+    cameraDistance: clampNum(s.cameraDistance, 0.7, 1.5, 1),
+  };
+}
 
 export function loadSettings(): F1Settings {
   try {
     const raw = window.localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<F1Settings>) };
+    if (raw) return sanitize({ ...DEFAULTS, ...(JSON.parse(raw) as Partial<F1Settings>) });
     // Migrate older single-purpose keys.
     const mirror = window.localStorage.getItem("f1-mirror");
     const coach = window.localStorage.getItem("f1-coach");
@@ -41,7 +78,7 @@ export function loadSettings(): F1Settings {
 }
 
 export function saveSettings(patch: Partial<F1Settings>): F1Settings {
-  const next = { ...loadSettings(), ...patch };
+  const next = sanitize({ ...loadSettings(), ...patch });
   try {
     window.localStorage.setItem(KEY, JSON.stringify(next));
     if (patch.mirror !== undefined && patch.mirror !== null) {

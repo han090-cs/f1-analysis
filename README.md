@@ -20,6 +20,18 @@ Dark broadcast timing-screen design.
 
 Everything runs on free data only — no account, no API key, no card.
 
+## Screenshots
+
+| Track map replay | ML prediction |
+|---|---|
+| ![Track map replay](docs/screenshots/track-map.png) | ![ML prediction](docs/screenshots/ml-prediction.png) |
+| **OpenF1 telemetry** | **Drive mode (3D chase, Mint CC0 car)** |
+| ![OpenF1 telemetry](docs/screenshots/telemetry.png) | ![Drive mode 3D chase](docs/screenshots/drive-3d.png) |
+
+Track-map race replay (2026 Abu Dhabi GP, lap by lap):
+
+![Track-map race replay](docs/screenshots/track-replay.gif)
+
 ## Features
 
 - **First-visit guide** — dismissible, remembered on your device, and
@@ -65,11 +77,19 @@ Everything runs on free data only — no account, no API key, no card.
   repairs), and setup tuning — wing angle, tyre pressure, brake balance.
   Engine sound is synthesized and off by default: gear-shift cut/blip,
   tyre screech from slip, kerb rumble, crowd swell at start/finish,
-  collision thud
+  collision thud. Driving assists and analysis: an estimated elevation
+  profile per circuit (seeded, labelled as estimated — the free outline
+  data has no height data; hills really affect speed, with uphill/
+  downhill shading in 2D and relief in 3D), a curvature-based racing
+  line assist (green = throttle, yellow = lift, red = brake; Full /
+  Braking only / Minimal), corner markers with apex speeds, a post-lap
+  lap analysis panel (your speed/throttle/brake traces vs your session
+  best, corner-by-corner time loss), tyre temperature, and a photo
+  mode (pause, orbit/zoom camera, HUD hidden, save PNG)
   (body colour, livery stripe, wing colour/style, driver number, team
   name, saved on your device). Graphics in both 2D and the Three.js 3D
-  chase-camera view: Kenney CC0 open-source GLB models (race car with
-  generic recoloured liveries for player/AI/ghost/remote, trees, bushes,
+  chase-camera view: CC0 open-source GLB models (Mint formula car with
+  generic recoloured liveries for player/AI/ghost/remote, Kenney trees, bushes,
   rocks, grandstands, pit buildings, barriers, catch fencing, cones,
   tyre stacks, floodlights, start gantry — rejection-sampled so scenery
   never lands on another part of the circuit), procedural
@@ -178,9 +198,10 @@ Simulator), Three.js (Drive 3D / Game), Telemetry, Analysis, Profiles
 and Weekend — so first load is only the track-map + race shell.
 
 - Before: single-file `index.html` of 1,843,930 bytes, all parsed up front
-- After: `index.html` 2,954 bytes + first-load JS 424,886 bytes
-  (gzip about 137 KB) + CSS 30,020 bytes; the remaining chunks
-  (about 1.51 MB) load only when their tab is opened
+- After: `index.html` 2,954 bytes + first-load JS 432,243 bytes
+  (gzip about 140 KB) + CSS 37,506 bytes; the remaining chunks
+  (about 1.9 MB, including the 459 KB Mint car GLB) load only when
+  their tab is opened
 
 Chunk URLs are relative, so the same build works at the GitHub Pages
 subpath (`/f1-analysis/`), on Vercel, and from any static folder.
@@ -254,14 +275,17 @@ as such in the app.
   Telemetry tab, from an estimate elsewhere), not recorded audio. Tyre
   compound in the Jolpica views is not in the free data and is shown as
   unknown rather than guessed (real compounds appear in Telemetry).
-- 3D Drive models (race car, trees, grandstand, pit buildings, barriers,
-  fences, cones, tyres, floodlights, start gantry) are open-source
-  [Kenney](https://kenney.nl) assets — Car Kit 3.1, Racing Kit 2.0 and
-  Nature Kit 2.1, all **CC0 1.0** (public domain; attribution not
-  required, given here anyway). They are bundled as GLB files in
-  `src/models/` (~418 KB total, lazy-loaded with the 3D chunk; the car
-  kit colour texture is embedded into its GLB). Liveries are generic
-  recolours of the one car model — no team liveries or logos.
+- The 3D Drive car is the [Mint](https://mint.gg/free-3d-models/formula-race-car)
+  "Formula Race Car", **CC0 1.0** (public domain; attribution not required,
+  given here anyway), optimized by `scripts/optimize-race-car.py` (wheels
+  split out of the merged mesh so they spin/steer, textures resized,
+  geometry quantized: 1.71 MB -> 459 KB, 18,402 tris). Trackside models
+  (trees, grandstand, pit buildings, barriers, fences, cones, tyres,
+  floodlights, start gantry) are open-source [Kenney](https://kenney.nl)
+  assets — Racing Kit 2.0 and Nature Kit 2.1, also **CC0 1.0**. All are
+  bundled as GLB files in `src/models/`, lazy-loaded with the 3D chunk.
+  Liveries are generic recolours of the one car model — no team liveries
+  or logos.
 - Drive mode and Race Weekend are arcade simulations on the real
   circuit shape, not real car physics or telemetry. DRS zones in Drive
   mode are approximated; Race Weekend qualifying/race pace, flags, pit
@@ -312,4 +336,4 @@ The same build also powers the GitHub Pages site above.
 ## Licence
 
 MIT — see [LICENSE](LICENSE). Circuit outline data keeps its own MIT
-licence and attribution above; Kenney 3D models are CC0 1.0.
+licence and attribution above; Mint car and Kenney 3D models are CC0 1.0.

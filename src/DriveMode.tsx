@@ -2,12 +2,17 @@
 // f1-circuits, MIT). Own-drawn top-down F1 car, customizable livery.
 // Physics is an arcade model (acceleration, braking, grip, off-track
 // slowdown) — not real telemetry or a real car simulation.
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { CIRCUITS } from "./circuits-data";
 import { EngineSound, gearAndRpm } from "./audio";
 import { CIRCUIT_OUTLINE, type Lang, type RaceData } from "./lib";
 import type { Quality, TimeOfDay } from "./Drive3D";
-import { loadSettings, saveSettings } from "./settings";
+import { loadSettings, saveSettings, type F1Settings, type RacingLineLevel } from "./settings";
+import {
+  AI_BALANCE, analyzeLap, elevationProfile, racingLine, resampleTrace,
+  rubberBandFactor, tyreTempGrip,
+  type CornerInfo, type LapAnalysis, type LineZone, type TelemetrySample,
+} from "./drive-assist";
 // Three.js 3D view is a lazy chunk — only loaded when 3D is switched on.
 const Drive3D = lazy(() => import("./Drive3D").then((m) => ({ default: m.Drive3D })));
 
@@ -50,7 +55,7 @@ const D = {
     wingLow: "Low drag",
     number: "Driver number",
     teamName: "Team / car name",
-    credit: "Circuit outlines: bacinger/f1-circuits (MIT) · 3D car & trackside models: Kenney (CC0 1.0, kenney.nl) — generic liveries, no team logos",
+    credit: "Circuit outlines: bacinger/f1-circuits (MIT) · 3D car: Mint Formula Race Car (CC0 1.0, mint.gg) · trackside models: Kenney (CC0 1.0, kenney.nl) — generic liveries, no team logos",
     length: "Length",
     opponents: "AI opponents",
     ghost: "Ghost (best lap)",
@@ -126,6 +131,31 @@ const D = {
     handlingNote: "Handling model (arcade): brake pressure ramps up, front tyres saturate into understeer if you steer too much at speed, rear steps out into oversteer on throttle in the wet / on worn tyres. Collisions damage the front wing (less grip + top speed) — a pit stop repairs it.",
     immersive: "Immersive (fullscreen fallback)",
     coach: "Driving coach", coachVoice: "Coach voice",
+    elevation: "Estimated elevation", elevationNote: "Estimated elevation profile (seeded per circuit — the free outline data has no height data). Hills affect speed: uphill slows you, downhill helps. Relief",
+    uphill: "uphill", downhill: "downhill", flat: "flat",
+    racingLine: "Racing line", lineFull: "Full", lineBraking: "Braking only", lineMinimal: "Minimal",
+    lineNote: "Racing line from corner curvature: green = throttle, yellow = lift, red = brake.",
+    lapAnalysis: "Lap analysis", vsBest: "vs best", newBest: "New best lap!",
+    sectorLoss: "Sector loss", cornerLoss: "Biggest corner losses",
+    apex: "apex", brakePoint: "brake point", earlier: "earlier", later: "later",
+    speedTrace: "Speed trace — this lap vs best (throttle/brake below)",
+    thisLap: "This lap", bestLapShort: "Best",
+    analysisFirst: "First timed lap — set another lap to compare against this one.",
+    close: "Close", reopenAnalysis: "Lap analysis",
+    tipBrakeEarlier: "You braked later and lost time — brake a touch earlier and carry more apex speed.",
+    tipBrakeLater: "You braked earlier than your best — you can brake later here.",
+    tipApexSpeed: "Apex speed is down — open the steering earlier and get back on throttle sooner.",
+    tipSector: "Most time went in this sector — focus there next lap.",
+    tipClean: "Clean lap — small losses only. Push the braking points a little.",
+    photoMode: "Photo mode", photoHint: "Drag to orbit · scroll / buttons to zoom · HUD hidden",
+    savePng: "Save PNG", exitPhoto: "Exit photo mode", zoomIn: "Zoom in", zoomOut: "Zoom out",
+    feel: "Driving feel", steerSens: "Steering sensitivity",
+    throttleCurve: "Throttle curve", brakeCurve: "Brake curve",
+    curveNote: "Curve below 1 = sharper pedal, above 1 = gentler. Applies to analog pedals and pedal ramp-up.",
+    fovEffect: "Speed FOV effect (3D)", camHeight: "Camera height (3D)", camDistance: "Camera distance (3D)",
+    tyreTemp: "Tyre temp", tyreCold: "cold — low grip", tyreOpt: "in the window", tyreHot: "overheating — grip dropping",
+    aiBalanceNote: "AI balance: pace + aggression scale with difficulty. Limited rubber-banding is ON (labelled): AI far ahead ease off, AI far behind push — capped at",
+    aiMistakes: "AI mistakes (spins) get rarer on higher difficulty.",
   },
   my: {
     title: "မောင်းရန် (Drive)",
@@ -165,7 +195,7 @@ const D = {
     wingLow: "Low drag",
     number: "Driver နံပါတ်",
     teamName: "အသင်း / ကား နာမည်",
-    credit: "Circuit ပုံစံ: bacinger/f1-circuits (MIT) · 3D ကား/ကွင်းဘေး model များ: Kenney (CC0 1.0, kenney.nl) — အသင်း logo မပါ generic livery",
+    credit: "Circuit ပုံစံ: bacinger/f1-circuits (MIT) · 3D ကား: Mint Formula Race Car (CC0 1.0, mint.gg) · ကွင်းဘေး model များ: Kenney (CC0 1.0, kenney.nl) — အသင်း logo မပါ generic livery",
     length: "အရှည်",
     opponents: "AI ပြိုင်ဘက်များ",
     ghost: "Ghost (best lap)",
@@ -241,6 +271,31 @@ const D = {
     handlingNote: "Handling model (arcade): brake pressure တဖြည်းဖြည်း တက်သည်၊ အရှိန်နဲ့ steering အလွန်လှည့်ရင် front tyre ပြည့်ပြီး understeer ဖြစ်သည်၊ မိုးထဲ / tyre စားနေချိန် throttle နင်းရင် နောက်ပိုင်း လွတ်ပြီး oversteer ဖြစ်သည်။ တိုက်မိရင် front wing ပျက်သည် (grip + top speed လျော့) — pit stop မှာ ပြင်ပေးသည်။",
     immersive: "Immersive (fullscreen fallback)",
     coach: "Driving coach (နည်းပြ)", coachVoice: "Coach အသံ",
+    elevation: "ခန့်မှန်း အမြင့် (Estimated elevation)", elevationNote: "ခန့်မှန်း အမြင့် profile (circuit အလိုက် seeded — free outline data တွင် အမြင့် data မပါ)။ တောင်တက်ရင် နှေး၊ တောင်ဆင်းရင် မြန်သည်။ Relief",
+    uphill: "တောင်တက်", downhill: "တောင်ဆင်း", flat: "ညီ",
+    racingLine: "Racing line", lineFull: "အပြည့် (Full)", lineBraking: "Braking သာ", lineMinimal: "Minimal",
+    lineNote: "Corner curvature မှ racing line: အစိမ်း = throttle၊ အဝါ = lift၊ အနီ = brake။",
+    lapAnalysis: "Lap analysis (ခွဲခြမ်းစိတ်ဖြာ)", vsBest: "best နဲ့ နှိုင်း", newBest: "Best lap အသစ်!",
+    sectorLoss: "Sector loss", cornerLoss: "Corner loss အကြီးဆုံးများ",
+    apex: "apex", brakePoint: "brake point", earlier: "စော", later: "နောက်ကျ",
+    speedTrace: "Speed trace — ဒီ lap နှင့် best (အောက်တွင် throttle/brake)",
+    thisLap: "ဒီ lap", bestLapShort: "Best",
+    analysisFirst: "ပထမဆုံး timed lap — နောက် lap နဲ့ နှိုင်းယှဉ်ရန် နောက်တစ်ပတ် မောင်းပါ။",
+    close: "ပိတ်", reopenAnalysis: "Lap analysis",
+    tipBrakeEarlier: "Brake နောက်ကျပြီး အချိန်ဆုံးရှုံးသည် — brake နည်းနည်း စောနင်းပြီး apex speed ပိုထား။",
+    tipBrakeLater: "Best ထက် brake စောနင်းသည် — ဒီနေရာမှာ brake နောက်ကျလို့ ရသည်။",
+    tipApexSpeed: "Apex speed လျော့နေသည် — steering စောဖွင့်ပြီး throttle စောပြန်ပေး။",
+    tipSector: "အချိန် အများဆုံး ဒီ sector မှာ ဆုံးရှုံးသည် — နောက် lap ဒီနေရာ အာရုံစိုက်။",
+    tipClean: "သန့်ရှင်းသော lap — loss နည်းသည်။ Braking point နည်းနည်း ထပ်ဖိ။",
+    photoMode: "Photo mode", photoHint: "Drag လုပ် orbit လှည့် · scroll / ခလုတ် zoom · HUD ဖျောက်ထားသည်",
+    savePng: "PNG သိမ်း", exitPhoto: "Photo mode ထွက်", zoomIn: "Zoom in", zoomOut: "Zoom out",
+    feel: "Driving feel (မောင်းနှင်မှု ခံစားချက်)", steerSens: "Steering sensitivity",
+    throttleCurve: "Throttle curve", brakeCurve: "Brake curve",
+    curveNote: "Curve 1 အောက် = pedal ထက်၊ 1 အထက် = နူးညံ့။ Analog pedal နှင့် pedal ramp-up တွင် သက်ရောက်သည်။",
+    fovEffect: "Speed FOV effect (3D)", camHeight: "Camera အမြင့် (3D)", camDistance: "Camera အကွာအဝေး (3D)",
+    tyreTemp: "Tyre အပူချိန်", tyreCold: "အေး — grip နည်း", tyreOpt: "window ထဲမှာ", tyreHot: "အပူလွန် — grip လျော့နေ",
+    aiBalanceNote: "AI balance: pace + aggression က difficulty အလိုက် ပြောင်းသည်။ Limited rubber-banding ဖွင့်ထားသည် (label ပြထား): ရှေ့အဝေးက AI နှေးပေး၊ နောက်အဝေးက AI ဖိမောင်း — အများဆုံး",
+    aiMistakes: "Difficulty မြင့်လေ AI အမှား (spin) နည်းလေ။",
   },
 } as const;
 
@@ -289,7 +344,11 @@ const AI_ROSTER: [string, string, number][] = [
   ["HUL", "#52e252", 0.926], ["BOR", "#52e252", 0.920], ["LAW", "#6692ff", 0.914],
   ["BEA", "#b6babd", 0.908],
 ];
-const DIFF_MULT = { easy: 0.94, medium: 0.985, hard: 1.015 } as const;
+const DIFF_MULT = {
+  easy: AI_BALANCE.easy.pace,
+  medium: AI_BALANCE.medium.pace,
+  hard: AI_BALANCE.hard.pace,
+} as const;
 
 /** Own-drawn top-down F1 car. Local coords: x forward, metres, origin centre. */
 export function CarShape({ design, steer = 0, braking = false, drsOpen = false, compound }: { design: CarDesign; steer?: number; braking?: boolean; drsOpen?: boolean; compound?: Compound }) {
@@ -366,11 +425,20 @@ interface Geom {
   cum: number[]; // cumulative metres at each sample
   total: number;
   aiSpeed: number[]; // m/s target pace per sample (curvature based)
+  cornerSpeed: number[]; // m/s raw corner pace per sample (no look-ahead)
   drsZone: boolean[]; // approximated DRS sections per sample
   lengthM: number;
   bounds: { minX: number; minY: number; w: number; h: number };
   path: string;
   name: string;
+  // Estimated elevation (seeded, labelled in UI) + racing-line assist
+  elevation: number[]; // metres above lap low point, per sample
+  grade: number[]; // rise/run per sample
+  relief: number; // total estimated relief, metres
+  lineOffset: number[]; // racing-line lateral offset, metres
+  lineZone: LineZone[]; // 0 green / 1 yellow / 2 red per sample
+  linePts: [number, number][]; // racing-line points, metres
+  corners: CornerInfo[];
 }
 const SAMPLES = 900;
 const ROAD_HALF = 7.5; // metres
@@ -439,16 +507,34 @@ function buildGeom(outlineId: string): Geom | null {
   const pad = 60;
   const minX = Math.min(...xs) - pad;
   const minY = Math.min(...ys) - pad;
+  const total = cum[SAMPLES] ?? lengthM;
+  const elev = elevationProfile(outlineId, SAMPLES, total);
+  const line = racingLine(pts, rawSpeed, total);
+  const linePts: [number, number][] = pts.map((p, i) => {
+    const a = pts[(i - 3 + SAMPLES) % SAMPLES] as [number, number];
+    const b = pts[(i + 3) % SAMPLES] as [number, number];
+    const heading = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const off = line.offset[i] as number;
+    return [p[0] - Math.sin(heading) * off, p[1] + Math.cos(heading) * off];
+  });
   return {
     pts,
     cum,
-    total: cum[SAMPLES] ?? lengthM,
+    total,
     aiSpeed,
+    cornerSpeed: rawSpeed,
     drsZone,
     lengthM,
     bounds: { minX, minY, w: Math.max(...xs) - Math.min(...xs) + pad * 2, h: Math.max(...ys) - Math.min(...ys) + pad * 2 },
     path: pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ") + " Z",
     name: outline.name,
+    elevation: elev.elevation,
+    grade: elev.grade,
+    relief: elev.relief,
+    lineOffset: line.offset,
+    lineZone: line.zone,
+    linePts,
+    corners: line.corners,
   };
 }
 
@@ -473,6 +559,39 @@ function fmtTime(sec: number | null): string {
   return m > 0 ? `${m}:${s.toFixed(3).padStart(6, "0")}` : s.toFixed(3);
 }
 
+/** Speed + throttle/brake trace: this lap vs best lap (own samples). */
+function LapTrace({ analysis, label, thisLap, bestLabel }: {
+  analysis: LapAnalysis; label: string; thisLap: string; bestLabel: string;
+}) {
+  const W = 320;
+  const H = 92;
+  const cur = resampleTrace(analysis.current, 140);
+  const bst = resampleTrace(analysis.best, 140);
+  const maxSpeed = Math.max(120, ...cur.map((p) => p.speed), ...bst.map((p) => p.speed));
+  const speedLine = (pts: { speed: number }[]) =>
+    pts.map((p, i) => `${i === 0 ? "M" : "L"}${((i / (pts.length - 1)) * W).toFixed(1)},${(H - 26 - (p.speed / maxSpeed) * (H - 34)).toFixed(1)}`).join(" ");
+  const pedalLine = (pts: { throttle: number; brake: number }[], key: "throttle" | "brake") =>
+    pts.map((p, i) => `${i === 0 ? "M" : "L"}${((i / (pts.length - 1)) * W).toFixed(1)},${(H - 2 - p[key] * 20).toFixed(1)}`).join(" ");
+  return (
+    <figure className="mt-2">
+      <figcaption className="eyebrow">{label}</figcaption>
+      <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 block w-full" role="img" aria-label={label}>
+        {[1 / 3, 2 / 3].map((f) => (
+          <line key={f} x1={f * W} y1={0} x2={f * W} y2={H} stroke="#2c2c35" strokeDasharray="3 3" />
+        ))}
+        <path d={speedLine(bst)} fill="none" stroke="#9b978c" strokeWidth={1.4} strokeDasharray="4 2" />
+        <path d={speedLine(cur)} fill="none" stroke="#e10600" strokeWidth={1.8} />
+        <path d={pedalLine(cur, "throttle")} fill="none" stroke="#2fbf71" strokeWidth={1.3} />
+        <path d={pedalLine(cur, "brake")} fill="none" stroke="#ffd12e" strokeWidth={1.3} />
+        <text x={2} y={10} fontSize={9} fill="#e10600" fontWeight={700}>{thisLap}</text>
+        <text x={2} y={21} fontSize={9} fill="#9b978c" fontWeight={700}>{bestLabel}</text>
+        <text x={W - 2} y={H - 14} fontSize={9} fill="#2fbf71" textAnchor="end">THR</text>
+        <text x={W - 2} y={H - 3} fontSize={9} fill="#ffd12e" textAnchor="end">BRK</text>
+      </svg>
+    </figure>
+  );
+}
+
 interface CarState {
   x: number; y: number; heading: number; vx: number; vy: number;
   steer: number; arc: number; nearest: number; offTrack: boolean;
@@ -481,9 +600,12 @@ interface CarState {
   sectors: (number | null)[]; lapCount: number;
   tyreWear: number; fuel: number; drsOpen: boolean; compound: Compound;
   damage: number; slip: number; brakePressure: number; gripState: "grip" | "under" | "over";
+  tyreTemp: number; // °C, arcade model (grip window ~95–112)
+  elevation: number; // estimated metres at the car
+  grade: number; // estimated rise/run at the car
 }
 
-export interface LapSample { t: number; x: number; y: number; h: number }
+export interface LapSample { t: number; x: number; y: number; h: number; e?: number }
 export interface CompletedLap {
   outlineId: string;
   circuitName: string;
@@ -558,6 +680,35 @@ export function DriveMode({
       }
     }
     return out;
+  }, [geom]);
+
+  // 2D overlays prebuilt per circuit: racing line split by zone colour,
+  // hill shading split uphill/downhill (estimated elevation).
+  const overlayPaths = useMemo(() => {
+    if (!geom) return { line: ["", "", ""], up: "", down: "", elevProfile: "" };
+    const line = ["", "", ""];
+    let up = "";
+    let down = "";
+    for (let i = 0; i < SAMPLES; i++) {
+      const a = geom.linePts[i] as [number, number];
+      const b = geom.linePts[(i + 1) % SAMPLES] as [number, number];
+      const zone = geom.lineZone[i] as number;
+      line[zone] += `M${a[0].toFixed(1)},${a[1].toFixed(1)} L${b[0].toFixed(1)},${b[1].toFixed(1)} `;
+      if (i % 2 === 0) {
+        const p = geom.pts[i] as [number, number];
+        const q = geom.pts[(i + 2) % SAMPLES] as [number, number];
+        const g = geom.grade[i] as number;
+        const seg = `M${p[0].toFixed(1)},${p[1].toFixed(1)} L${q[0].toFixed(1)},${q[1].toFixed(1)} `;
+        if (g > 0.012) up += seg;
+        else if (g < -0.012) down += seg;
+      }
+    }
+    const maxE = Math.max(1, geom.relief);
+    const elevProfile = geom.elevation
+      .filter((_, i) => i % 6 === 0)
+      .map((e, i, arr) => `${i === 0 ? "M" : "L"}${((i / (arr.length - 1)) * 100).toFixed(1)},${(26 - (e / maxE) * 22).toFixed(1)}`)
+      .join(" ");
+    return { line, up, down, elevProfile };
   }, [geom]);
 
   const [design, setDesign] = useState<CarDesign>(() => {
@@ -638,6 +789,35 @@ export function DriveMode({
     if (!v) { try { window.speechSynthesis?.cancel(); } catch { /* noop */ } }
     saveSettings({ coachVoice: v });
   };
+  // Driving assists + feel (shared settings record with Settings page)
+  const [feel, setFeelState] = useState<F1Settings>(() => loadSettings());
+  const feelRef = useRef(feel);
+  feelRef.current = feel;
+  const updateFeel = (patch: Partial<F1Settings>) => setFeelState(saveSettings(patch));
+  // Photo mode: pause + orbit camera + hidden HUD + PNG save
+  const [photoMode, setPhotoModeState] = useState(false);
+  const photoRef = useRef<{
+    capture: (() => string | null) | null;
+    orbit: { az: number; el: number; dist: number };
+    wasPaused: boolean;
+  }>({ capture: null, orbit: { az: 0, el: 0.32, dist: 15 }, wasPaused: false });
+  const svgRef = useRef<SVGSVGElement>(null);
+  const photoToggleRef = useRef<() => void>(() => {});
+  // Own-lap analysis panel (after each timed lap)
+  const [analysis, setAnalysis] = useState<LapAnalysis | null>(null);
+  const [analysisOpen, setAnalysisOpen] = useState(false);
+  const telemetryRef = useRef<TelemetrySample[]>([]);
+  const telemetryAtRef = useRef(0);
+  const bestTelemetryRef = useRef<{ samples: TelemetrySample[]; time: number } | null>(null);
+  const pedalRef = useRef({ throttle: 0 });
+  // Lap analysis is per-circuit: clear traces when the circuit changes.
+  useEffect(() => {
+    telemetryRef.current = [];
+    bestTelemetryRef.current = null;
+    setAnalysis(null);
+    setAnalysisOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [outlineId]);
   const [tiltOn, setTiltOn] = useState(false);
   const tiltRef = useRef({ on: false, steer: 0, zero: null as number | null });
   const [hapticsOn, setHapticsOn] = useState<boolean>(() => {
@@ -857,8 +1037,8 @@ export function DriveMode({
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [geom, lang, coachMsg]);
-  const ghostRef = useRef<{ samples: { t: number; x: number; y: number; h: number }[]; best: number } | null>(null);
-  const lapSamplesRef = useRef<{ t: number; x: number; y: number; h: number }[]>([]);
+  const ghostRef = useRef<{ samples: LapSample[]; best: number } | null>(null);
+  const lapSamplesRef = useRef<LapSample[]>([]);
   const [zoomW, setZoomW] = useState(210);
   const [soundOn, setSoundOnState] = useState<boolean>(() => loadSettings().sound);
   const setSoundOn = (v: boolean) => { setSoundOnState(v); saveSettings({ sound: v }); };
@@ -878,6 +1058,7 @@ export function DriveMode({
       lastLap: null, bestLap: null, sectors: [null, null, null], lapCount: 0,
       tyreWear: 0, fuel: 100, drsOpen: false, compound: rainOn ? "wet" : "medium",
       damage: 0, slip: 0, brakePressure: 0, gripState: "grip" as const,
+      tyreTemp: 72, elevation: 0, grade: 0,
     };
   };
   if (geom && (!carRef.current || (carRef.current as CarState & { _g?: string })._g !== outlineId)) {
@@ -902,6 +1083,7 @@ export function DriveMode({
       if (e.code === "KeyC") { setCockpit((c) => !c); return; }
       if (e.code === "KeyF") { document.querySelector<HTMLButtonElement>(".drive-icon-btn")?.click(); return; }
       if (e.code === "KeyM") { setMirrorOn(!mirrorRef.current); return; }
+      if (e.code === "KeyO") { photoToggleRef.current(); return; }
       if (set(e.code, true)) e.preventDefault();
     };
     const up = (e: KeyboardEvent) => { if (set(e.code, false)) e.preventDefault(); };
@@ -1016,15 +1198,19 @@ export function DriveMode({
         // understeer (yaw stops answering), rear slip -> oversteer.
         const su = setupRef.current;
         const tiltSteer = tiltRef.current.on ? tiltRef.current.steer : 0;
-        const steerTarget = Math.max(-1, Math.min(1, (inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0) + inp.analogSteer + tiltSteer));
-        car.steer += (steerTarget - car.steer) * Math.min(1, dt * 10);
+        const feelNow = feelRef.current;
+        const steerTarget = Math.max(-1, Math.min(1,
+          ((inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0) + inp.analogSteer + tiltSteer)
+          * feelNow.steerSensitivity));
+        car.steer += (steerTarget - car.steer) * Math.min(1, dt * (6 + feelNow.steerSensitivity * 4));
         const wingGrip = 0.9 + su.wing * 0.028; // setup: wing angle
         const pressureGrip = 1.06 - Math.abs(su.pressure - 22) * 0.018; // setup: tyre pressure
         const damageGrip = 1 - car.damage * 0.004;
         const latNow = -car.vx * fy + car.vy * fx;
         car.slip = Math.atan2(latNow, Math.max(4, Math.abs(fwdSpeed)));
         const steerDemand = Math.abs(car.steer) * Math.min(1, Math.abs(fwdSpeed) / 46);
-        const frontLimit = 0.86 * wingGrip * pressureGrip * damageGrip * (rain ? (car.compound === "wet" ? 0.78 : 0.55) : 1) * (1 - car.tyreWear * 0.003);
+        const tempGrip = tyreTempGrip(car.tyreTemp);
+        const frontLimit = 0.86 * wingGrip * pressureGrip * damageGrip * tempGrip * (rain ? (car.compound === "wet" ? 0.78 : 0.55) : 1) * (1 - car.tyreWear * 0.003);
         const understeerAmt = Math.max(0, steerDemand - frontLimit);
         const oversteerAmt = Math.max(0, Math.abs(car.slip) - 0.16) * (throttleIn ? 1.25 : 0.8);
         car.gripState = oversteerAmt > 0.05 ? "over" : understeerAmt > 0.04 ? "under" : "grip";
@@ -1044,7 +1230,7 @@ export function DriveMode({
         let fwd = car.vx * nfx + car.vy * nfy;
         let lat = -car.vx * nfy + car.vy * nfx;
         const compoundGrip = car.compound === "soft" ? 1.08 : car.compound === "hard" ? 0.94 : car.compound === "wet" ? (rain ? 1.15 : 0.8) : 1;
-        const grip = (car.offTrack ? 3.2 : 7.5) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * (1 - car.tyreWear * 0.003) * wingGrip * pressureGrip * damageGrip;
+        const grip = (car.offTrack ? 3.2 : 7.5) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * tempGrip * (1 - car.tyreWear * 0.003) * wingGrip * pressureGrip * damageGrip;
         lat *= Math.exp(-grip * dt);
         // Longitudinal forces
         const inDrs = geom.drsZone[car.nearest] ?? false;
@@ -1058,11 +1244,27 @@ export function DriveMode({
         car.drsOpen = inDrs && throttleIn && !rain && fwd > 40 && drsAllowed;
         const topSpeed = car.offTrack ? 30 : (rain ? 74 : 92) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05 - (su.wing - 5) * 1.1 - car.damage * 0.16;
         const fuelFactor = car.fuel <= 0 ? 0.25 : 1 + (100 - car.fuel) * 0.0012;
-        if (throttleIn) fwd += 16 * fuelFactor * Math.max(inp.analogThrottle, inp.throttle ? 1 : 0) * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
+        // Pedal curves: exponent on analog input; digital pedals ramp
+        // up at a rate the curve scales (lower curve = sharper pedal).
+        const throttleRaw = Math.max(inp.analogThrottle, inp.throttle ? 1 : 0);
+        const throttleTarget = throttleIn ? Math.pow(throttleRaw, feelNow.throttleCurve) : 0;
+        const pedalRate = throttleTarget > pedalRef.current.throttle
+          ? 9 / feelNow.throttleCurve
+          : 14;
+        pedalRef.current.throttle += (throttleTarget - pedalRef.current.throttle) * Math.min(1, dt * pedalRate);
+        if (pedalRef.current.throttle > 0.01) {
+          fwd += 16 * fuelFactor * pedalRef.current.throttle * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
+        }
         // Brake pressure ramps (analog pedals set it directly); balance
         // shifts stopping power vs front lock-up (lock = steer dies).
-        const brakeTarget = brakeIn ? Math.max(inp.analogBrake, inp.brake ? 1 : 0.75) : 0;
-        car.brakePressure += (brakeTarget - car.brakePressure) * Math.min(1, dt * (brakeTarget > car.brakePressure ? 7 : 11));
+        const brakeRaw = Math.max(inp.analogBrake, inp.brake ? 1 : 0.75);
+        const brakeTarget = brakeIn ? Math.pow(brakeRaw, feelNow.brakeCurve) : 0;
+        car.brakePressure += (brakeTarget - car.brakePressure) * Math.min(1, dt * (brakeTarget > car.brakePressure ? 7 / feelNow.brakeCurve : 11));
+        // Estimated elevation: gravity along the grade (uphill slows,
+        // downhill helps). Clamped so the arcade car stays drivable.
+        car.elevation = geom.elevation[car.nearest] ?? 0;
+        car.grade = Math.max(-0.085, Math.min(0.085, geom.grade[car.nearest] ?? 0));
+        if (Math.abs(fwd) > 0.5 || throttleIn) fwd -= 9.81 * car.grade * 0.82 * dt;
         if (brakeIn || car.brakePressure > 0.03) {
           const balanceFactor = 0.82 + (su.brakeBalance - 50) * 0.016;
           const lockup = car.brakePressure > 0.93 && su.brakeBalance >= 60 && Math.abs(fwd) > 24;
@@ -1083,9 +1285,33 @@ export function DriveMode({
         const wearRate = car.compound === "soft" ? 1.55 : car.compound === "hard" ? 0.55 : car.compound === "wet" ? (rain ? 0.8 : 1.9) : 1;
         car.tyreWear = Math.min(100, car.tyreWear + dt * (0.12 + load * 0.35 + Math.abs(car.steer) * load * 0.8 + (car.offTrack ? 0.6 : 0)) * (rain ? 0.6 : 1) * wearRate);
         if (throttleIn) car.fuel = Math.max(0, car.fuel - dt * (0.10 + load * 0.22));
+        // Tyre temperature (arcade): cornering/braking/wheelspin heat
+        // the tyres, airflow + rain cool them. Grip peaks ~95–112 °C.
+        {
+          const ambient = rain ? 38 : 52;
+          const heat =
+            Math.abs(car.steer) * load * 7.5 +
+            Math.abs(car.slip) * load * 26 +
+            car.brakePressure * load * 3.2 +
+            (throttleIn && Math.abs(fwd) < 16 ? 2.4 : 0) +
+            (car.offTrack ? 1.6 : 0);
+          const cool = (car.tyreTemp - ambient) * (0.016 + load * 0.02) * (rain ? 1.7 : 1);
+          car.tyreTemp = Math.max(45, Math.min(135, car.tyreTemp + (heat - cool) * dt));
+        }
         // Ghost recording for the current lap
         if (car.lapStart !== null) {
-          lapSamplesRef.current.push({ t: nowRef.current - car.lapStart, x: car.x, y: car.y, h: car.heading });
+          lapSamplesRef.current.push({ t: nowRef.current - car.lapStart, x: car.x, y: car.y, h: car.heading, e: car.elevation });
+          // Own-lap telemetry for the analysis panel (~12 Hz)
+          if (nowRef.current - telemetryAtRef.current > 0.08) {
+            telemetryAtRef.current = nowRef.current;
+            telemetryRef.current.push({
+              t: nowRef.current - car.lapStart,
+              arc: car.arc,
+              speedKmh: Math.abs(fwd) * 3.6,
+              throttle: pedalRef.current.throttle,
+              brake: car.brakePressure,
+            });
+          }
         }
         // AI opponents advance along the centreline pace profile
         if (optsRef.current.opponents || inWeekend) {
@@ -1096,9 +1322,29 @@ export function DriveMode({
             }));
           }
           const diffMult = DIFF_MULT[wk.difficulty];
+          const balance = AI_BALANCE[wk.difficulty];
           for (const ai of aiRef.current) {
             const idx = Math.floor((((ai.arc % 1) + 1) % 1) * SAMPLES) % SAMPLES;
             let target = (geom.aiSpeed[idx] ?? 60) * ai.skill * (inWeekend ? diffMult : 1) * (rain ? (ai.compound === "wet" ? 0.9 : 0.8) : 1);
+            // Hills affect AI too (estimated grade at their position).
+            target *= Math.max(0.9, Math.min(1.1, 1 - (geom.grade[idx] ?? 0) * 0.55));
+            // Limited, labelled rubber-banding (race phase only).
+            if (inWeekend && wk.phase === "race" && wk.flag === "green") {
+              target *= rubberBandFactor(ai.dist - wk.playerDist, balance.rubberBand);
+            }
+            // AI mistakes: rare spins in slow corners, rarer on Hard.
+            if (
+              inWeekend && wk.phase === "race" && (ai.spinTimer ?? 0) <= 0 &&
+              ai.battleCooldown !== undefined && ai.battleCooldown <= 0 &&
+              (geom.cornerSpeed[idx] ?? 60) < 42 && ai.speed > 18 &&
+              Math.random() < dt * balance.mistakeRate * (rain ? 1.8 : 1)
+            ) {
+              ai.spinTimer = 1.6;
+              ai.battleCooldown = 50;
+              if (Math.abs(ai.dist - wk.playerDist) < 300) {
+                pushRadio(`${ai.code} has made a mistake and spun!`, `${ai.code} အမှားလုပ်ပြီး spin ဖြစ်သွားပြီ!`);
+              }
+            }
             if (inWeekend && wk.phase === "formation") target = Math.min(target, 30);
             if (inWeekend && (wk.phase === "lights" || wk.phase === "grid" || wk.flag === "red")) target = 0;
             if (inWeekend && wk.flag === "safety") target = Math.min(target, 33);
@@ -1132,10 +1378,11 @@ export function DriveMode({
               const behind = rivals.filter((r) => r.dist < ai.dist && ai.dist - r.dist < 16).sort((a, b) => b.dist - a.dist)[0];
               let raceLane = (ai.grid % 2 === 0 ? 1 : -1) * 2.4;
               if (ahead && wk.phase === "race") {
-                raceLane = ahead.lane > 0 ? -3.9 : 3.9; // pull out to overtake
-                if (ahead.dist - ai.dist < 13) target *= 1.035; // slipstream run
+                // Aggression scales how far they pull out + slipstream.
+                raceLane = (ahead.lane > 0 ? -1 : 1) * (2.6 + balance.aggression * 1.5);
+                if (ahead.dist - ai.dist < 13) target *= 1 + 0.035 * balance.aggression;
                 // Rare mistake while battling in a corner -> spin (AI vs AI too)
-                if (ai.battleCooldown <= 0 && Math.random() < dt * 0.006 && (geom.aiSpeed[idx] ?? 60) < 42) {
+                if (ai.battleCooldown <= 0 && Math.random() < dt * 0.006 * balance.aggression * (balance.mistakeRate / AI_BALANCE.medium.mistakeRate) && (geom.aiSpeed[idx] ?? 60) < 42) {
                   ai.spinTimer = 1.7;
                   ai.battleCooldown = 45;
                   if (Math.abs(ai.dist - wk.playerDist) < 260) {
@@ -1143,9 +1390,10 @@ export function DriveMode({
                   }
                 }
               } else if (behind && wk.phase === "race") {
-                raceLane = Math.max(-3.6, Math.min(3.6, behind.lane * 0.85)); // defend the line
+                // Defend: cover the attacker's side, harder on Hard.
+                raceLane = Math.max(-3.6, Math.min(3.6, behind.lane * (0.45 + balance.aggression * 0.5)));
               }
-              ai.lane += (raceLane - ai.lane) * Math.min(1, dt * 1.15);
+              ai.lane += (raceLane - ai.lane) * Math.min(1, dt * (0.7 + balance.aggression * 0.6));
             }
             const accel = target > ai.speed ? 13 : 24;
             ai.speed += Math.max(-accel * dt, Math.min(accel * dt, target - ai.speed));
@@ -1254,7 +1502,7 @@ export function DriveMode({
           setPitQueued(null);
           wk.pitTimer = 3.0;
           car.damage = 0; // pit crew repairs the front wing
-          car.tyreWear = 0;
+          car.tyreWear = 0; car.tyreTemp = 88; // tyre blankets
           car.fuel = Math.min(100, car.fuel + 45);
           pushRadio("Box box — pit crew ready, hold still.", "Box box — pit crew အဆင်သင့်၊ ငြိမ်ငြိမ်နေ။");
         }
@@ -1284,6 +1532,27 @@ export function DriveMode({
                 if (lapSamplesRef.current.length > 50) {
                   ghostRef.current = { samples: [...lapSamplesRef.current], best: lapTime };
                 }
+              }
+              // Own-lap analysis vs session best (speed/throttle/brake)
+              {
+                const rawTel = telemetryRef.current;
+                const clean: TelemetrySample[] = [];
+                let maxArc = -1;
+                for (const s of rawTel) {
+                  if (s.arc >= maxArc - 0.002) {
+                    clean.push(s);
+                    maxArc = Math.max(maxArc, s.arc);
+                  }
+                }
+                if (clean.length > 40) {
+                  const prevBest = bestTelemetryRef.current;
+                  const isNewBest = prevBest === null || lapTime < prevBest.time;
+                  const compare = prevBest && !isNewBest ? prevBest : prevBest ?? { samples: clean, time: lapTime };
+                  setAnalysis(analyzeLap(clean, compare.samples, lapTime, compare.time, geom.corners, geom.total));
+                  setAnalysisOpen(true);
+                  if (isNewBest) bestTelemetryRef.current = { samples: clean, time: lapTime };
+                }
+                telemetryRef.current = [];
               }
               if (onLapRef.current && lapSamplesRef.current.length > 20) {
                 const raw = lapSamplesRef.current;
@@ -1336,6 +1605,7 @@ export function DriveMode({
               }
             }
           }
+          if (suppressTiming) telemetryRef.current = [];
           car.lapStart = suppressTiming ? null : nowS;
           car.sectorStart = suppressTiming ? null : nowS;
           car.sector = 0;
@@ -1381,7 +1651,13 @@ export function DriveMode({
 
   // Camera
   const fullW = geom.bounds.w;
-  const target = cockpit
+  const target = photoMode && !view3d
+    ? {
+        cx: car.x + Math.cos(photoRef.current.orbit.az) * photoRef.current.orbit.dist * 1.5,
+        cy: car.y + Math.sin(photoRef.current.orbit.az) * photoRef.current.orbit.dist * 1.5,
+        w: photoRef.current.orbit.dist * 10,
+      }
+    : cockpit
     ? { cx: car.x + Math.cos(car.heading) * 26 + car.vx * 0.3, cy: car.y + Math.sin(car.heading) * 26 + car.vy * 0.3, w: 96 }
     : followCam
     ? { cx: car.x + car.vx * 0.45, cy: car.y + car.vy * 0.45, w: zoomW }
@@ -1411,6 +1687,70 @@ export function DriveMode({
     fresh.bestLap = car.bestLap;
     carRef.current = fresh;
     camRef.current = null;
+    telemetryRef.current = [];
+  };
+
+  // --- Photo mode ---
+  const enterPhoto = () => {
+    photoRef.current.wasPaused = pausedRef.current;
+    photoRef.current.orbit = { az: car.heading + Math.PI, el: 0.3, dist: 15 };
+    setPaused(true);
+    setPhotoModeState(true);
+  };
+  const exitPhoto = () => {
+    setPhotoModeState(false);
+    setPaused(photoRef.current.wasPaused);
+  };
+  photoToggleRef.current = () => (photoMode ? exitPhoto() : enterPhoto());
+  const savePhoto = async () => {
+    let dataUrl: string | null = null;
+    if (view3d) {
+      dataUrl = photoRef.current.capture?.() ?? null;
+    } else if (svgRef.current) {
+      // 2D snapshot: serialize the track SVG to a PNG via canvas.
+      const svg = svgRef.current;
+      const xml = new XMLSerializer().serializeToString(svg);
+      const img = new Image();
+      const svgUrl = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml;charset=utf-8" }));
+      await new Promise<void>((resolve) => {
+        img.onload = () => resolve();
+        img.onerror = () => resolve();
+        img.src = svgUrl;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = 1280;
+      canvas.height = Math.round(1280 * (camH / cam.w));
+      const ctx = canvas.getContext("2d");
+      if (ctx && img.width > 0) {
+        ctx.fillStyle = "#2c4426";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        dataUrl = canvas.toDataURL("image/png");
+      }
+      URL.revokeObjectURL(svgUrl);
+    }
+    if (!dataUrl) return;
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = `f1-drive-${outlineId}-photo.png`;
+    a.click();
+  };
+  const photoDragRef = useRef<{ x: number; y: number } | null>(null);
+  const onPhotoPointer = (e: ReactPointerEvent) => {
+    if (!photoMode) return;
+    if (e.type === "pointerdown") {
+      photoDragRef.current = { x: e.clientX, y: e.clientY };
+    } else if (e.type === "pointermove" && photoDragRef.current) {
+      const dx = e.clientX - photoDragRef.current.x;
+      const dy = e.clientY - photoDragRef.current.y;
+      photoDragRef.current = { x: e.clientX, y: e.clientY };
+      const orbit = photoRef.current.orbit;
+      orbit.az -= dx * 0.008;
+      orbit.el = Math.max(0.04, Math.min(1.25, orbit.el + dy * 0.006));
+      setFrame((f) => f + 1); // 2D orbit re-render (3D reads the ref)
+    } else {
+      photoDragRef.current = null;
+    }
   };
 
   // --- Race Weekend flow ---
@@ -1431,7 +1771,7 @@ export function DriveMode({
         car.heading = pt.heading;
         car.vx = 0; car.vy = 0; car.arc = arc; car.nearest = Math.floor(arc * SAMPLES) % SAMPLES;
         car.lapStart = null; car.sectorStart = null; car.lapCount = 0; car.sectors = [null, null, null];
-        car.tyreWear = 0; car.fuel = 100;
+        car.tyreWear = 0; car.tyreTemp = 88; car.fuel = 100;
         car.compound = rainOn ? "wet" : "soft";
         wk.playerDist = dist;
         wk.prevArc = arc;
@@ -1541,7 +1881,36 @@ export function DriveMode({
   if (typeof window !== "undefined" && window.location.search.includes("qa=1")) {
     (window as unknown as { __f1Drive?: unknown }).__f1Drive = {
       carRef, aiRef, wk, geom, outlineId,
-      actions: { startQualifying, endQualifying, startFormation, startLights, queuePit, backToStart, resetToTrack, setPaused, setCockpit, setView3d, toggleFullscreen },
+      actions: {
+        startQualifying, endQualifying, startFormation, startLights, queuePit, backToStart,
+        resetToTrack, setPaused, setCockpit, setView3d, toggleFullscreen,
+        enterPhoto, exitPhoto, savePhoto, updateFeel,
+        showSyntheticAnalysis: () => {
+          const mk = (slow: number): TelemetrySample[] => {
+            const out: TelemetrySample[] = [];
+            let time = 0;
+            for (let i = 0; i <= 360; i++) {
+              const arc = i / 360;
+              const idx = Math.floor(arc * SAMPLES) % SAMPLES;
+              const corner = geom.corners.some((c) => Math.abs(c.arc - arc) < 0.02);
+              const speed = Math.max(45, (geom.cornerSpeed[idx] ?? 60) * 3.6 * (corner ? slow : 1));
+              if (i > 0) time += (geom.total / 360) / (speed / 3.6);
+              out.push({
+                t: time, arc, speedKmh: speed,
+                throttle: speed > 200 ? 1 : 0.35,
+                brake: corner && arc % 0.05 < 0.012 ? 0.9 : 0,
+              });
+            }
+            return out;
+          };
+          const best = mk(1);
+          const cur = mk(0.92);
+          const bestTime = best[best.length - 1]?.t ?? 90;
+          const lapTime = cur[cur.length - 1]?.t ?? 92;
+          setAnalysis(analyzeLap(cur, best, lapTime, bestTime, geom.corners, geom.total));
+          setAnalysisOpen(true);
+        },
+      },
       teleportArc: (arc: number, speedMs = 30) => {
         const p = pointAtArc(geom, arc);
         car.x = p.x; car.y = p.y; car.heading = p.heading;
@@ -1736,7 +2105,7 @@ export function DriveMode({
         {/* Immersive fullscreen wrapper: HUD + viewport + controls */}
         <div ref={immersiveRef} className={`drive-immersive${immersive ? " drive-immersive-on" : ""}`}>
         {/* HUD */}
-        <div className="drive-hud mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 border-y py-2" style={{ borderColor: "var(--border)", background: "var(--panel)" }}>
+        <div className="drive-hud mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 border-y py-2" style={{ borderColor: "var(--border)", background: "var(--panel)", display: photoMode ? "none" : undefined }}>
           <span className="tnum px-2">
             <span className="text-3xl font-bold">{Math.round(loadSettings().units === "mph" ? speedKmh * 0.621371 : speedKmh)}</span>
             <span className="ml-1 text-sm text-[var(--dim)]">{loadSettings().units === "mph" ? "mph" : "km/h"}</span>
@@ -1759,6 +2128,19 @@ export function DriveMode({
             })}
           </span>
           <span className="tnum"><span className="eyebrow hud-label mr-2">{t.compound}</span><span className="font-bold" style={{ color: COMPOUND_COLOR[car.compound] }}>{COMPOUND_LETTER[car.compound]}</span></span>
+          <span className="tnum hud-optional" title={`${t.tyreTemp}: ${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}`}>
+            <span className="eyebrow mr-2">{t.tyreTemp}</span>
+            <span className="font-bold" style={{ color: car.tyreTemp < 82 ? "#7aa7c7" : car.tyreTemp > 114 ? "var(--accent)" : "var(--good)" }}>
+              {Math.round(car.tyreTemp)}°C
+            </span>
+          </span>
+          <span className="tnum hud-optional" title={t.elevationNote}>
+            <span className="eyebrow mr-2">{t.elevation}</span>
+            <span className="font-bold">{Math.round(car.elevation)}m</span>
+            <span className="ml-1 text-sm text-[var(--dim)]">
+              {car.grade > 0.012 ? `▲ ${t.uphill} ${(car.grade * 100).toFixed(1)}%` : car.grade < -0.012 ? `▼ ${t.downhill} ${Math.abs(car.grade * 100).toFixed(1)}%` : t.flat}
+            </span>
+          </span>
           {mode === "weekend" && myPosition > 0 && <span className="tnum"><span className="eyebrow mr-2">{t.position}</span><span className="text-xl font-bold">P{myPosition}</span><span className="text-[var(--dim)]">/20</span></span>}
           {ghostDelta !== null && <span className="tnum"><span className="eyebrow mr-2">{t.ghostDelta}</span><span className="font-bold" style={{ color: ghostDelta <= 0 ? "var(--good)" : "var(--accent)" }}>{ghostDelta >= 0 ? "+" : ""}{ghostDelta.toFixed(2)}</span></span>}
           <span className="hud-optional flex items-center gap-2" aria-label={t.brakePressure}>
@@ -1779,8 +2161,18 @@ export function DriveMode({
 
         <div
           className="drive-viewport relative"
-          style={{ background: timeOfDay === "night" ? "#070a12" : timeOfDay === "sunset" ? "#241a26" : rainOn ? "#3d4a55" : "#2c4426", touchAction: "none", overscrollBehavior: "contain" }}
+          style={{ background: timeOfDay === "night" ? "#070a12" : timeOfDay === "sunset" ? "#241a26" : rainOn ? "#3d4a55" : "#2c4426", touchAction: "none", overscrollBehavior: "contain", cursor: photoMode ? "grab" : undefined }}
           onTouchMove={(e) => e.preventDefault()}
+          onPointerDown={onPhotoPointer}
+          onPointerMove={onPhotoPointer}
+          onPointerUp={onPhotoPointer}
+          onPointerCancel={onPhotoPointer}
+          onWheel={(e) => {
+            if (!photoMode) return;
+            const orbit = photoRef.current.orbit;
+            orbit.dist = Math.max(6, Math.min(42, orbit.dist + Math.sign(e.deltaY) * 1.6));
+            setFrame((f) => f + 1);
+          }}
         >
           {view3d ? (
             <div className="drive-canvas" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }}>
@@ -1804,11 +2196,18 @@ export function DriveMode({
                 showMirror={mirrorOn}
                 remoteRef={remoteRef}
                 pitTimerRef={{ current: wk.pitTimer }}
+                racingLine={feel.racingLine}
+                racingLineLevel={feel.racingLineLevel}
+                fovEffect={feel.fovEffect}
+                cameraHeight={feel.cameraHeight}
+                cameraDistance={feel.cameraDistance}
+                photoMode={photoMode}
+                photoRef={photoRef}
               />
               </Suspense>
             </div>
           ) : (
-          <svg viewBox={viewBox} className="drive-canvas block w-full" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${geom.name} drive track`}>
+          <svg ref={svgRef} viewBox={viewBox} className="drive-canvas block w-full" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${geom.name} drive track`}>
             <defs>
               <pattern id="f1-grass" width="6" height="6" patternUnits="userSpaceOnUse">
                 <rect width="6" height="6" fill={timeOfDay === "night" ? "#14200f" : timeOfDay === "sunset" ? "#2a3320" : "#2c4426"} />
@@ -1885,6 +2284,9 @@ export function DriveMode({
             <path d={geom.path} fill="none" stroke="url(#f1-asphalt)" strokeWidth={ROAD_HALF * 2} strokeLinejoin="round" />
             <path d={geom.path} fill="none" stroke="#e8e4da" strokeWidth={ROAD_HALF * 2 - 0.7} strokeLinejoin="round" opacity={0.14} />
             <path d={geom.path} fill="none" stroke="#454552" strokeWidth={0.5} strokeDasharray="8 10" />
+            {/* hill shading (estimated elevation): warm = uphill, cool = downhill */}
+            <path d={overlayPaths.up} fill="none" stroke="#ffb35c" strokeWidth={ROAD_HALF * 2 - 1} strokeLinecap="round" opacity={0.16} />
+            <path d={overlayPaths.down} fill="none" stroke="#5c8aff" strokeWidth={ROAD_HALF * 2 - 1} strokeLinecap="round" opacity={0.16} />
             {/* grid slots */}
             {Array.from({ length: 20 }, (_, slot) => {
               const row = Math.floor(slot / 2);
@@ -1916,18 +2318,22 @@ export function DriveMode({
                 </g>
               );
             })}
-            {/* distance boards before slow corners */}
-            {[0.18, 0.42, 0.66, 0.88].map((arc) => [150, 100, 50].map((d) => {
-              const pt = pointAtArc(geom, (((arc - d / geom.total) % 1) + 1) % 1);
-              const x = pt.x - Math.sin(pt.heading) * 11.5;
-              const y = pt.y + Math.cos(pt.heading) * 11.5;
-              return (
-                <g key={`board${arc}-${d}`}>
-                  <rect x={x - 3.4} y={y - 2.2} width={6.8} height={4.4} fill="#f2f0ea" />
-                  <text x={x} y={y + 1.5} fontSize={3.6} fontWeight={700} fill="#16161d" textAnchor="middle">{d}</text>
-                </g>
-              );
-            }))}
+            {/* braking marker boards 150/100/50 before the slowest corners */}
+            {[...geom.corners].sort((a, b) => a.apexKmh - b.apexKmh).slice(0, 6).map((corner) =>
+              [150, 100, 50].map((d) => {
+                const pt = pointAtArc(geom, (((corner.arc - d / geom.total) % 1) + 1) % 1);
+                const side = -corner.sign * 11.5; // outside of the turn
+                const x = pt.x - Math.sin(pt.heading) * side;
+                const y = pt.y + Math.cos(pt.heading) * side;
+                if (Math.abs(x - cam.cx) > cam.w * 0.72 || Math.abs(y - cam.cy) > camH * 0.95) return null;
+                return (
+                  <g key={`board${corner.index}-${d}`}>
+                    <rect x={x - 3.4} y={y - 2.2} width={6.8} height={4.4} fill="#f2f0ea" stroke="#16161d" strokeWidth={0.3} />
+                    <text x={x} y={y + 1.5} fontSize={3.6} fontWeight={700} fill="#16161d" textAnchor="middle">{d}</text>
+                  </g>
+                );
+              }),
+            )}
             {/* sunset / night tint */}
             {timeOfDay !== "day" && (
               <rect x={cam.cx - cam.w / 2} y={cam.cy - camH / 2} width={cam.w} height={camH}
@@ -1980,6 +2386,22 @@ export function DriveMode({
               if (!z || i % 6 !== 0) return null;
               const p = pointAtArc(geom, i / SAMPLES);
               return <circle key={`drs${i}`} cx={p.x} cy={p.y} r={1.6} fill="#2fbf71" opacity={0.55} />;
+            })}
+            {/* racing line assist: green throttle / yellow lift / red brake */}
+            {feel.racingLine && (["#2fbf71", "#ffd12e", "#e10600"] as const).map((color, zone) => {
+              if (feel.racingLineLevel === "braking" && zone === 0) return null;
+              const minimal = feel.racingLineLevel === "minimal";
+              return (
+                <path
+                  key={`line${zone}`}
+                  d={overlayPaths.line[zone]}
+                  fill="none"
+                  stroke={minimal ? "#f2f0ea" : color}
+                  strokeWidth={minimal ? 0.5 : 0.85}
+                  strokeLinecap="round"
+                  opacity={minimal ? 0.4 : 0.82}
+                />
+              );
             })}
             {/* ghost of best lap */}
             {ghostOn && ghostRef.current && car.lapStart !== null && (() => {
@@ -2070,7 +2492,7 @@ export function DriveMode({
           <svg
             viewBox={`${geom.bounds.minX} ${geom.bounds.minY} ${geom.bounds.w} ${geom.bounds.h}`}
             className="drive-minimap absolute right-2 top-2"
-            style={{ background: "rgba(14,14,18,0.75)", border: "1px solid var(--border)" }}
+            style={{ display: photoMode ? "none" : undefined, background: "rgba(14,14,18,0.75)", border: "1px solid var(--border)" }}
             aria-hidden="true"
           >
             <path d={geom.path} fill="none" stroke="#9b978c" strokeWidth={geom.bounds.w / 90} />
@@ -2084,7 +2506,7 @@ export function DriveMode({
             <circle cx={car.x} cy={car.y} r={geom.bounds.w / 55} fill="var(--accent)" stroke="#fff" strokeWidth={geom.bounds.w / 220} />
           </svg>
           {/* small stacked icon buttons: fullscreen / pause / mirror */}
-          <div className="absolute left-2 top-2 flex flex-col gap-1.5">
+          <div className="absolute left-2 top-2 flex flex-col gap-1.5" style={{ display: photoMode ? "none" : undefined }}>
             <button
               type="button"
               className="drive-icon-btn border font-bold"
@@ -2117,13 +2539,13 @@ export function DriveMode({
               MIR
             </button>
           </div>
-          {portrait && (
+          {!photoMode && portrait && (
             <div className="absolute left-1/2 top-2 -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.82)", color: "#ffd12e", borderColor: "var(--border)" }}>
               ⟳ {t.rotateHint}
             </div>
           )}
           {/* live timing tower (Race Weekend) */}
-          {mode === "weekend" && standings.length > 0 && (phase === "race" || phase === "formation" || phase === "lights" || phase === "grid") && (
+          {!photoMode && mode === "weekend" && standings.length > 0 && (phase === "race" || phase === "formation" || phase === "lights" || phase === "grid") && (
             <div className="tnum absolute left-2 top-[140px] hidden max-h-[58%] overflow-hidden border px-2 py-1 text-xs min-[480px]:block" style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
               {standings.slice(0, 20).map((e, i) => (
                 <div key={e.code} className={e.code === "YOU" ? "font-bold" : ""} style={e.code === "YOU" ? { color: "#ffd12e" } : undefined}>
@@ -2136,14 +2558,14 @@ export function DriveMode({
             </div>
           )}
           {/* flag banner */}
-          {mode === "weekend" && flag !== "green" && (
+          {!photoMode && mode === "weekend" && flag !== "green" && (
             <div className="serif absolute left-1/2 top-14 -translate-x-1/2 px-4 py-1 text-xl font-bold"
               style={{ background: flag === "red" ? "#c8102e" : "#ffd12e", color: flag === "red" ? "#fff" : "#16161d" }}>
               {flag === "yellow" ? t.flagYellow : flag === "safety" ? t.flagSafety : t.flagRed}
             </div>
           )}
           {/* 5-light start */}
-          {phase === "lights" && (
+          {!photoMode && phase === "lights" && (
             <div className="absolute left-1/2 top-[16%] flex -translate-x-1/2 gap-2 border px-4 py-3" style={{ background: "rgba(10,10,14,0.92)", borderColor: "var(--border)" }} aria-label="Start lights">
               {Array.from({ length: 5 }, (_, i) => (
                 <span key={i} style={{ width: 34, height: 34, borderRadius: "50%", display: "inline-block", background: lights > i ? "#e10600" : "#2c2c35", boxShadow: lights > i ? "0 0 18px #e10600" : "none" }} />
@@ -2151,13 +2573,13 @@ export function DriveMode({
             </div>
           )}
           {/* engineer radio */}
-          {radio && mode === "weekend" && (
+          {!photoMode && radio && mode === "weekend" && (
             <div className="absolute bottom-24 left-1/2 w-max max-w-[92%] -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.85)", color: "#f2f0ea", borderColor: "var(--accent)" }}>
               <span className="eyebrow mr-2" style={{ color: "var(--accent)" }}>{t.radio}</span>{radio}
             </div>
           )}
           {/* cockpit frame (2D) + rear mirror strip */}
-          {cockpit && !view3d && (
+          {!photoMode && cockpit && !view3d && (
             <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 62" preserveAspectRatio="none" aria-hidden="true">
               <path d="M0,62 L0,44 Q28,34 38,40 L62,40 Q72,34 100,44 L100,62 Z" fill="rgba(10,10,14,0.92)" />
               <path d="M38,40 Q50,30 62,40" fill="none" stroke="#16161d" strokeWidth="2.6" />
@@ -2166,7 +2588,7 @@ export function DriveMode({
               <rect x="43" y="50.8" width="14" height="2.2" fill={design.body} transform={`rotate(${car.steer * 70} 50 52)`} />
             </svg>
           )}
-          {mirrorOn && (cockpit || mode === "weekend" || remoteRef?.current) && (
+          {!photoMode && mirrorOn && (cockpit || mode === "weekend" || remoteRef?.current) && (
             <div className="absolute left-1/2 top-2 hidden w-40 -translate-x-1/2 border px-2 py-1 min-[560px]:block" style={{ background: "rgba(8,10,16,0.88)", borderColor: "var(--border)" }} aria-label={t.mirror}>
               <div className="eyebrow text-center" style={{ fontSize: 10 }}>{t.mirror}</div>
               <div className="relative h-6 overflow-hidden">
@@ -2185,7 +2607,7 @@ export function DriveMode({
             </div>
           )}
           {/* pit crew animation */}
-          {wk.pitTimer > 0 && (
+          {!photoMode && wk.pitTimer > 0 && (
             <div className="absolute inset-x-0 bottom-24 flex flex-col items-center" aria-label={t.pitCrew} role="status">
               <div className="border px-4 py-2" style={{ background: "rgba(10,10,14,0.9)", borderColor: "var(--accent)" }}>
                 <div className="flex items-end gap-2">
@@ -2204,7 +2626,7 @@ export function DriveMode({
             </div>
           )}
           {/* pause overlay */}
-          {paused && (
+          {!photoMode && paused && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3" style={{ background: "rgba(8,8,12,0.72)" }} role="dialog" aria-label={t.pause}>
               <div className="serif text-3xl font-bold" style={{ color: "#f2f0ea" }}>{t.pause}</div>
               <div className="flex flex-wrap justify-center gap-2 px-3">
@@ -2216,7 +2638,7 @@ export function DriveMode({
             </div>
           )}
           {/* driving coach toast (compact, never blocks centre view) */}
-          {coachOn && coachMsg && (
+          {!photoMode && coachOn && coachMsg && (
             <div
               className="pointer-events-none absolute bottom-24 left-1/2 w-max max-w-[88%] -translate-x-1/2 border px-3 py-1.5 text-sm font-bold"
               style={{ background: "rgba(10,14,10,0.88)", color: "#d9f2df", borderColor: "var(--good)" }}
@@ -2227,8 +2649,86 @@ export function DriveMode({
               {coachMsg}
             </div>
           )}
+          {/* photo mode toolbar (HUD hidden, drag to orbit) */}
+          {photoMode && (
+            <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-center gap-2 p-3" role="toolbar" aria-label={t.photoMode}>
+              <span className="border px-3 py-2 text-sm font-bold" style={{ background: "rgba(10,10,14,0.85)", color: "#f2f0ea", borderColor: "var(--border)" }}>
+                {t.photoMode} — {t.photoHint}
+              </span>
+              <button type="button" className="driver-toggle font-bold" aria-label={t.zoomOut}
+                onClick={() => { photoRef.current.orbit.dist = Math.min(42, photoRef.current.orbit.dist + 2.5); setFrame((f) => f + 1); }}>−</button>
+              <button type="button" className="driver-toggle font-bold" aria-label={t.zoomIn}
+                onClick={() => { photoRef.current.orbit.dist = Math.max(6, photoRef.current.orbit.dist - 2.5); setFrame((f) => f + 1); }}>+</button>
+              <button type="button" className="driver-toggle font-bold" aria-label={t.savePng} onClick={() => void savePhoto()}>{t.savePng}</button>
+              <button type="button" className="driver-toggle font-bold" aria-label={t.exitPhoto} onClick={exitPhoto}>{t.exitPhoto}</button>
+            </div>
+          )}
+          {/* own-lap analysis panel */}
+          {!photoMode && analysisOpen && analysis && (
+            <div
+              className="absolute bottom-20 right-2 max-h-[78%] w-[min(350px,88vw)] overflow-y-auto border p-3 text-sm"
+              style={{ background: "rgba(12,12,17,0.94)", borderColor: "var(--border)", color: "#f2f0ea" }}
+              role="dialog" aria-label={t.lapAnalysis}
+            >
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="serif text-lg font-bold">{t.lapAnalysis}</span>
+                <button type="button" className="text-link font-bold" aria-label={t.close} onClick={() => setAnalysisOpen(false)}>✕ {t.close}</button>
+              </div>
+              <div className="tnum">
+                <span className="font-bold">{fmtTime(analysis.lapTime)}</span>
+                <span className="text-[var(--dim)]"> {t.vsBest} {fmtTime(analysis.bestTime)} </span>
+                <span className="font-bold" style={{ color: analysis.isBest ? "var(--good)" : "var(--accent)" }}>
+                  {analysis.isBest ? t.newBest : `+${(analysis.lapTime - analysis.bestTime).toFixed(3)}`}
+                </span>
+              </div>
+              {analysis.current === analysis.best ? (
+                <p className="mt-1 text-[var(--dim)]">{t.analysisFirst}</p>
+              ) : (
+                <>
+                  <div className="tnum mt-1">
+                    <span className="eyebrow mr-2">{t.sectorLoss}</span>
+                    {analysis.sectorLoss.map((loss, i) => (
+                      <span key={i} className="mr-2 font-bold" style={{ color: loss <= 0 ? "var(--good)" : "var(--accent)" }}>
+                        S{i + 1} {loss >= 0 ? "+" : ""}{loss.toFixed(2)}
+                      </span>
+                    ))}
+                  </div>
+                  <LapTrace analysis={analysis} label={t.speedTrace} thisLap={t.thisLap} bestLabel={t.bestLapShort} />
+                  <div className="eyebrow mt-2">{t.cornerLoss}</div>
+                  <ul className="tnum mt-1 space-y-1">
+                    {analysis.corners.slice(0, 5).map((c) => (
+                      <li key={c.turn} className="flex flex-wrap gap-x-2">
+                        <span className="font-bold">T{c.turn}</span>
+                        <span style={{ color: c.loss <= 0 ? "var(--good)" : "var(--accent)" }} className="font-bold">
+                          {c.loss >= 0 ? "+" : ""}{c.loss.toFixed(2)}s
+                        </span>
+                        <span className="text-[var(--dim)]">
+                          {t.apex} {c.minSpeedDelta >= 0 ? "+" : ""}{Math.round(c.minSpeedDelta)} km/h
+                          {c.brakeDeltaM !== null && Math.abs(c.brakeDeltaM) > 4
+                            ? ` · ${t.brakePoint} ${Math.abs(Math.round(c.brakeDeltaM))}m ${c.brakeDeltaM > 0 ? t.later : t.earlier}`
+                            : ""}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 border-l-2 pl-2" style={{ borderColor: "var(--good)" }}>
+                    <span className="eyebrow mr-2" style={{ color: "var(--good)" }}>{lang === "my" ? "နည်းပြ" : "COACH"}</span>
+                    {(() => {
+                      const worst = analysis.corners[0];
+                      const worstSector = analysis.sectorLoss.indexOf(Math.max(...analysis.sectorLoss));
+                      if (!worst || worst.loss < 0.12) return t.tipClean;
+                      if (worst.brakeDeltaM !== null && worst.brakeDeltaM > 12) return `T${worst.turn}: ${t.tipBrakeEarlier}`;
+                      if (worst.brakeDeltaM !== null && worst.brakeDeltaM < -12) return `T${worst.turn}: ${t.tipBrakeLater}`;
+                      if (worst.minSpeedDelta < -6) return `T${worst.turn}: ${t.tipApexSpeed}`;
+                      return `S${worstSector + 1}: ${t.tipSector}`;
+                    })()}
+                  </p>
+                </>
+              )}
+            </div>
+          )}
           {/* touch controls */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-3 pb-safe">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-3 pb-safe" style={{ display: photoMode ? "none" : undefined }}>
             <div className="pointer-events-auto flex gap-2">
               {padButton(t.steerLeft, "left", "◀")}
               {padButton(t.steerRight, "right", "▶")}
@@ -2262,6 +2762,28 @@ export function DriveMode({
             {t.coachVoice} — {coachVoice ? t.on : t.off}
           </button>
           <button type="button" className="text-link font-bold" aria-label={paused ? t.resume : t.pause} onClick={() => setPaused(!paused)}>{paused ? t.resume : t.pause}</button>
+          <span className="flex items-center gap-1" role="group" aria-label={t.racingLine}>
+            <button type="button" className="text-link" aria-pressed={feel.racingLine}
+              aria-label={`${t.racingLine} ${feel.racingLine ? t.on : t.off}`}
+              onClick={() => updateFeel({ racingLine: !feel.racingLine })}>
+              {t.racingLine} — {feel.racingLine ? t.on : t.off}
+            </button>
+            {feel.racingLine && ([
+              ["full", t.lineFull], ["braking", t.lineBraking], ["minimal", t.lineMinimal],
+            ] as [RacingLineLevel, string][]).map(([level, label]) => (
+              <button key={level} type="button" className="text-link" aria-pressed={feel.racingLineLevel === level}
+                aria-label={`${t.racingLine}: ${label}`}
+                onClick={() => updateFeel({ racingLineLevel: level })}>
+                {label}
+              </button>
+            ))}
+          </span>
+          <button type="button" className="text-link font-bold" aria-label={t.photoMode} onClick={enterPhoto}>{t.photoMode}</button>
+          {analysis && (
+            <button type="button" className="text-link font-bold" aria-label={t.reopenAnalysis} onClick={() => setAnalysisOpen(true)}>
+              {t.reopenAnalysis}
+            </button>
+          )}
           <span className="flex items-center gap-1" role="group" aria-label={t.zoom}>
             <span className="eyebrow">{t.zoom}</span>
             {[140, 210, 320].map((w) => (
@@ -2296,7 +2818,7 @@ export function DriveMode({
           <button
             type="button"
             className="text-link font-bold"
-            onClick={() => { car.tyreWear = 0; car.fuel = 100; car.damage = 0; car.compound = rainOn ? "wet" : "medium"; }}
+            onClick={() => { car.tyreWear = 0; car.tyreTemp = 88; car.fuel = 100; car.damage = 0; car.compound = rainOn ? "wet" : "medium"; }}
           >
             {t.pitReset}
           </button>
@@ -2347,6 +2869,62 @@ export function DriveMode({
             ))}
           </div>
           <p className="mt-1 text-sm text-[var(--dim)]">{t.setupNote} {t.handlingNote}</p>
+        </div>
+        {/* Driving feel + assists */}
+        <div className="drive-extra mt-2 border p-3" style={{ borderColor: "var(--border)", background: "var(--panel)" }} aria-label={t.feel}>
+          <span className="eyebrow">{t.feel}</span>
+          <div className="mt-2 grid gap-x-8 gap-y-2 sm:grid-cols-3">
+            {([
+              ["steerSensitivity", t.steerSens, 0.6, 1.6, 0.05],
+              ["throttleCurve", t.throttleCurve, 0.6, 1.8, 0.05],
+              ["brakeCurve", t.brakeCurve, 0.6, 1.8, 0.05],
+              ["cameraHeight", t.camHeight, 0.7, 1.6, 0.05],
+              ["cameraDistance", t.camDistance, 0.7, 1.5, 0.05],
+            ] as const).map(([key, label, min, max, step]) => (
+              <label key={key} className="flex flex-col">
+                <span className="flex items-baseline justify-between">
+                  <span className="eyebrow">{label}</span>
+                  <span className="tnum font-bold">{feel[key].toFixed(2)}×</span>
+                </span>
+                <input
+                  type="range" className="scrub" aria-label={label}
+                  min={min} max={max} step={step} value={feel[key]}
+                  onChange={(e) => updateFeel({ [key]: Number(e.target.value) } as Partial<F1Settings>)}
+                />
+              </label>
+            ))}
+            <div className="flex flex-col justify-end">
+              <button type="button" className="text-link text-left" aria-pressed={feel.fovEffect}
+                aria-label={`${t.fovEffect} ${feel.fovEffect ? t.on : t.off}`}
+                onClick={() => updateFeel({ fovEffect: !feel.fovEffect })}>
+                {t.fovEffect} — {feel.fovEffect ? t.on : t.off}
+              </button>
+              <span className="tnum text-sm" title={`${t.tyreTemp}: ${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}`}>
+                <span className="eyebrow mr-2">{t.tyreTemp}</span>
+                <span className="font-bold" style={{ color: car.tyreTemp < 82 ? "#7aa7c7" : car.tyreTemp > 114 ? "var(--accent)" : "var(--good)" }}>
+                  {Math.round(car.tyreTemp)}°C — {car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}
+                </span>
+              </span>
+            </div>
+          </div>
+          <p className="mt-1 text-sm text-[var(--dim)]">{t.curveNote} {t.lineNote}</p>
+          {/* Estimated elevation profile */}
+          <div className="mt-3">
+            <span className="eyebrow">{t.elevation} — {geom.name}</span>
+            <svg viewBox="0 0 100 30" className="mt-1 block h-14 w-full" preserveAspectRatio="none" role="img"
+              aria-label={`${t.elevation}: ${Math.round(geom.relief)}m`}>
+              <path d={`${overlayPaths.elevProfile} L100,30 L0,30 Z`} fill="rgba(255,179,92,0.18)" stroke="none" />
+              <path d={overlayPaths.elevProfile} fill="none" stroke="#ffb35c" strokeWidth={0.7} vectorEffect="non-scaling-stroke" />
+              <line x1={car.arc * 100} y1={0} x2={car.arc * 100} y2={30} stroke="#e10600" strokeWidth={0.7} vectorEffect="non-scaling-stroke" />
+            </svg>
+            <p className="tnum text-sm text-[var(--dim)]">
+              {t.elevationNote} {Math.round(geom.relief)}m · {Math.round(car.elevation)}m
+              {car.grade > 0.012 ? ` · ▲ ${t.uphill} ${(car.grade * 100).toFixed(1)}%` : car.grade < -0.012 ? ` · ▼ ${t.downhill} ${Math.abs(car.grade * 100).toFixed(1)}%` : ` · ${t.flat}`}
+            </p>
+          </div>
+          <p className="mt-2 text-sm text-[var(--dim)]">
+            {t.aiBalanceNote} ±{(AI_BALANCE[difficulty].rubberBand * 100).toFixed(1)}% ({t[difficulty]}). {t.aiMistakes}
+          </p>
         </div>
         </div>{/* /drive-immersive */}
         <p className="mt-2 max-w-3xl text-sm text-[var(--dim)]">{t.note} {t.weekendNote} {t.view3dNote} {t.aiNote} {t.drsNote} {t.gamepad}{rivalGhost ? ` ${t.rival}: ${rivalGhost.name} (${fmtTime(rivalGhost.best)}).` : ""}</p>
