@@ -144,7 +144,7 @@ export function ExploreTab({
       { label: t.titles, a: num(A.titles), b: num(B.titles) },
       { label: t.p1Starts, a: num(A.p1Starts), b: num(B.p1Starts) },
       { label: t.fastestLaps, a: num(A.fastestLaps), b: num(B.fastestLaps) },
-      { label: t.sprintWins, a: num(A.sprintWins), b: num(B.sprintWins) },
+      { label: `${t.sprintWins} (${t.unknown})`, a: "—", b: "—" },
       { label: t.winRate, a: A.entries ? `${((A.wins / A.entries) * 100).toFixed(1)}%` : "—", b: B.entries ? `${((B.wins / B.entries) * 100).toFixed(1)}%` : "—" },
       { label: t.elo, a: num(eloOf(aId)), b: num(eloOf(bId)) },
       { label: t.seasonPoints, a: num(standingOf(aId)?.points), b: num(standingOf(bId)?.points) },
