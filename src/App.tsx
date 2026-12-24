@@ -49,7 +49,7 @@ const SEASONS = Array.from({ length: CURRENT_YEAR - 1950 + 1 }, (_, i) => CURREN
 export function App() {
   const [lang, setLang] = useState<Lang>("en");
   const t: Strings = STR[lang];
-  const [tab, setTab] = useState<Tab>("race");
+  const [tab, setTab] = useState<Tab>("track");
   const [seasonSel, setSeasonSel] = useState<number | null>(null);
   const [roundSel, setRoundSel] = useState<number | null>(null);
   const [soundOn, setSoundOn] = useState(false);
@@ -135,8 +135,8 @@ export function App() {
   const totalLaps = race ? Math.max(0, ...race.results.map((r) => r.laps)) : 0;
 
   const tabs: { id: Tab; label: string }[] = [
-    { id: "race", label: t.tabRace },
     { id: "track", label: `${t.tabTrack}${lang === "my" ? " / Track map" : ""}` },
+    { id: "race", label: t.tabRace },
     { id: "analysis", label: t.tabAnalysis },
     { id: "compare", label: t.tabCompare },
     { id: "season", label: t.tabSeason },
@@ -229,6 +229,22 @@ export function App() {
           />
         </header>
 
+        {/* Tabs — always visible, even while race data is loading */}
+        <nav className="rule mt-4 flex flex-wrap gap-x-5 gap-y-0" role="tablist" aria-label="Sections">
+          {tabs.map((tb) => (
+            <button
+              key={tb.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === tb.id}
+              className="text-tab"
+              onClick={() => setTab(tb.id)}
+            >
+              {tb.label}
+            </button>
+          ))}
+        </nav>
+
         {(latest.isPending || seasonQ.isPending || raceQ.isPending) && !race && (
           <p className="py-16 text-center text-[var(--dim)]">{t.loading}</p>
         )}
@@ -282,22 +298,6 @@ export function App() {
                 <KeyFigure label={t.drivers} value={String(race.results.length)} />
               </dl>
             </section>
-
-            {/* Tabs */}
-            <nav className="rule mt-2 flex flex-wrap gap-x-5 gap-y-0" role="tablist" aria-label="Sections">
-              {tabs.map((tb) => (
-                <button
-                  key={tb.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === tb.id}
-                  className="text-tab"
-                  onClick={() => setTab(tb.id)}
-                >
-                  {tb.label}
-                </button>
-              ))}
-            </nav>
 
             <div className="pt-6">
               {tab === "race" && (
