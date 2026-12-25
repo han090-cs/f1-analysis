@@ -11,6 +11,7 @@ import { downloadCsv } from "./csv";
 const AnalysisTab = lazy(() => import("./AnalysisTab").then((m) => ({ default: m.AnalysisTab })));
 const PredictionTab = lazy(() => import("./PredictionTab").then((m) => ({ default: m.PredictionTab })));
 const DriveMode = lazy(() => import("./DriveMode").then((m) => ({ default: m.DriveMode })));
+const WindTunnelTab = lazy(() => import("./WindTunnelTab").then((m) => ({ default: m.WindTunnelTab })));
 const TelemetryTab = lazy(() => import("./TelemetryTab").then((m) => ({ default: m.TelemetryTab })));
 const WeekendTab = lazy(() => import("./WeekendTab").then((m) => ({ default: m.WeekendTab })));
 const ProfilesTab = lazy(() => import("./ProfilesTab").then((m) => ({ default: m.ProfilesTab })));
@@ -32,7 +33,7 @@ import {
   type Strings,
 } from "./lib";
 
-type Tab = "race" | "track" | "telemetry" | "analysis" | "prediction" | "drive" | "game" | "simulator" | "compare" | "season" | "weekend" | "profiles" | "moments" | "explore" | "more";
+type Tab = "race" | "track" | "telemetry" | "analysis" | "prediction" | "drive" | "wind" | "game" | "simulator" | "compare" | "season" | "weekend" | "profiles" | "moments" | "explore" | "more";
 // Season list follows the calendar year: a new season appears
 // automatically when Jolpica publishes it, no app update needed.
 const CURRENT_YEAR = Math.max(2026, new Date().getFullYear());
@@ -231,6 +232,7 @@ export function App() {
     { id: "analysis", label: t.tabAnalysis },
     { id: "prediction", label: t.tabPrediction },
     { id: "drive", label: t.tabDrive },
+    { id: "wind", label: lang === "my" ? "Wind Tunnel" : "Wind Tunnel" },
     { id: "game", label: lang === "my" ? "Game" : "Game" },
     { id: "simulator", label: lang === "my" ? "Simulator" : "Simulator" },
     { id: "compare", label: t.tabCompare },
@@ -272,7 +274,7 @@ export function App() {
   // (audit defect 2). The tab bar and their content live OUTSIDE the
   // {race && ...} block, in one fixed position so Drive/Game do not
   // remount when race data arrives mid-session.
-  const isOfflineTab = tab === "drive" || tab === "game" || tab === "simulator" || tab === "more";
+  const isOfflineTab = tab === "drive" || tab === "wind" || tab === "game" || tab === "simulator" || tab === "more";
   // Loading vs error are mutually exclusive. isLoading (pending AND
   // fetching), not isPending: a query disabled while its predecessor
   // failed (raceQ waits on seasonData) stays isPending forever, which
@@ -534,6 +536,7 @@ export function App() {
         <div className="pt-6">
           <Suspense fallback={<p className="py-10 text-[var(--dim)]">{t.loading}</p>}>
           {tab === "drive" && <DriveMode race={race ?? null} lang={lang} />}
+          {tab === "wind" && <WindTunnelTab lang={lang} />}
           {tab === "game" && <GameTab race={race ?? null} lang={lang} />}
           {tab === "simulator" && <SimTab season={seasonData ?? fallbackSeason} lang={lang} />}
           {tab === "more" && <MoreTab lang={lang} setLang={setLang} />}

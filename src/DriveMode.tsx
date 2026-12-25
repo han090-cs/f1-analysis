@@ -57,6 +57,7 @@ const D = {
     stripeColour: "Livery stripe",
     wingColour: "Wing colour",
     wingStyle: "Rear wing style",
+    pattern: "Livery pattern",
     wingStandard: "Standard",
     wingHigh: "High downforce",
     wingLow: "Low drag",
@@ -100,7 +101,7 @@ const D = {
     pitQueue: "Pit queued — arcade assist guides you into the pit lane at pit entry",
     pitNow: "In the pits…",
     compound: "Tyre",
-    soft: "Soft", hardTyre: "Hard", wet: "Wet",
+    soft: "Soft", hardTyre: "Hard", wet: "Wet", inter: "Inter",
     fullscreen: "Fullscreen",
     exitFullscreen: "Exit fullscreen",
     rotateHint: "Rotate for the best view — portrait is playable",
@@ -208,6 +209,7 @@ const D = {
     stripeColour: "Livery stripe အရောင်",
     wingColour: "Wing အရောင်",
     wingStyle: "Rear wing ပုံစံ",
+    pattern: "Livery ပုံစံ (Pattern)",
     wingStandard: "ပုံမှန်",
     wingHigh: "High downforce",
     wingLow: "Low drag",
@@ -251,7 +253,7 @@ const D = {
     pitQueue: "Pit တန်းစီထားပြီ — pit entry မှာ arcade assist က pit lane ထဲ လမ်းညွှန်ပေးမည်",
     pitNow: "Pit ထဲမှာ…",
     compound: "Tyre",
-    soft: "Soft", hardTyre: "Hard", wet: "Wet",
+    soft: "Soft", hardTyre: "Hard", wet: "Wet", inter: "Inter",
     fullscreen: "Fullscreen",
     exitFullscreen: "Fullscreen ထွက်",
     rotateHint: "အကောင်းဆုံး မြင်ရရန် ဖုန်းကို လှည့်ပါ — portrait နဲ့လည်း မောင်းနိုင်သည်",
@@ -322,6 +324,7 @@ const D = {
 } as const;
 
 type WingStyle = "standard" | "high" | "low";
+export type LiveryPattern = "classic" | "twin" | "diagonal" | "retro" | "split" | "chevron";
 interface CarDesign {
   body: string;
   stripe: string;
@@ -333,6 +336,7 @@ interface CarDesign {
   era?: CarEra;
   /** AI field mixes eras instead of matching the player's era */
   aiMixedEras?: boolean;
+  pattern?: LiveryPattern;
 }
 const DEFAULT_CAR: CarDesign = {
   body: "#e10600",
@@ -343,6 +347,7 @@ const DEFAULT_CAR: CarDesign = {
   team: "HanSis Racing",
   era: "2026",
   aiMixedEras: false,
+  pattern: "classic",
 };
 /** Era selector metadata. Power/top-speed/grip/downforce are arcade
  *  figures; ERA_PERF below derives the actual driving multipliers
@@ -374,8 +379,8 @@ interface EraPerf { top: number; accel: number; grip: number; downforce: number;
 const ERA_PERF: Record<CarEra, EraPerf> = Object.fromEntries(
   CAR_ERAS.map((e) => {
     const grip = 0.62 + 0.38 * (e.grip / 92);
-    const downforce = Math.min(1, 0.7 + 0.3 * (e.downforce / 88));
-    const rawPace = Math.pow(grip, 0.6) * Math.pow(downforce, 0.4);
+    const downforce = Math.min(1.05, e.downforce / 88); // raw aero coefficient: 1950s = 0, modern ~1
+    const rawPace = Math.pow(grip, 0.6) * Math.pow(0.7 + 0.3 * downforce, 0.4);
     return [e.id, {
       top: e.topKmh / 345,
       accel: 0.55 + 0.45 * (e.powerHp / 1000),
@@ -410,9 +415,9 @@ const ERA_SOUND: Record<CarEra, EraSoundProfile> = {
 const eraSoundOf = (era: CarEra | undefined): EraSoundProfile => ERA_SOUND[era ?? "2026"] ?? (ERA_SOUND["2026"] as EraSoundProfile);
 const SWATCHES = ["#e10600", "#3671c6", "#27a79c", "#f47600", "#ffd12e", "#229971", "#f2f0ea", "#16161d", "#7a1fa2", "#e87ab0"];
 
-export type Compound = "soft" | "medium" | "hard" | "wet";
-const COMPOUND_COLOR: Record<Compound, string> = { soft: "#e10600", medium: "#ffd12e", hard: "#f2f0ea", wet: "#3671c6" };
-const COMPOUND_LETTER: Record<Compound, string> = { soft: "S", medium: "M", hard: "H", wet: "W" };
+export type Compound = "soft" | "medium" | "hard" | "inter" | "wet";
+const COMPOUND_COLOR: Record<Compound, string> = { soft: "#e10600", medium: "#ffd12e", hard: "#f2f0ea", inter: "#2fbf71", wet: "#3671c6" };
+const COMPOUND_LETTER: Record<Compound, string> = { soft: "S", medium: "M", hard: "H", inter: "I", wet: "W" };
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 type Phase = "idle" | "qualifying" | "grid" | "formation" | "lights" | "race" | "finished";
 type Flag = "green" | "yellow" | "safety" | "red";
@@ -528,6 +533,12 @@ export function CarShape({ design, steer = 0, braking = false, drsOpen = false, 
       {!classic && <rect x={drsOpen ? -3.05 : -2.92} y={-rearWingW * 0.92} width={0.1} height={rearWingW * 1.84} fill={drsOpen ? "#2fbf71" : stripe} opacity={0.9} />}
       {!classic && <rect x={-2.85} y={-rearWingW} width={0.13} height={rearWingW * 2} fill={stripe} opacity={0.85} />}
       {!classic && <rect x={-2.5} y={-0.07} width={0.35} height={0.14} fill={carbon} />}
+      {/* livery pattern overlay */}
+      {design.pattern === "twin" && <g fill={stripe}><rect x={-2.4} y={-0.17} width={5.0} height={0.1} /><rect x={-2.4} y={0.07} width={5.0} height={0.1} /></g>}
+      {design.pattern === "diagonal" && <g fill={stripe} opacity={0.92}><path d="M -1.9 -0.8 L -0.7 -0.8 L 0.5 0.8 L -0.7 0.8 Z" /><path d="M 0.9 -0.3 L 1.5 -0.22 L 2.2 0.1 L 1.6 0.18 Z" /></g>}
+      {design.pattern === "retro" && <g fill={stripe}><rect x={-2.3} y={-0.62} width={0.22} height={1.24} /><rect x={-1.85} y={-0.66} width={0.14} height={1.32} opacity={0.75} /><rect x={1.15} y={-0.2} width={0.18} height={0.4} /><rect x={1.5} y={-0.16} width={0.12} height={0.32} opacity={0.75} /></g>}
+      {design.pattern === "split" && <path d="M -2.45 0 L 0.9 0 L 2.7 0 L 2.55 0.09 L 0.9 0.22 L 0.7 0.3 L -1.5 0.3 L -2.45 0.3 Z" fill={stripe} opacity={0.9} />}
+      {design.pattern === "chevron" && <g fill="none" stroke={stripe} strokeWidth={0.13}><path d="M 1.2 -0.24 L 1.75 0 L 1.2 0.24" /><path d="M 0.55 -0.3 L 1.1 0 L 0.55 0.3" opacity={0.8} /><path d="M -0.4 -0.34 L 0.15 0 L -0.4 0.34" opacity={0.6} /></g>}
       {/* number */}
       <text
         x={-1.45}
@@ -724,7 +735,7 @@ interface CarState {
   sectors: (number | null)[]; lapCount: number;
   tyreWear: number; fuel: number; drsOpen: boolean; compound: Compound;
   damage: number; slip: number; brakePressure: number; gripState: "grip" | "under" | "over";
-  lockup: boolean; wheelspin: number; // 0..1 traction loss (feel polish)
+  lockup: boolean; wheelspin: number; gripG: number; aeroG: number; // 0..1 traction loss (feel polish)
   tyreTemp: number; // °C, arcade model (grip window ~95–112)
   elevation: number; // estimated metres at the car
   grade: number; // estimated rise/run at the car
@@ -890,6 +901,11 @@ export function DriveMode({
   const [lights, setLights] = useState(0);
   const [flag, setFlagState] = useState<Flag>("green");
   const [radio, setRadio] = useState<string>("");
+  const [radioVoice, setRadioVoice] = useState<boolean>(() => { try { return window.localStorage.getItem("f1-radio-voice") === "1"; } catch { return false; } });
+  const radioVoiceRef = useRef(radioVoice);
+  radioVoiceRef.current = radioVoice;
+  const [reactionMs, setReactionMs] = useState<number | null>(null);
+  const lightsOutAtRef = useRef<number | null>(null);
   const [quali, setQuali] = useState<{ code: string; color: string; time: number | null }[]>([]);
   const [classification, setClassification] = useState<{ code: string; color: string; gap: string; points: number }[]>([]);
   const [careerPoints, setCareerPoints] = useState<number>(() => {
@@ -1047,7 +1063,19 @@ export function DriveMode({
   weekendRef.current.raceLaps = raceLaps;
   const setPhase = (ph: Phase) => { weekendRef.current.phase = ph; setPhaseState(ph); };
   const setFlag = (f: Flag) => { weekendRef.current.flag = f; setFlagState(f); };
-  const pushRadio = (en: string, my: string) => setRadio(lang === "my" ? my : en);
+  const pushRadio = (en: string, my: string) => {
+    const msg = lang === "my" ? my : en;
+    setRadio(msg);
+    if (radioVoiceRef.current) {
+      try {
+        const u = new SpeechSynthesisUtterance(msg);
+        u.lang = lang === "my" ? "my-MM" : "en-GB";
+        u.rate = 1.08;
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(u);
+      } catch { /* voice unsupported — radio text still shows */ }
+    }
+  };
   useEffect(() => {
     const onFs = () => {
       setIsFullscreen(Boolean(document.fullscreenElement));
@@ -1228,7 +1256,7 @@ export function DriveMode({
       lapStart: null, sectorStart: null, sector: 0,
       lastLap: null, bestLap: null, sectors: [null, null, null], lapCount: 0,
       tyreWear: 0, fuel: 100, drsOpen: false, compound: rainOn ? "wet" : "medium",
-      damage: 0, slip: 0, brakePressure: 0, lockup: false, wheelspin: 0, gripState: "grip" as const,
+      damage: 0, slip: 0, brakePressure: 0, lockup: false, wheelspin: 0, gripG: 1.2, aeroG: 0, gripState: "grip" as const,
       tyreTemp: 72, elevation: 0, grade: 0,
     };
   };
@@ -1352,12 +1380,17 @@ export function DriveMode({
     if (!geom) return;
     let raf = 0;
     let last: number | null = null;
-    const step = (now: number) => {
-      const dt = last === null ? 0 : Math.min(0.05, Math.max(0, (now - last) / 1000));
-      last = now;
+    // Fixed-timestep physics (120 Hz accumulator): frame-rate
+    // wobble no longer changes handling or makes the car judder,
+    // and at top speed a step moves <0.8 m so wall collision
+    // below cannot tunnel through the barrier.
+    let acc = 0;
+    let hudAcc = 0;
+    const STEP = 1 / 120;
+    const runPhysics = (dt: number) => {
       nowRef.current += dt;
       const car = carRef.current;
-      if (car && dt > 0 && !pausedRef.current) {
+      if (car && !pausedRef.current) {
         const inp = inputRef.current;
         // Gamepad: left stick steer, RT/LT pedals, d-pad fallback.
         try {
@@ -1376,6 +1409,15 @@ export function DriveMode({
         let throttleIn = inp.throttle || inp.analogThrottle > 0.08;
         let brakeIn = inp.brake || inp.analogBrake > 0.08;
         const wk = weekendRef.current;
+        if (throttleIn && lightsOutAtRef.current !== null && wk.phase === "race") {
+          const ms = Math.round(performance.now() - lightsOutAtRef.current);
+          lightsOutAtRef.current = null;
+          setReactionMs(ms);
+          pushRadio(
+            `Reaction time ${ms} ms${ms < 200 ? " — lightning start!" : ms < 320 ? " — good start." : " — a bit sleepy, watch the lights."}`,
+            `Reaction time ${ms} ms${ms < 200 ? " — လျှပ်စီးလို စထွက်ပြီ!" : ms < 320 ? " — ကောင်းတဲ့ start။" : " — နည်းနည်း နှေးတယ်၊ မီးကို စောင့်ကြည့်။"}`,
+          );
+        }
         const inWeekend = wk.mode === "weekend";
         // Jump start: throttle before lights out
         if (inWeekend && wk.phase === "lights" && throttleIn && !wk.jumpStart) {
@@ -1502,15 +1544,29 @@ export function DriveMode({
         car.slip = Math.atan2(latNow, Math.max(4, Math.abs(fwdSpeed)));
         const steerDemand = Math.abs(car.steer) * Math.min(1, Math.abs(fwdSpeed) / 46);
         const tempGrip = tyreTempGrip(car.tyreTemp);
-        const frontLimit = 0.86 * wingGrip * pressureGrip * damageGrip * tempGrip * (rain ? (car.compound === "wet" ? 0.78 : 0.55) : 1) * (1 - car.tyreWear * 0.003)
-          * (0.65 + 0.35 * eraPerf.grip); // classic tyres saturate earlier
+        // --- Downforce grip model (Ko Han 2026-12-25: "at that speed
+        // the tyres should stick"). Aero load grows with speed
+        // SQUARED: modern car ~0.5g extra at 100 km/h, ~2.9g at
+        // 250, ~4.2g at 300. Mechanical grip is the low-speed base;
+        // 1950s cars (downforce 0) get none of it. DRS sheds aero.
+        const vAbs = Math.abs(fwdSpeed);
+        const compoundMu = car.compound === "soft" ? 1.08 : car.compound === "hard" ? 0.94 : car.compound === "wet" ? (rain ? 1.12 : 0.8) : car.compound === "inter" ? (rain ? 1.05 : 0.9) : 1;
+        const wetMu = rain ? (car.compound === "wet" ? 0.82 : car.compound === "inter" ? 0.72 : 0.5) : 1;
+        const mechG = 1.18 * eraPerf.grip * compoundMu * tempGrip * pressureGrip * damageGrip
+          * (1 - car.tyreWear * 0.003) * wetMu * (car.offTrack ? 0.45 : 1);
+        const aeroG = Math.min(4.3, 3.4 * eraPerf.downforce * (0.82 + su.wing * 0.036)
+          * Math.pow(vAbs / 75, 2) * (car.drsOpen ? 0.55 : 1) * damageGrip)
+          * (rain ? 0.82 : 1) * (car.offTrack ? 0.4 : 1);
+        car.aeroG = aeroG;
+        car.gripG = mechG + aeroG;
+        const frontLimit = 0.86 * wingGrip * pressureGrip * damageGrip * tempGrip * wetMu * (1 - car.tyreWear * 0.003)
+          * (0.65 + 0.35 * eraPerf.grip) * (0.78 + 0.16 * Math.min(3, car.gripG)); // aero load raises the saturation point
         const understeerAmt = Math.max(0, steerDemand - frontLimit);
-        const oversteerAmt = Math.max(0, Math.abs(car.slip) - 0.16) * (throttleIn ? 1.25 : 0.8);
+        const slipLimit = 0.13 + 0.035 * Math.min(3.5, car.gripG); // stuck tyres tolerate more slip angle
+        const oversteerAmt = Math.max(0, Math.abs(car.slip) - slipLimit) * (throttleIn ? 1.25 : 0.8);
         car.gripState = oversteerAmt > 0.05 ? "over" : understeerAmt > 0.04 ? "under" : "grip";
-        // Downforce: yaw authority at speed scales with era aero;
-        // classic cars stay nimble slow, vague fast.
-        const eraYaw = 1 - (1 - eraPerf.downforce) * Math.min(1, Math.abs(fwdSpeed) / 55);
-        const maxYaw = (1.98 / (1 + Math.abs(fwdSpeed) * 0.042)) * Math.min(1.12, wingGrip) * damageGrip * eraYaw;
+        // Yaw cap from lateral-g budget: aLat = gripG * 9.81.
+        const maxYaw = Math.min(1.65, (car.gripG * 9.81) / Math.max(9, vAbs)) * Math.min(1.12, wingGrip);
         if (Math.abs(fwdSpeed) > 0.5) {
           // Front lock-up (computed below from last frame's pressure)
           // kills steering answer until the pedal eases.
@@ -1541,10 +1597,9 @@ export function DriveMode({
         // Grip: kill lateral velocity (less grip off track / at speed)
         let fwd = car.vx * nfx + car.vy * nfy;
         let lat = -car.vx * nfy + car.vy * nfx;
-        const compoundGrip = car.compound === "soft" ? 1.08 : car.compound === "hard" ? 0.94 : car.compound === "wet" ? (rain ? 1.15 : 0.8) : 1;
-        const grip = (car.offTrack ? 3.0 : 8.2) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * tempGrip * (1 - car.tyreWear * 0.003) * wingGrip * pressureGrip * damageGrip
-          * eraPerf.grip
-          * (1 - (1 - eraPerf.downforce) * Math.min(1, Math.abs(fwd) / 70) * 0.55); // era downforce at speed
+        const compoundGrip = car.compound === "soft" ? 1.08 : car.compound === "hard" ? 0.94 : car.compound === "wet" ? (rain ? 1.15 : 0.8) : car.compound === "inter" ? (rain ? 1.08 : 0.9) : 1;
+        void compoundGrip;
+        const grip = car.offTrack ? 3.0 : 4.6 + car.gripG * 2.6; // lateral velocity kill scales with total grip (mech + aero)
         lat *= Math.exp(-grip * dt);
         // Longitudinal forces
         const inDrs = geom.drsZone[car.nearest] ?? false;
@@ -1611,7 +1666,7 @@ export function DriveMode({
         car.wheelspin = Math.min(1, (pedalRef.current.throttle
           * Math.max(0, (20 - Math.abs(fwd)) / 20) * (rain ? 1.35 : 1)
           + Math.max(0, Math.abs(car.slip) - 0.18) * pedalRef.current.throttle * 1.6)
-          * (1 + (1 - eraPerf.grip) * 0.9)); // classic tyres spin up easier
+          * (1 + (1 - eraPerf.grip) * 0.9) / (1 + car.aeroG * 0.55)); // classic tyres spin up easier; aero load plants the rears
         if (pedalRef.current.throttle > 0.01) {
           fwd += 16.5 * eraPerf.accel * fuelFactor * pedalRef.current.throttle
             * (1 - 0.38 * car.wheelspin)
@@ -1639,12 +1694,12 @@ export function DriveMode({
           const lockThreshold = 0.985
             - Math.max(0, su.brakeBalance - 56) * 0.008
             - (rain ? 0.07 : 0) - car.tyreWear * 0.0006
-            - (car.tyreTemp < 82 ? 0.04 : 0) - (car.offTrack ? 0.05 : 0);
+            - (car.tyreTemp < 82 ? 0.04 : 0) - (car.offTrack ? 0.05 : 0) + Math.min(0.07, car.aeroG * 0.02); // downforce makes high-speed lock-up harder
           const lockup = car.brakePressure > lockThreshold && Math.abs(fwd) > 18;
           if (lockup && !car.lockup) buzzRef.current([26, 30, 26]);
           car.lockup = lockup;
           if (lockup) car.gripState = "under";
-          if (fwd > 0.5) fwd -= (6.5 + 15.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * (0.72 + 0.28 * eraPerf.grip) * dt; // era brakes
+          if (fwd > 0.5) fwd -= (6.5 + 15.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * (0.72 + 0.28 * eraPerf.grip) * (0.8 + 0.17 * Math.min(3.6, car.gripG)) * dt; // era brakes + aero load shortens high-speed stops
           else if (brakeIn) fwd = Math.max(-9, fwd - 6 * dt); // reverse
         }
         // Drag + rolling resistance (+ off-track drag)
@@ -1674,7 +1729,7 @@ export function DriveMode({
         }
         // Tyre wear + fuel burn (arcade model)
         const load = Math.abs(fwd) / 90;
-        const wearRate = car.compound === "soft" ? 1.55 : car.compound === "hard" ? 0.55 : car.compound === "wet" ? (rain ? 0.8 : 1.9) : 1;
+        const wearRate = car.compound === "soft" ? 1.55 : car.compound === "hard" ? 0.55 : car.compound === "wet" ? (rain ? 0.8 : 1.9) : car.compound === "inter" ? (rain ? 0.95 : 1.45) : 1;
         car.tyreWear = Math.min(100, car.tyreWear + dt * (0.12 + load * 0.35 + Math.abs(car.steer) * load * 0.8 + (car.offTrack ? 0.6 : 0)) * (rain ? 0.6 : 1) * wearRate);
         if (throttleIn) car.fuel = Math.max(0, car.fuel - dt * (0.10 + load * 0.22));
         // Tyre temperature (arcade): cornering/braking/wheelspin heat
@@ -1756,7 +1811,7 @@ export function DriveMode({
             if (inWeekend && wk.phase === "race" && !ai.pitted && aiPit === "none" && wk.raceLaps >= 3
               && ai.dist > ai.pitLap * geom.total - 0.085 * geom.total && ai.arc > 0.885 && ai.arc < 0.99) {
               ai.pitPhase = "entry";
-              ai.pitPendingCompound = rain ? "wet" : ai.compound === "soft" ? "hard" : "soft";
+              ai.pitPendingCompound = rain ? "inter" : ai.compound === "soft" ? "hard" : "soft";
               if (Math.abs(ai.dist - wk.playerDist) < 420) {
                 pushRadio(`${ai.code} is pitting this lap.`, `${ai.code} ဒီ lap pit ဝင်နေပြီ။`);
               }
@@ -1898,6 +1953,49 @@ export function DriveMode({
         car.nearest = best;
         car.arc = best / SAMPLES;
         car.offTrack = Math.sqrt(bestD) > ROAD_HALF + 1.2 && wk.pitPhase === "none";
+        // Barrier collision (CCD by 120 Hz substeps + positional
+        // clamp): the Armco wall sits 14.3 m from the centreline;
+        // the car centre may reach 13.2 m (half car width). Hit =
+        // slide along the wall, small bounce on hard impacts,
+        // speed scrub + wing damage. Pit side is open near the
+        // start straight so the pit lane (-13.5 m) stays reachable.
+        {
+          const cp = pointAtArc(geom, car.arc);
+          const nx = -Math.sin(cp.heading);
+          const ny = Math.cos(cp.heading);
+          const latOff = (car.x - cp.x) * nx + (car.y - cp.y) * ny;
+          const pitSideOpen = latOff < 0 && (wk.pitPhase !== "none" || car.arc > 0.9 || car.arc < 0.09);
+          const maxLat = pitSideOpen ? 16.4 : 13.2;
+          if (Math.abs(latOff) > maxLat) {
+            const sign = Math.sign(latOff);
+            const excess = Math.abs(latOff) - maxLat;
+            car.x -= nx * sign * excess;
+            car.y -= ny * sign * excess;
+            const vn = (car.vx * nx + car.vy * ny) * sign; // outward speed
+            if (vn > 0) {
+              const restitution = vn > 7 ? 0.16 : 0;
+              car.vx -= nx * sign * vn * (1 + restitution);
+              car.vy -= ny * sign * vn * (1 + restitution);
+              // Tangential scrub while grinding the wall.
+              const scrub = Math.min(0.35, 0.06 + vn * 0.012);
+              car.vx *= 1 - scrub * 0.4;
+              car.vy *= 1 - scrub * 0.4;
+              if (vn > 3.5 && wk.collisionCooldown <= 0) {
+                wk.collisionCooldown = 1.2;
+                car.damage = Math.min(100, car.damage + Math.min(14, 2 + vn * 0.55));
+                buzzRef.current([60, 35, 80]);
+                engineRef.current?.thud(Math.min(1, 0.35 + vn / 22));
+                pushRadio(
+                  `Into the barrier! Wing damage ${Math.round(car.damage)}% — pit to repair.`,
+                  `Barrier တိုက်မိပြီ! Wing damage ${Math.round(car.damage)}% — ပြင်ဖို့ pit ဝင်။`,
+                );
+              } else if (vn > 1.2) {
+                buzzRef.current(22);
+              }
+            }
+            car.offTrack = wk.pitPhase === "none";
+          }
+        }
         if (car.offTrack && Math.abs(fwd) > 18) wk.lapDirty = true;
         // Kerb haptics: buzz while riding the kerb edge at speed.
         const centreDist = Math.sqrt(bestD);
@@ -2240,7 +2338,18 @@ export function DriveMode({
           }
         }
       }
-      setFrame((f) => f + 1);
+    };
+    const step = (now: number) => {
+      const frameDt = last === null ? 0 : Math.min(0.1, Math.max(0, (now - last) / 1000));
+      last = now;
+      acc += frameDt;
+      let n = 0;
+      while (acc >= STEP && n < 14) { runPhysics(STEP); acc -= STEP; n++; }
+      if (n >= 14) acc = 0; // shed backlog instead of spiral-of-death
+      // HUD/React re-render at ~30 Hz (3D canvas reads refs itself
+      // every frame) — halves main-thread churn on phones.
+      hudAcc += frameDt;
+      if (hudAcc >= 1 / 30) { hudAcc = 0; setFrame((f) => f + 1); }
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
@@ -2455,6 +2564,8 @@ export function DriveMode({
       wk.raceStart = nowRef.current;
       wk.nextFlagAt = 55 + Math.random() * 70;
       setPhase("race");
+      lightsOutAtRef.current = performance.now();
+      setReactionMs(null);
       pushRadio("Lights out — go go go!", "မီးပိတ်ပြီ — သွား သွား သွား!");
     }, 5 * 750 + 500 + Math.random() * 1100);
   };
@@ -2691,7 +2802,7 @@ export function DriveMode({
               {phase === "race" && (
                 <span className="flex flex-wrap items-center gap-1" role="group" aria-label={t.pitStop}>
                   <span className="eyebrow">{t.pitStop}</span>
-                  {(["soft", "medium", "hard", "wet"] as const).map((c) => (
+                  {(["soft", "medium", "hard", "inter", "wet"] as const).map((c) => (
                     <button key={c} type="button" className="text-link font-bold" aria-pressed={pitQueued === c} onClick={() => queuePit(c)}>
                       <span className="team-bar mr-1 inline-block" style={{ background: COMPOUND_COLOR[c] }} />{c === "hard" ? t.hardTyre : c === "medium" ? t.medium : t[c]}
                     </button>
@@ -2783,6 +2894,13 @@ export function DriveMode({
             <span className="font-bold" style={{ color: car.tyreTemp < 82 ? "#7aa7c7" : car.tyreTemp > 114 ? "var(--accent)" : "var(--good)" }}>
               {Math.round(car.tyreTemp)}°C
             </span>
+            <span className="tnum hud-optional text-sm" title={lang === "my" ? "Tyre အပူချိန် FL FR RL RR" : "Tyre temps FL FR RL RR"}>
+              {["FL", "FR", "RL", "RR"].map((c, i) => {
+                const off = (i < 2 ? car.brakePressure * 7 : pedalRef.current.throttle * 4) + (i % 2 === 0 ? -car.steer : car.steer) * 3.5;
+                const temp = Math.round(car.tyreTemp + off);
+                return <span key={c} className="ml-2" style={{ color: temp < 82 ? "#7aa7c7" : temp > 114 ? "var(--accent)" : "var(--good)" }}>{c} {temp}°</span>;
+              })}
+            </span>
           </span>
           <span className="tnum hud-optional" title={t.elevationNote}>
             <span className="eyebrow mr-2">{t.elevation}</span>
@@ -2800,7 +2918,7 @@ export function DriveMode({
             </span>
           </span>
           <span className="tnum hud-optional font-bold" style={{ color: car.gripState === "grip" ? "var(--good)" : "#ffd12e" }}>
-            {car.gripState === "under" ? t.understeer : car.gripState === "over" ? t.oversteer : t.gripping}
+            {car.gripState === "under" ? t.understeer : car.gripState === "over" ? t.oversteer : t.gripping} {car.gripG.toFixed(1)}g
           </span>
           <span className="tnum"><span className="eyebrow hud-label mr-2">{t.damage}</span><span className="font-bold" style={{ color: car.damage > 35 ? "var(--accent)" : car.damage > 0 ? "#ffd12e" : undefined }}>{Math.round(car.damage)}%</span></span>
           <span className="tnum hud-optional font-bold" style={{ color: rainOn ? "#7aa7c7" : "var(--dim)" }}>{rainOn ? t.weatherRain : t.weatherDry}{autoWeather ? " · AUTO" : ""}</span>
@@ -2830,7 +2948,7 @@ export function DriveMode({
             <div className="drive-canvas" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }}>
               <Suspense fallback={<p className="p-4 text-[var(--dim)]">Loading 3D…</p>}>
               <Drive3D
-                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}-${design.number}-${design.era ?? "2026"}-${design.aiMixedEras ? "mixed" : "same"}-${quality}`}
+                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}-${design.number}-${design.era ?? "2026"}-${design.aiMixedEras ? "mixed" : "same"}-${design.pattern ?? "classic"}-${quality}`}
                 geom={geom}
                 carRef={carRef}
                 aiRef={aiRef}
@@ -3458,6 +3576,11 @@ export function DriveMode({
           <button type="button" className="text-link" aria-pressed={coachVoice} aria-label={`${t.coachVoice} ${coachVoice ? t.on : t.off}`} onClick={() => setCoachVoice(!coachVoice)}>
             {t.coachVoice} — {coachVoice ? t.on : t.off}
           </button>
+          <button type="button" className="text-link" aria-pressed={radioVoice} aria-label={`Engineer radio voice ${radioVoice ? t.on : t.off}`}
+            onClick={() => { const v = !radioVoice; setRadioVoice(v); try { window.localStorage.setItem("f1-radio-voice", v ? "1" : "0"); } catch { /* noop */ } if (!v) { try { window.speechSynthesis?.cancel(); } catch { /* noop */ } } }}>
+            {lang === "my" ? "Engineer radio အသံ (မြန်မာ)" : "Engineer radio voice"} — {radioVoice ? t.on : t.off}
+          </button>
+          {reactionMs !== null && <span className="tnum font-bold" style={{ color: reactionMs < 200 ? "var(--good)" : reactionMs < 320 ? undefined : "#ffd12e" }}>Reaction {reactionMs} ms</span>}
           <button type="button" className="text-link font-bold" aria-label={paused ? t.resume : t.pause} onClick={() => setPaused(!paused)}>{paused ? t.resume : t.pause}</button>
           <span className="flex items-center gap-1" role="group" aria-label={t.racingLine}>
             <button type="button" className="text-link" aria-pressed={feel.racingLine}
@@ -3725,6 +3848,20 @@ export function DriveMode({
                   aria-label={`${t.wingStyle}: ${label}`}
                   onClick={() => updateDesign({ wingStyle: style })}
                 >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="eyebrow w-36 flex-none">{t.pattern}</span>
+              {([
+                ["classic", "Classic"], ["twin", "Twin stripes"], ["diagonal", "Diagonal slash"],
+                ["retro", "Retro bands"], ["split", "Two-tone split"], ["chevron", "Chevron"],
+              ] as [LiveryPattern, string][]).map(([pat, label]) => (
+                <button key={pat} type="button" className="driver-toggle"
+                  aria-pressed={(design.pattern ?? "classic") === pat}
+                  aria-label={`${t.pattern}: ${label}`}
+                  onClick={() => updateDesign({ pattern: pat })}>
                   {label}
                 </button>
               ))}

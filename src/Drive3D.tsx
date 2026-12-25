@@ -34,6 +34,9 @@ export interface Drive3DGeom {
   pts: [number, number][];
   total: number;
   name: string;
+  /** bacinger outline id (e.g. "mc-1929") when the caller has it;
+   *  scenery theming falls back to name keywords without it. */
+  outlineId?: string;
   drsZone?: boolean[];
   /** estimated elevation per sample (metres) + grade (rise/run) */
   elevation?: number[];
@@ -68,11 +71,21 @@ export interface Drive3DAi {
   /** physical safety car: distinct livery + flashing roof lights */
   safetyCar?: boolean;
 }
+/** Generic geometric livery patterns (stripe/wing colours, no team
+ *  liveries). "classic" = the era's built-in centre stripe + sweep. */
+export type LiveryPattern =
+  | "classic" | "twin" | "diagonal" | "retro" | "split" | "chevron";
+export const LIVERY_PATTERN_IDS: LiveryPattern[] = [
+  "classic", "twin", "diagonal", "retro", "split", "chevron",
+];
+
 export interface Drive3DDesign {
   body: string;
   stripe: string;
   wing: string;
   number: string;
+  /** livery pattern overlay (default "classic") */
+  pattern?: LiveryPattern;
   /** selectable car era (default modern 2026) */
   era?: CarEra;
   /** AI field mixes eras instead of matching the player's era */
@@ -395,6 +408,7 @@ function roundelTexture(label: string, bg: string, fg: string): THREE.CanvasText
 function buildCar(
   body: string, stripe: string, wing: string,
   ghost = false, number = "", era: CarEra = "2026",
+  pattern: LiveryPattern = "classic",
 ): CarRig {
   const E = ERAS[era] ?? ERA_BASE;
   const g = new THREE.Group();
@@ -578,8 +592,8 @@ function buildCar(
     proc.add(surround);
     box(0.03, 0.34, 0.035, 2.3, 0.48, 0, chrome, proc, false);
     // Bonnet stripe + louvred bonnet sides + fuel cap + headrest fairing.
-    const bs = box(2.1, 0.02, 0.16, 1.05, 0.795, 0, stripeMat, proc, false);
-    bs.rotation.z = 0.012;
+    const bs = box(2.1, 0.02, 0.16, 1.05, 0.785, 0, stripeMat, proc, false);
+    bs.rotation.z = -0.05;
     for (const side of [-1, 1]) {
       for (let i = 0; i < 5; i++) {
         box(0.16, 0.018, 0.02, 1.55 - i * 0.24, 0.62, side * 0.305, bodyDark, proc, false);
@@ -606,8 +620,8 @@ function buildCar(
       { x: -1.25, w: 0.22, y0: 0.32, y1: 0.68 },
       { x: -1.85, w: 0.1, y0: 0.4, y1: 0.56 },
     ], bodyMat, proc, ghost);
-    const ns = box(1.9, 0.02, 0.13, 1.15, 0.715, 0, stripeMat, proc, false);
-    ns.rotation.z = 0.055;
+    const ns = box(1.9, 0.02, 0.13, 1.15, 0.71, 0, stripeMat, proc, false);
+    ns.rotation.z = -0.09;
     // Nose intake mouth.
     ball(0.13, 2.17, 0.45, 0, carbon, 0.3, 0.62, 1.15);
     // Exposed engine: block, cam covers, intake trumpets.
@@ -633,9 +647,9 @@ function buildCar(
         { x: 1.25, w: 0.34, y0: 0.26, y1: 0.62 },
         { x: 0.8, w: 0.32, y0: 0.3, y1: 0.74 },
       ], bodyMat, proc, ghost);
-      const ws = box(1.7, 0.02, 0.3, 1.62, 0.5, 0, stripeMat, proc, false);
-      ws.rotation.z = 0.21;
-      roundel(2.05, 0.47, 0, 0.34, 0, -Math.PI / 2 + 0.21, -Math.PI / 2);
+      const ws = box(1.7, 0.02, 0.3, 1.62, 0.535, 0, stripeMat, proc, false);
+      ws.rotation.z = -0.24;
+      roundel(2.05, 0.44, 0, 0.34, 0, -Math.PI / 2 - 0.24, -Math.PI / 2);
     } else if (E.style === "hybrid14") {
       // Low thumb nose (2014) over a wide complex front wing.
       loft([
@@ -645,9 +659,9 @@ function buildCar(
         { x: 1.25, w: 0.2, y0: 0.4, y1: 0.7 },
         { x: 0.8, w: 0.27, y0: 0.4, y1: 0.76 },
       ], bodyMat, proc, ghost);
-      const ns = box(1.85, 0.022, 0.12, 1.78, 0.555, 0, stripeMat, proc, false);
-      ns.rotation.z = 0.16;
-      roundel(1.95, 0.62, 0, 0.26, 0, -Math.PI / 2 + 0.16, -Math.PI / 2);
+      const ns = box(1.85, 0.022, 0.12, 1.62, 0.635, 0, stripeMat, proc, false);
+      ns.rotation.z = -0.2;
+      roundel(1.95, 0.545, 0, 0.26, 0, -Math.PI / 2 - 0.2, -Math.PI / 2);
     } else {
       // Raised (90s/00s) or long low modern nose.
       const tipY = raised ? 0.42 : 0.27;
@@ -658,11 +672,11 @@ function buildCar(
         { x: 1.25, w: 0.19, y0: 0.38, y1: 0.68 },
         { x: 0.78, w: 0.27, y0: 0.4, y1: 0.76 },
       ], bodyMat, proc, ghost);
-      const ns = box(1.95, 0.024, 0.13, 1.78, raised ? 0.6 : 0.545, 0, stripeMat, proc, false);
-      ns.rotation.z = raised ? 0.1 : 0.145;
-      const ns2 = box(1.95, 0.02, 0.035, 1.78, raised ? 0.585 : 0.53, 0.085, bodyDark, proc, false);
+      const ns = box(1.95, 0.024, 0.13, 1.72, raised ? 0.605 : 0.585, 0, stripeMat, proc, false);
+      ns.rotation.z = raised ? -0.16 : -0.2;
+      const ns2 = box(1.95, 0.02, 0.035, 1.72, raised ? 0.59 : 0.57, 0.085, bodyDark, proc, false);
       ns2.rotation.z = ns.rotation.z;
-      roundel(2.0, raised ? 0.66 : 0.6, 0, 0.27, 0, -Math.PI / 2 + ns.rotation.z, -Math.PI / 2);
+      roundel(2.0, raised ? 0.575 : 0.535, 0, 0.27, 0, -Math.PI / 2 + ns.rotation.z, -Math.PI / 2);
       if (modern) {
         // Nose vanes / turning vanes under the chassis + pitot + GPS blade.
         for (const side of [-1, 1]) {
@@ -1205,6 +1219,146 @@ function buildCar(
       tube([wx - 0.3, hubY + 0.02, chassisZ], [wx - 0.06, hubY, hubZ], 0.018, darkMetal);
     }
   }
+  // ---- Livery pattern overlay (2026-12-25) ----
+  // Generic geometric patterns in the stripe/wing colours laid over
+  // the era bodywork (nose/bonnet top, both flanks, engine cover /
+  // tail) — no team liveries. "classic" adds nothing: it is the
+  // era's built-in centre stripe + sidepod sweep. Panels are thin
+  // boxes / clipped extrusions sized to each era family's surfaces
+  // so they hug the bodywork instead of floating at the corners,
+  // and flank panels sit just inside the number roundels' plane so
+  // the number always reads on top of the pattern.
+  if (pattern !== "classic") {
+    const classicEra = E.style === "classic50" || E.style === "cigar60";
+    const wedgeEra = E.style === "wedge70" || E.style === "turbo80";
+    const podZ = E.sidepod === "wide" ? 0.56 : E.sidepod === "rad" ? 0.52 : 0.5;
+    const podW = E.sidepod === "wide" ? 0.3 : E.sidepod === "rad" ? 0.28 : 0.26;
+    const sideZ = classicEra ? 0.3 : podZ + podW - 0.005;
+    // Flank extent that keeps clear of the classic-era roundels.
+    const sideLen = E.style === "cigar60" ? 1.15 : classicEra ? 1.7 : 2.25;
+    const sideX = E.style === "cigar60" ? -0.32 : classicEra ? 0.05 : -0.48;
+    const sideY0 = classicEra ? 0.36 : 0.3; // flank band bottom
+    const sideY1 = classicEra ? 0.72 : 0.7; // flank band top
+    // Nose/bonnet top anchor (centre, height, slope, length).
+    const noseX = E.style === "hybrid14" ? 1.5 : classicEra ? 1.1 : wedgeEra ? 1.62 : 1.68;
+    const noseY = E.style === "classic50" ? 0.78 : E.style === "cigar60" ? 0.71
+      : wedgeEra ? 0.535 : E.style === "hybrid14" ? 0.64 : 0.6;
+    const noseSlope = classicEra ? -0.06 : wedgeEra ? -0.24 : -0.2;
+    const noseLen = classicEra ? 1.7 : wedgeEra ? 1.6 : 1.55;
+    // Engine-cover / tail top anchor (1960s exposed engine: no deck).
+    const hasDeck = E.style !== "cigar60";
+    const deckX = classicEra ? -1.35 : -1.38;
+    const deckY = classicEra ? 0.72 : 0.905;
+    const deckSlope = classicEra ? 0.18 : 0.14;
+    const deckLen = classicEra ? 0.95 : 1.3;
+    const panel = (
+      w: number, h: number, d: number, x: number, y: number, z: number,
+      m: THREE.Material, rx = 0, ry = 0, rz = 0,
+    ) => {
+      const mesh = box(w, h, d, x, y, z, m, proc, false);
+      mesh.rotation.set(rx, ry, rz);
+      return mesh;
+    };
+    const nosePanel = (len: number, w: number, xOff: number, z: number, m: THREE.Material, dy = 0, ry = 0) =>
+      panel(len, 0.024, w, noseX + xOff, noseY + xOff * noseSlope + dy, z, m, 0, ry, noseSlope);
+    const deckPanel = (len: number, w: number, xOff: number, z: number, m: THREE.Material, dy = 0, ry = 0) => {
+      if (hasDeck) panel(len, 0.024, w, deckX + xOff, deckY + xOff * deckSlope + dy, z, m, 0, ry, deckSlope);
+    };
+    const sidePanel = (len: number, h: number, x: number, y: number, m: THREE.Material) => {
+      for (const side of [-1, 1]) panel(len, h, 0.028, x, y, side * sideZ, m);
+    };
+    // Clipped flank shape (diagonal / chevron): polygon in the XY
+    // plane extruded across the flank, mirrored to both sides.
+    const sideShape = (key: string, pts: [number, number][], m: THREE.Material, proud = 0) => {
+      for (const side of [-1, 1]) {
+        extrude(`pat-${key}`, pts, 0.028 + proud, m, side * sideZ - 0.014 - proud / 2);
+      }
+    };
+    const x0 = sideX - sideLen / 2;
+    const x1 = sideX + sideLen / 2;
+    if (pattern === "twin") {
+      // Twin centre stripes nose -> deck (body-colour cover hides
+      // the classic single stripe between them) + twin flank lines.
+      const twinZ = classicEra ? 0.115 : 0.07;
+      const twinW = classicEra ? 0.095 : 0.075;
+      nosePanel(noseLen, classicEra ? 0.09 : 0.07, 0, 0, bodyMat, 0.014);
+      deckPanel(deckLen, classicEra ? 0.09 : 0.07, 0, 0, bodyMat, 0.014);
+      for (const side of [-1, 1]) {
+        nosePanel(noseLen * 0.86, twinW, -0.06, side * twinZ, stripeMat);
+        deckPanel(deckLen, twinW, 0, side * twinZ, stripeMat);
+      }
+      sidePanel(sideLen, 0.055, sideX, classicEra ? 0.64 : 0.66, stripeMat);
+      sidePanel(sideLen, 0.04, sideX, classicEra ? 0.55 : 0.575, wingMat);
+    } else if (pattern === "diagonal") {
+      // Diagonal slash pair across each flank (clipped to the pod /
+      // body band) + diagonal bands over nose and engine cover.
+      const dx0 = classicEra ? x0 : -1.325;
+      const dx1 = classicEra ? x1 : 0.625;
+      sideShape(`diag-main-${era}`, [
+        [dx0, sideY1], [dx0 + 0.45, sideY1], [dx1 - 0.35, sideY0], [dx1 - 0.8, sideY0],
+      ], stripeMat);
+      sideShape(`diag-wing-${era}`, [
+        [dx1 - 0.55, sideY1], [dx1 - 0.36, sideY1], [dx1, sideY0 + 0.1], [dx1 - 0.19, sideY0 + 0.1],
+      ], wingMat);
+      const bandW = classicEra ? 0.42 : wedgeEra ? 0.44 : 0.16;
+      nosePanel(classicEra || wedgeEra ? 0.26 : 0.22, bandW, 0.34, 0, stripeMat, 0.02, 0.52);
+      nosePanel(0.2, bandW * 1.08, -0.08, 0, wingMat, 0.02, 0.52);
+      deckPanel(0.24, classicEra ? 0.34 : 0.36, 0.05, 0, stripeMat, 0.02, 0.52);
+    } else if (pattern === "retro") {
+      // Horizontal retro bands: three stacked flank stripes, three
+      // transverse nose bands widening rearward, one deck band.
+      const midY = (sideY0 + sideY1) / 2;
+      sidePanel(sideLen, 0.11, sideX, sideY1 - 0.055, stripeMat);
+      sidePanel(sideLen, 0.07, sideX, midY + 0.015, wingMat);
+      sidePanel(sideLen, 0.11, sideX, sideY0 + 0.085, stripeMat);
+      const bw = classicEra ? [0.4, 0.44, 0.48] : wedgeEra ? [0.5, 0.56, 0.62] : [0.2, 0.24, 0.28];
+      nosePanel(0.16, bw[0] as number, 0.44, 0, stripeMat, 0.012);
+      nosePanel(0.14, bw[1] as number, 0.16, 0, wingMat, 0.012);
+      nosePanel(0.16, bw[2] as number, -0.14, 0, stripeMat, 0.012);
+      deckPanel(0.18, classicEra ? 0.36 : 0.4, 0.1, 0, wingMat, 0.012);
+      deckPanel(0.14, classicEra ? 0.32 : 0.36, -0.16, 0, stripeMat, 0.012);
+    } else if (pattern === "split") {
+      // Two-tone split: wing-colour lower flanks under a stripe
+      // divider, and left/right split nose + engine cover halves.
+      sidePanel(sideLen, classicEra ? 0.32 : 0.3, sideX, classicEra ? 0.46 : 0.42, wingMat);
+      sidePanel(sideLen, 0.055, sideX, classicEra ? 0.655 : 0.6, stripeMat);
+      const halfW = classicEra ? 0.24 : wedgeEra ? 0.3 : 0.11;
+      const halfZ = classicEra ? 0.12 : wedgeEra ? 0.15 : 0.057;
+      nosePanel(noseLen * 0.88, halfW, -0.04, -halfZ, stripeMat, 0.002);
+      nosePanel(noseLen * 0.88, halfW, -0.04, halfZ, wingMat, 0.002);
+      const deckHalfW = classicEra ? 0.2 : 0.2;
+      deckPanel(deckLen, deckHalfW, 0, -deckHalfW / 2, stripeMat, 0.002);
+      deckPanel(deckLen, deckHalfW, 0, deckHalfW / 2, wingMat, 0.002);
+    } else if (pattern === "chevron") {
+      // Chevron (>) on each flank with a nested wing-colour chevron,
+      // plus chevron arms over the nose and engine cover pointing
+      // forward, rolled slightly to wrap the narrow top surfaces.
+      const cy = (sideY0 + sideY1) / 2;
+      const cx0 = classicEra ? x0 : -1.3;
+      const cx1 = classicEra ? x1 : 0.35;
+      sideShape(`chev-main-${era}`, [
+        [cx0, sideY1], [cx1, cy], [cx0, sideY0],
+        [cx0, sideY0 + 0.14], [cx0 + 0.75, cy], [cx0, sideY1 - 0.14],
+      ], stripeMat);
+      sideShape(`chev-wing-${era}`, [
+        [cx0, sideY1 - 0.08], [cx0 + 0.95, cy], [cx0, sideY0 + 0.08],
+        [cx0, sideY0 + 0.16], [cx0 + 0.38, cy], [cx0, sideY1 - 0.16],
+      ], wingMat, 0.004);
+      const armLen = classicEra ? 0.66 : wedgeEra ? 0.6 : 0.46;
+      const armW = classicEra ? 0.14 : 0.09;
+      const armZ = classicEra ? 0.15 : wedgeEra ? 0.14 : 0.075;
+      for (const side of [-1, 1]) {
+        panel(armLen, 0.024, armW, noseX + 0.12, noseY + 0.12 * noseSlope + 0.01,
+          side * armZ, stripeMat, side * 0.3, side * 0.52, noseSlope);
+        panel(armLen * 0.8, 0.024, armW * 0.8, noseX - 0.34, noseY - 0.34 * noseSlope + 0.01,
+          side * armZ * 0.9, wingMat, side * 0.3, side * 0.52, noseSlope);
+        if (hasDeck) {
+          panel(armLen * 0.85, 0.024, armW, deckX + 0.05, deckY + 0.05 * deckSlope + 0.01,
+            side * armZ * 0.95, stripeMat, side * 0.34, side * 0.52, deckSlope);
+        }
+      }
+    }
+  }
   // Contact shadow blob grounds the car on phone quality scaling.
   if (!ghost) {
     const blobTex = carCanvas("blob", 128, 64, (ctx) => {
@@ -1474,6 +1628,434 @@ const SKY: Record<TimeOfDay, { bg: string; fog: [number, number]; hemi: number; 
   night: { bg: "#070a12", fog: [240, 1250], hemi: 0.32, sun: 0.4, sunColor: "#bcd2ff", exposure: 1.1 },
 };
 
+// ---- Per-circuit scenery themes (2026-12-25) ----
+// Ko Han: every circuit looked the same. Identity is keyed off the
+// outline id / circuit name the caller already passes in geom (no
+// new required props): terrain colours + relief, vegetation type and
+// density, building style/density, water, a landmark, sky/fog tint
+// and floodlight strength all change per circuit group. Everything
+// is generic (harbour, ferris wheel, hangars, dunes...) — no logos,
+// trademarks or copied architecture. Placement still goes through
+// the existing clearance checks (>= 20 m buildings/trees, >= 19 m
+// stands), so themes never put anything on the track.
+export type CircuitThemeId =
+  | "harbour" | "marina-city" | "neon-street" | "street" | "forest-hills"
+  | "airfield" | "ferris" | "park" | "desert" | "desert-marina" | "corniche"
+  | "dunes" | "cactus" | "warm-city" | "tropical" | "lakeside" | "miami"
+  | "mountain" | "coastal" | "dry-hills" | "generic" | "generic-dry" | "generic-lush";
+
+interface CircuitTheme {
+  id: CircuitThemeId;
+  /** ground texture: base, speckles, blade strokes, worn patches */
+  grassBase: string; grassSpeck: string[]; grassBlade: [string, string]; grassWorn: string;
+  /** vertex-colour multipliers over the ground texture */
+  ground: { dark: [number, number, number]; light: [number, number, number]; dry: [number, number, number];
+    hill: [number, number, number]; meadow: [number, number, number]; rock: [number, number, number];
+    dip: [number, number, number]; apron: [number, number, number] };
+  moundAmp: number; hillAmp: number; hillStart: number;
+  treeDensity: number; pineShare: number; oakShare: number; treeH: number;
+  treeOff: [number, number]; canopy: string[]; glbTint: string[];
+  leafDark: string; leafGreen: string;
+  bushMul: number; rockMul: number; hedge: boolean; hedgeCols: string[];
+  tuftMul: number; tuftTint: string[]; patchCols: string[]; stripCols: string[];
+  skylineMul: number; skylineR: [number, number]; skylineH: [number, number];
+  skylinePalette: string[]; skylineMinDist: number; skylineGlow: number;
+  hillTreeMul: number; hillTreeCols: string[];
+  /** dense trackside buildings (street circuits); null = none */
+  nearBuildings: { stepM: number; h: [number, number]; palette: string[] } | null;
+  water: { color: string; boats: number } | null;
+  landmark: "ferris" | "hangars" | "banking" | "dunes" | "none";
+  palms: number; cactus: boolean;
+  floodCount: number; floodH: number; floodGlow: number;
+  skyTop: string; skyHorizon: string; fogDay: string; hemiGround: string;
+  kerb: string; runoffTint: string; paintedTint: string; skirtTint: string;
+  hoardPalette: string[];
+}
+
+const THEME_BASE: CircuitTheme = {
+  id: "generic",
+  grassBase: "#3a5c31",
+  grassSpeck: ["#446a39", "#33552d", "#4d753f", "#3a6034", "#557f45", "#2e4f2a"],
+  grassBlade: ["rgba(96,140,74,0.5)", "rgba(38,66,34,0.55)"],
+  grassWorn: "rgba(122,110,72,0.10)",
+  ground: {
+    dark: [0.74, 0.86, 0.7], light: [1.06, 1.04, 0.9], dry: [1.14, 1.02, 0.72],
+    hill: [0.58, 0.76, 0.72], meadow: [1.1, 1.08, 0.78], rock: [0.82, 0.8, 0.76],
+    dip: [0.66, 0.8, 0.66], apron: [0.94, 1.0, 0.88],
+  },
+  moundAmp: 6.5, hillAmp: 1, hillStart: 0.8,
+  treeDensity: 1, pineShare: 0.46, oakShare: 0.34, treeH: 1,
+  treeOff: [30, 130],
+  canopy: ["#3c6b38", "#2f5c33", "#4a7a3c", "#5d8438", "#35663a", "#6b8a3c"],
+  glbTint: ["#ffffff", "#e8f2e2", "#d4e6cc", "#cfe0c2", "#e2ecc8", "#f4ecd8", "#e8d8b0"],
+  leafDark: "#2f6636", leafGreen: "#478a3e",
+  bushMul: 1, rockMul: 1, hedge: true,
+  hedgeCols: ["#2e5c30", "#356636", "#2a522c", "#3d7038"],
+  tuftMul: 1, tuftTint: ["#ffffff", "#d8ecc8", "#b8d8a0", "#e8e0b8", "#c8e8c0", "#f0e6c8"],
+  patchCols: ["#2c4f2a", "#5d7a38", "#7a7a48", "#3a6034", "#8a7a52", "#6b8a3c", "#97855f"],
+  stripCols: ["#2c4f2a", "#7a9a52", "#5d7a38", "#a8a468"],
+  skylineMul: 1, skylineR: [0.92, 1.3], skylineH: [16, 58],
+  skylinePalette: ["#ffffff", "#d8dee8", "#c4cddc", "#e6ddce", "#bcc8d8", "#d0d4da"],
+  skylineMinDist: 150, skylineGlow: 1,
+  hillTreeMul: 1, hillTreeCols: ["#2c5231", "#355e36", "#274a30", "#3f6b3a"],
+  nearBuildings: null, water: null, landmark: "none",
+  palms: 0, cactus: false,
+  floodCount: 28, floodH: 15, floodGlow: 1,
+  skyTop: "#4f86bd", skyHorizon: "#d7e5f0", fogDay: "#9fc3e2", hemiGround: "#3d4f36",
+  kerb: "#c8102e", runoffTint: "#ffffff", paintedTint: "#ffffff", skirtTint: "#b9c4ae",
+  hoardPalette: ["#ffffff", "#e8b4b0", "#a9c6e8", "#f2d492", "#a8d8c8", "#d8d5cc", "#f0c8a0", "#b8c4e0"],
+};
+
+const SAND: Partial<CircuitTheme> = {
+  grassBase: "#c2a878",
+  grassSpeck: ["#cdb287", "#b39a68", "#d8c096", "#a98f5e", "#e2cca4", "#9c8455"],
+  grassBlade: ["rgba(150,128,84,0.45)", "rgba(120,100,62,0.5)"] as [string, string],
+  grassWorn: "rgba(160,138,96,0.16)",
+  ground: {
+    dark: [0.92, 0.88, 0.78], light: [1.08, 1.04, 0.92], dry: [1.14, 1.06, 0.86],
+    hill: [0.98, 0.9, 0.74], meadow: [1.06, 1.0, 0.84], rock: [0.9, 0.84, 0.74],
+    dip: [0.88, 0.84, 0.72], apron: [1.02, 0.98, 0.88],
+  },
+  canopy: ["#6b7a42", "#5d6e3a", "#7a8448", "#66743e"],
+  glbTint: ["#e8e0c0", "#dcd2ac", "#efe6c8", "#d4c69c"],
+  leafDark: "#55663a", leafGreen: "#6d7f44",
+  hedge: false,
+  tuftTint: ["#e8dcb4", "#dcc898", "#f0e4c0", "#cdb884"],
+  patchCols: ["#b39a68", "#cdb287", "#a98f5e", "#d8c096", "#9c8455"],
+  stripCols: ["#bfa678", "#d3ba8a", "#a98f5e", "#e0c89c"],
+  skirtTint: "#d8c8a4", runoffTint: "#e8d8b0", paintedTint: "#d8e2d8",
+};
+const URBAN: Partial<CircuitTheme> = {
+  grassBase: "#46543e",
+  grassSpeck: ["#50604a", "#3e4c38", "#5a6a50", "#46543e", "#64745a", "#384434"],
+  grassBlade: ["rgba(110,128,96,0.45)", "rgba(52,64,48,0.5)"] as [string, string],
+  grassWorn: "rgba(110,104,88,0.14)",
+  ground: {
+    dark: [0.8, 0.86, 0.78], light: [1.02, 1.02, 0.94], dry: [1.08, 1.02, 0.86],
+    hill: [0.72, 0.8, 0.78], meadow: [1.04, 1.04, 0.9], rock: [0.86, 0.86, 0.84],
+    dip: [0.74, 0.82, 0.76], apron: [0.96, 1.0, 0.92],
+  },
+  skirtTint: "#a8b09c", paintedTint: "#cfd8dc",
+};
+const LUSH: Partial<CircuitTheme> = {
+  grassBase: "#2f5c2e",
+  grassSpeck: ["#3a6e36", "#28502a", "#47803e", "#326233", "#528c44", "#234826"],
+  grassBlade: ["rgba(84,140,70,0.55)", "rgba(30,62,32,0.55)"] as [string, string],
+  canopy: ["#2e6634", "#245c2e", "#3a7a3c", "#2f6e3a", "#478544", "#356e34"],
+  leafDark: "#265c30", leafGreen: "#3c7f3a",
+};
+
+const THEMES: Record<CircuitThemeId, CircuitTheme> = {
+  generic: { ...THEME_BASE },
+  "generic-dry": {
+    ...THEME_BASE, id: "generic-dry",
+    grassBase: "#5c6636",
+    grassSpeck: ["#6b753e", "#4e5a30", "#7a8448", "#5c6636", "#8a9252", "#46522c"],
+    canopy: ["#5d7038", "#4e6332", "#6b7f3e", "#7a8a44"],
+    treeDensity: 0.75, moundAmp: 8, skyTop: "#5a8fc0", skyHorizon: "#e2e2cc",
+    fogDay: "#b4c8d4", hemiGround: "#4c4f34", skirtTint: "#c0c09c",
+  },
+  "generic-lush": {
+    ...THEME_BASE, ...LUSH, id: "generic-lush",
+    treeDensity: 1.25, pineShare: 0.3, oakShare: 0.45, moundAmp: 8,
+    fogDay: "#a8c4c8", skyHorizon: "#dcead8",
+  },
+  harbour: {
+    ...THEME_BASE, ...URBAN, id: "harbour",
+    moundAmp: 3, hillAmp: 0.55, hillStart: 0.95,
+    treeDensity: 0.32, pineShare: 0.2, oakShare: 0.5, treeH: 0.8, treeOff: [24, 70],
+    bushMul: 0.4, rockMul: 0.3, hedge: false, tuftMul: 0.25,
+    skylineMul: 1.5, skylineR: [0.6, 0.95], skylineH: [22, 62], skylineMinDist: 80,
+    skylinePalette: ["#f2e4cc", "#e8d4b4", "#f6ecd8", "#e0c8a8", "#efe0c4", "#dcc4a0"],
+    hillTreeMul: 0.35,
+    nearBuildings: { stepM: 26, h: [17, 40], palette: ["#f4e8d0", "#ecd8b8", "#f8f0dc", "#e4cba6", "#f0dec0", "#e8d0ac"] },
+    water: { color: "#1d6f8a", boats: 30 },
+    palms: 26, floodCount: 20, floodH: 13,
+    skyTop: "#3f83c4", skyHorizon: "#d8ecf2", fogDay: "#a8cadd", hemiGround: "#44503e",
+    hoardPalette: ["#ffffff", "#f2d492", "#a9c6e8", "#e8b4b0", "#d8d5cc", "#f0c8a0"],
+  },
+  "marina-city": {
+    ...THEME_BASE, ...URBAN, id: "marina-city",
+    moundAmp: 2.5, hillAmp: 0.4, hillStart: 1.0,
+    treeDensity: 0.45, pineShare: 0.1, oakShare: 0.55, treeOff: [24, 80],
+    bushMul: 0.6, rockMul: 0.2, hedge: true, tuftMul: 0.4,
+    skylineMul: 1.7, skylineR: [0.55, 0.95], skylineH: [38, 105], skylineMinDist: 85,
+    skylinePalette: ["#dfe8f2", "#c8d6e6", "#eef2f6", "#b8cadd", "#d4e0ee"],
+    skylineGlow: 1.9, hillTreeMul: 0.15,
+    nearBuildings: { stepM: 30, h: [34, 86], palette: ["#e2eaf2", "#ccd9e8", "#f0f3f6", "#bccfe2", "#d8e4f0"] },
+    water: { color: "#175d78", boats: 16 },
+    palms: 34, floodCount: 40, floodH: 17, floodGlow: 1.7,
+    skyTop: "#4a84bc", skyHorizon: "#d4e6ee", fogDay: "#a4c2d4", hemiGround: "#3c4a42",
+    kerb: "#1d7a8c",
+  },
+  "neon-street": {
+    ...THEME_BASE, ...SAND, id: "neon-street",
+    moundAmp: 3, hillAmp: 0.5, hillStart: 1.0,
+    treeDensity: 0.22, pineShare: 0.15, oakShare: 0.4, treeOff: [24, 70],
+    bushMul: 0.35, rockMul: 0.4, tuftMul: 0.2,
+    skylineMul: 1.6, skylineR: [0.55, 0.95], skylineH: [34, 95], skylineMinDist: 85,
+    skylinePalette: ["#e8d8e2", "#d4c4dc", "#f2e4d4", "#c4d2e4", "#e6d4c2"],
+    skylineGlow: 2.1, hillTreeMul: 0.1,
+    nearBuildings: { stepM: 30, h: [28, 74], palette: ["#ecdce4", "#d8cce0", "#f4e8d8", "#ccd8ea", "#e8d8c4"] },
+    palms: 30, floodCount: 40, floodH: 17, floodGlow: 1.8,
+    skyTop: "#5a8cc0", skyHorizon: "#ecdcc4", fogDay: "#c0c4c8", hemiGround: "#50483a",
+  },
+  street: {
+    ...THEME_BASE, ...URBAN, id: "street",
+    moundAmp: 3.5, hillAmp: 0.55, hillStart: 0.95,
+    treeDensity: 0.4, pineShare: 0.25, oakShare: 0.45, treeOff: [24, 80],
+    bushMul: 0.5, rockMul: 0.3, tuftMul: 0.35,
+    skylineMul: 1.45, skylineR: [0.6, 1.0], skylineH: [26, 72], skylineMinDist: 85,
+    skylineGlow: 1.4, hillTreeMul: 0.25,
+    nearBuildings: { stepM: 28, h: [22, 58], palette: ["#e8e2d4", "#d8d4c8", "#f0ead8", "#ccd4dc", "#e2d8c2"] },
+    floodCount: 34, floodH: 16, floodGlow: 1.3,
+    fogDay: "#aebfcc", hemiGround: "#424c40",
+  },
+  "forest-hills": {
+    ...THEME_BASE, ...LUSH, id: "forest-hills",
+    moundAmp: 11, hillAmp: 1.7, hillStart: 0.68,
+    treeDensity: 1.55, pineShare: 0.72, oakShare: 0.16, treeH: 1.22, treeOff: [26, 150],
+    bushMul: 1.2, rockMul: 1.3, tuftMul: 1.1,
+    skylineMul: 0.22, skylineR: [1.15, 1.5], skylineH: [12, 30], skylineMinDist: 220,
+    hillTreeMul: 1.7, hillTreeCols: ["#22482a", "#2c5231", "#1e4028", "#355e36"],
+    floodCount: 20, floodH: 14,
+    skyTop: "#4a7cae", skyHorizon: "#cfded2", fogDay: "#9cb8b0", hemiGround: "#2e4630",
+    skirtTint: "#9cb294",
+  },
+  airfield: {
+    ...THEME_BASE, id: "airfield",
+    grassBase: "#4a6638",
+    grassSpeck: ["#567442", "#3f5a32", "#62804a", "#4a6638", "#6e8c52", "#38502c"],
+    moundAmp: 1.6, hillAmp: 0.22, hillStart: 1.15,
+    treeDensity: 0.42, pineShare: 0.3, oakShare: 0.45, treeH: 0.85, treeOff: [40, 150],
+    bushMul: 0.6, rockMul: 0.3, hedge: true, tuftMul: 0.8,
+    skylineMul: 0.3, skylineR: [1.15, 1.5], skylineH: [10, 26], skylineMinDist: 240,
+    hillTreeMul: 0.25, landmark: "hangars",
+    floodCount: 22, floodH: 14,
+    skyTop: "#5589ba", skyHorizon: "#dde6ea", fogDay: "#aec6d4", hemiGround: "#42523a",
+  },
+  ferris: {
+    ...THEME_BASE, id: "ferris",
+    moundAmp: 7, hillAmp: 0.9, hillStart: 0.85,
+    treeDensity: 0.95, pineShare: 0.35, oakShare: 0.4, treeOff: [28, 130],
+    skylineMul: 0.55, skylineR: [0.95, 1.3], skylineH: [14, 38], skylineMinDist: 170,
+    hillTreeMul: 0.9, landmark: "ferris",
+    skyTop: "#4c88c2", skyHorizon: "#dceaee", fogDay: "#a6c4d8",
+  },
+  park: {
+    ...THEME_BASE, ...LUSH, id: "park",
+    moundAmp: 5, hillAmp: 0.7, hillStart: 0.9,
+    treeDensity: 1.35, pineShare: 0.18, oakShare: 0.62, treeH: 1.38, treeOff: [26, 140],
+    bushMul: 1.1, rockMul: 0.5, tuftMul: 1.1,
+    skylineMul: 0.35, skylineR: [1.05, 1.4], skylineH: [14, 36], skylineMinDist: 200,
+    hillTreeMul: 1.1, landmark: "banking",
+    skyTop: "#4c86ba", skyHorizon: "#d8e8da", fogDay: "#a2c0b2", hemiGround: "#33492f",
+  },
+  desert: {
+    ...THEME_BASE, ...SAND, id: "desert",
+    moundAmp: 4.5, hillAmp: 0.65, hillStart: 0.95,
+    treeDensity: 0.14, pineShare: 0.1, oakShare: 0.3, treeH: 0.75, treeOff: [34, 140],
+    bushMul: 0.35, rockMul: 1.6, tuftMul: 0.18,
+    skylineMul: 0.5, skylineR: [0.95, 1.35], skylineH: [14, 44], skylineMinDist: 190,
+    skylinePalette: ["#efe2c8", "#e2d2ae", "#f6ecd6", "#d8c49c"],
+    skylineGlow: 1.5, hillTreeMul: 0.06,
+    palms: 42, floodCount: 42, floodH: 19, floodGlow: 1.8,
+    skyTop: "#5d94c6", skyHorizon: "#f0e2c2", fogDay: "#c8c2ac", hemiGround: "#6a5c40",
+    kerb: "#1d8a8c",
+    hoardPalette: ["#ffffff", "#f2d492", "#a8d8c8", "#e8b4b0", "#d8d5cc", "#f0c8a0"],
+  },
+  "desert-marina": {
+    ...THEME_BASE, ...SAND, id: "desert-marina",
+    moundAmp: 3, hillAmp: 0.45, hillStart: 1.0,
+    treeDensity: 0.2, pineShare: 0.1, oakShare: 0.35, treeH: 0.8, treeOff: [28, 110],
+    bushMul: 0.5, rockMul: 0.8, tuftMul: 0.25,
+    skylineMul: 1.0, skylineR: [0.7, 1.1], skylineH: [24, 66], skylineMinDist: 120,
+    skylinePalette: ["#f0e6d2", "#dfe6ea", "#f6efe0", "#ccd8de"],
+    skylineGlow: 1.7, hillTreeMul: 0.08,
+    nearBuildings: { stepM: 42, h: [16, 42], palette: ["#f2ead8", "#e2e8ea", "#f8f2e2", "#d2dee2"] },
+    water: { color: "#1a6f8c", boats: 18 },
+    palms: 48, floodCount: 42, floodH: 19, floodGlow: 1.8,
+    skyTop: "#548fc4", skyHorizon: "#eee4c6", fogDay: "#bcc4b2", hemiGround: "#5f5a42",
+    kerb: "#1d8a8c",
+  },
+  corniche: {
+    ...THEME_BASE, ...SAND, ...URBAN, id: "corniche",
+    grassBase: "#8a8a72",
+    grassSpeck: ["#97977e", "#7a7a64", "#a4a48c", "#8a8a72", "#b0ae96", "#6e6e5a"],
+    moundAmp: 2.5, hillAmp: 0.4, hillStart: 1.0,
+    treeDensity: 0.25, pineShare: 0.1, oakShare: 0.4, treeOff: [26, 90],
+    bushMul: 0.4, rockMul: 0.4, hedge: false, tuftMul: 0.2,
+    skylineMul: 1.35, skylineR: [0.6, 1.0], skylineH: [30, 84], skylineMinDist: 90,
+    skylineGlow: 1.8, hillTreeMul: 0.08,
+    nearBuildings: { stepM: 34, h: [24, 64], palette: ["#f0e8d8", "#e0dccc", "#f6f0e0", "#d4dde2"] },
+    water: { color: "#1a7290", boats: 12 },
+    palms: 40, floodCount: 42, floodH: 18, floodGlow: 1.8,
+    skyTop: "#548fc2", skyHorizon: "#ece0c4", fogDay: "#b8c2ba", hemiGround: "#55584a",
+  },
+  dunes: {
+    ...THEME_BASE, id: "dunes",
+    grassBase: "#7a7f52",
+    grassSpeck: ["#8a8f5e", "#6b7046", "#9a9c6c", "#7a7f52", "#aab078", "#5e633e"],
+    grassBlade: ["rgba(150,152,104,0.5)", "rgba(96,100,64,0.5)"],
+    grassWorn: "rgba(196,178,132,0.22)",
+    ground: {
+      dark: [0.94, 0.96, 0.8], light: [1.1, 1.08, 0.9], dry: [1.16, 1.1, 0.84],
+      hill: [1.04, 1.02, 0.84], meadow: [1.1, 1.08, 0.86], rock: [0.98, 0.94, 0.82],
+      dip: [0.9, 0.94, 0.8], apron: [1.0, 1.02, 0.9],
+    },
+    moundAmp: 5.5, hillAmp: 0.4, hillStart: 1.05,
+    treeDensity: 0.38, pineShare: 0.62, oakShare: 0.15, treeH: 0.8, treeOff: [30, 120],
+    canopy: ["#4a6638", "#3e5c32", "#567242", "#446038"],
+    bushMul: 0.7, rockMul: 0.3, hedge: false, tuftMul: 0.7,
+    tuftTint: ["#e6e0b8", "#d8dcae", "#f0eac4", "#cdd2a0"],
+    patchCols: ["#c9b586", "#b7a26e", "#d8c69a", "#8a8f5e", "#a89a6c"],
+    stripCols: ["#c9b586", "#9a9c6c", "#d8c69a", "#7a7f52"],
+    skylineMul: 0.55, skylineR: [0.85, 1.2], skylineH: [14, 38], skylineMinDist: 140,
+    hillTreeMul: 0.3, landmark: "dunes",
+    nearBuildings: { stepM: 52, h: [10, 24], palette: ["#f0e6d2", "#e4d8c0", "#f6efe0", "#dccbb0"] },
+    water: { color: "#2a6f8e", boats: 8 },
+    floodCount: 24, floodH: 15,
+    skyTop: "#4f88ba", skyHorizon: "#e2e8e2", fogDay: "#b2c4c2", hemiGround: "#565a42",
+    skirtTint: "#c4c09a", runoffTint: "#e4d4a8",
+  },
+  cactus: {
+    ...THEME_BASE, id: "cactus",
+    grassBase: "#6b6e3e",
+    grassSpeck: ["#7a7d48", "#5c6034", "#8a8c54", "#6b6e3e", "#989a60", "#4e5230"],
+    grassBlade: ["rgba(150,150,96,0.45)", "rgba(84,86,52,0.5)"],
+    grassWorn: "rgba(170,146,100,0.18)",
+    moundAmp: 8, hillAmp: 0.85, hillStart: 0.85,
+    treeDensity: 0.45, pineShare: 0.2, oakShare: 0.55, treeH: 0.85, treeOff: [32, 140],
+    canopy: ["#5d7038", "#4e6332", "#6b7f3e", "#7a8a44"],
+    glbTint: ["#e4e4c2", "#d8dcb2", "#ececc8", "#ccd2a2"],
+    bushMul: 0.7, rockMul: 1.5, hedge: false, tuftMul: 0.45,
+    patchCols: ["#8a7a52", "#a3916b", "#6b6e3e", "#97855f", "#7a7a48"],
+    skylineMul: 0.6, skylineR: [0.95, 1.3], skylineH: [16, 48], skylineMinDist: 180,
+    hillTreeMul: 0.4, cactus: true,
+    skyTop: "#5790c2", skyHorizon: "#ece2c4", fogDay: "#b8c4b4", hemiGround: "#54543a",
+    skirtTint: "#bcbc94", runoffTint: "#e0d0a4", paintedTint: "#d8e0ce",
+  },
+  "warm-city": {
+    ...THEME_BASE, ...URBAN, id: "warm-city",
+    moundAmp: 4, hillAmp: 0.6, hillStart: 0.95,
+    treeDensity: 0.65, pineShare: 0.25, oakShare: 0.5, treeOff: [26, 100],
+    bushMul: 0.7, rockMul: 0.4, tuftMul: 0.5,
+    skylineMul: 1.3, skylineR: [0.62, 1.0], skylineH: [24, 68], skylineMinDist: 95,
+    skylinePalette: ["#f2dfc2", "#e6cba4", "#f6ead2", "#dcb98e", "#ecd8b8"],
+    skylineGlow: 1.35, hillTreeMul: 0.3,
+    nearBuildings: { stepM: 32, h: [15, 40], palette: ["#f4e2c4", "#eaccA2", "#f8eed6", "#e0bc8c", "#eed6ae"] },
+    palms: 18, floodCount: 32, floodH: 16, floodGlow: 1.25,
+    skyTop: "#4f8abe", skyHorizon: "#f0e2c8", fogDay: "#b4c2bc", hemiGround: "#4c4c3c",
+    hoardPalette: ["#ffffff", "#f2c492", "#e8a8a0", "#a8d8c8", "#f2d492", "#d8d5cc"],
+  },
+  tropical: {
+    ...THEME_BASE, ...LUSH, id: "tropical",
+    moundAmp: 9, hillAmp: 1.15, hillStart: 0.78,
+    treeDensity: 1.45, pineShare: 0.14, oakShare: 0.6, treeH: 1.18, treeOff: [26, 145],
+    bushMul: 1.3, rockMul: 0.7, tuftMul: 1.15,
+    skylineMul: 0.85, skylineR: [0.8, 1.2], skylineH: [20, 58], skylineMinDist: 140,
+    hillTreeMul: 1.4, palms: 30,
+    skyTop: "#4382bc", skyHorizon: "#d4eadc", fogDay: "#9ec2bc", hemiGround: "#2e4a32",
+  },
+  lakeside: {
+    ...THEME_BASE, id: "lakeside",
+    moundAmp: 4.5, hillAmp: 0.6, hillStart: 0.95,
+    treeDensity: 0.95, pineShare: 0.28, oakShare: 0.5, treeOff: [26, 120],
+    bushMul: 0.9, rockMul: 0.4,
+    skylineMul: 1.35, skylineR: [0.62, 1.0], skylineH: [28, 80], skylineMinDist: 95,
+    skylineGlow: 1.45, hillTreeMul: 0.45,
+    water: { color: "#226f8c", boats: 14 },
+    floodCount: 30, floodH: 16, floodGlow: 1.2,
+    skyTop: "#4a86bc", skyHorizon: "#d8eaf0", fogDay: "#a6c2d2", hemiGround: "#3a4c3c",
+  },
+  miami: {
+    ...THEME_BASE, ...URBAN, id: "miami",
+    moundAmp: 2.5, hillAmp: 0.35, hillStart: 1.05,
+    treeDensity: 0.4, pineShare: 0.08, oakShare: 0.5, treeOff: [26, 90],
+    bushMul: 0.6, rockMul: 0.2, tuftMul: 0.4,
+    skylineMul: 1.5, skylineR: [0.58, 0.98], skylineH: [34, 92], skylineMinDist: 90,
+    skylinePalette: ["#f2e8e2", "#e2d8dc", "#f8f0e8", "#d2dde2", "#ecdcd2"],
+    skylineGlow: 1.7, hillTreeMul: 0.12,
+    nearBuildings: { stepM: 38, h: [22, 62], palette: ["#f4eae2", "#e6d8da", "#faf2e8", "#d6e0e4"] },
+    water: { color: "#1e7a96", boats: 18 },
+    palms: 52, floodCount: 36, floodH: 17, floodGlow: 1.5,
+    skyTop: "#4486c2", skyHorizon: "#e2ecdc", fogDay: "#aec6c6", hemiGround: "#44503e",
+    kerb: "#1d9a9c",
+  },
+  mountain: {
+    ...THEME_BASE, ...LUSH, id: "mountain",
+    moundAmp: 10, hillAmp: 1.9, hillStart: 0.62,
+    treeDensity: 1.2, pineShare: 0.6, oakShare: 0.25, treeH: 1.15, treeOff: [28, 145],
+    bushMul: 1.0, rockMul: 1.7, tuftMul: 1.0,
+    skylineMul: 0.18, skylineR: [1.2, 1.55], skylineH: [10, 28], skylineMinDist: 240,
+    hillTreeMul: 1.8, hillTreeCols: ["#264a2e", "#2c5231", "#214228", "#355e36"],
+    floodCount: 20, floodH: 14,
+    skyTop: "#4a7fb2", skyHorizon: "#d2e0e4", fogDay: "#9eb6c0", hemiGround: "#304636",
+  },
+  coastal: {
+    ...THEME_BASE, id: "coastal",
+    moundAmp: 5, hillAmp: 0.75, hillStart: 0.9,
+    treeDensity: 0.8, pineShare: 0.4, oakShare: 0.4, treeOff: [28, 125],
+    skylineMul: 0.8, skylineR: [0.8, 1.2], skylineH: [18, 52], skylineMinDist: 140,
+    hillTreeMul: 0.7,
+    water: { color: "#24708e", boats: 10 },
+    palms: 14,
+    skyTop: "#4c88bc", skyHorizon: "#dcebf0", fogDay: "#a8c4d0",
+  },
+  "dry-hills": {
+    ...THEME_BASE, id: "dry-hills",
+    grassBase: "#5f6a38",
+    grassSpeck: ["#6e7a42", "#525e30", "#7d8a4c", "#5f6a38", "#8c9860", "#46522a"],
+    moundAmp: 9, hillAmp: 1.25, hillStart: 0.75,
+    treeDensity: 0.7, pineShare: 0.45, oakShare: 0.3, treeOff: [30, 140],
+    canopy: ["#556e36", "#48622e", "#637c3e", "#708648"],
+    bushMul: 0.9, rockMul: 1.4, hedge: false, tuftMul: 0.7,
+    skylineMul: 0.35, skylineR: [1.05, 1.4], skylineH: [12, 34], skylineMinDist: 200,
+    hillTreeMul: 0.8,
+    skyTop: "#548cba", skyHorizon: "#e6e4c8", fogDay: "#b2c0b2", hemiGround: "#484e34",
+    skirtTint: "#b4ba92",
+  },
+};
+
+/** Theme for a circuit, by outline id first, then name keywords.
+ *  Unknown circuits get one of three generic palettes (hashed from
+ *  the name) so even they do not all match. */
+export function circuitThemeFor(name: string, outlineId?: string): CircuitTheme {
+  const key = `${outlineId ?? ""} ${name}`
+    .toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const has = (...words: string[]) => words.some((w) => key.includes(w));
+  let id: CircuitThemeId;
+  if (has("mc-1929", "monaco")) id = "harbour";
+  else if (has("sg-2008", "marina bay", "singapore")) id = "marina-city";
+  else if (has("us-2023", "las vegas", "vegas")) id = "neon-street";
+  else if (has("be-1925", "spa", "francorchamps", "de-1927", "nurburgring", "de-1932", "hockenheim", "us-1956", "watkins")) id = "forest-hills";
+  else if (has("gb-1948", "silverstone")) id = "airfield";
+  else if (has("jp-1962", "suzuka")) id = "ferris";
+  else if (has("it-1922", "monza")) id = "park";
+  else if (has("ae-2009", "yas marina", "abu dhabi")) id = "desert-marina";
+  else if (has("sa-2021", "jeddah", "corniche")) id = "corniche";
+  else if (has("bh-2002", "bahrain", "qa-2004", "losail", "qatar")) id = "desert";
+  else if (has("nl-1948", "zandvoort")) id = "dunes";
+  else if (has("us-2012", "americas", "austin")) id = "cactus";
+  else if (has("mx-1962", "rodriguez", "mexico")) id = "warm-city";
+  else if (has("br-1940", "interlagos", "carlos pace", "my-1999", "sepang", "br-1977", "jacarepagua", "nelson piquet")) id = "tropical";
+  else if (has("us-2022", "miami")) id = "miami";
+  else if (has("au-1953", "albert park", "ca-1978", "villeneuve", "montreal", "cn-2004", "shanghai")) id = "lakeside";
+  else if (has("az-2016", "baku", "es-2026", "madring", "madrid")) id = "street";
+  else if (has("at-1969", "red bull ring", "it-1914", "mugello", "pt-2008", "algarve", "portimao", "za-1961", "kyalami")) id = "mountain";
+  else if (has("pt-1972", "estoril", "ru-2014", "sochi", "tr-2005", "istanbul")) id = "coastal";
+  else if (has("hu-1986", "hungaroring", "fr-1969", "paul ricard", "es-1991", "catalunya", "barcelona")) id = "dry-hills";
+  else if (has("it-1953", "imola", "enzo e dino")) id = "park";
+  else if (has("us-1909", "indianapolis")) id = "airfield";
+  else if (has("ar-1952", "galvez")) id = "warm-city";
+  else {
+    let h = 0;
+    for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
+    id = (["generic", "generic-dry", "generic-lush"] as CircuitThemeId[])[h % 3] as CircuitThemeId;
+  }
+  return THEMES[id];
+}
+
 export function Drive3D(props: Props) {
   const { geom, carRef, aiRef, ghostRef, lapClockRef } = props;
   const hostRef = useRef<HTMLDivElement>(null);
@@ -1511,21 +2093,34 @@ export function Drive3D(props: Props) {
     const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
     sun.castShadow = quality0 !== "low";
     sun.shadow.mapSize.set(quality0 === "medium" ? 1024 : 2048, quality0 === "medium" ? 1024 : 2048);
-    sun.shadow.radius = 3;
+    sun.shadow.radius = 2.5;
     sun.shadow.bias = -0.0004;
-    sun.shadow.normalBias = 0.03;
-    sun.shadow.camera.left = -90;
-    sun.shadow.camera.right = 90;
-    sun.shadow.camera.top = 90;
-    sun.shadow.camera.bottom = -90;
+    sun.shadow.normalBias = 0.045;
+    sun.shadow.camera.left = -105;
+    sun.shadow.camera.right = 105;
+    sun.shadow.camera.top = 105;
+    sun.shadow.camera.bottom = -105;
     sun.shadow.camera.far = 420;
     scene.add(sun);
     scene.add(sun.target);
+    // Soft sky fill from the opposite side (no shadows) so the
+    // shadow side of cars/buildings keeps readable detail instead
+    // of going flat black; intensity per time of day in applySky.
+    const fill = new THREE.DirectionalLight(0xcfe0f4, 0.3);
+    fill.position.set(-140, 170, -110);
+    scene.add(fill);
     const flood = new THREE.PointLight(0xcfe4ff, 0, 260, 1.4);
     scene.add(flood);
 
-    // Deterministic RNG for scenery
+    // Per-circuit scenery theme + deterministic RNG seeded from the
+    // circuit identity, so layouts differ between circuits as well
+    // as colours/landmarks (the old fixed seed made every lap's
+    // scenery fall in the same relative places).
+    const theme = circuitThemeFor(geom.name, geom.outlineId);
     let seed = 1234567;
+    for (let i = 0; i < geom.name.length; i++) {
+      seed = (seed * 31 + geom.name.charCodeAt(i)) % 2147483648;
+    }
     const rand = () => {
       seed = (seed * 1103515245 + 12345) % 2147483648;
       return seed / 2147483648;
@@ -1631,7 +2226,7 @@ export function Drive3D(props: Props) {
 
     // Procedural textures: grass, asphalt, kerb stripes, runoff gravel
     const grassTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#3a5c31";
+      ctx.fillStyle = theme.grassBase;
       ctx.fillRect(0, 0, s, s);
       // Mow stripes + fine speckle (the old big blotches read as camo).
       for (let i = 0; i < 4; i++) {
@@ -1639,19 +2234,29 @@ export function Drive3D(props: Props) {
         ctx.fillRect((i * s) / 4, 0, s / 4, s);
       }
       for (let i = 0; i < 22000; i++) {
-        ctx.fillStyle = ["#446a39", "#33552d", "#4d753f", "#3a6034", "#557f45", "#2e4f2a"][i % 6] as string;
+        ctx.fillStyle = theme.grassSpeck[i % theme.grassSpeck.length] as string;
         ctx.fillRect(rand() * s, rand() * s, 2, 3);
       }
       // Blade tufts: short strokes break up the flat speckle at speed.
       ctx.lineWidth = 1;
       for (let i = 0; i < 2600; i++) {
-        ctx.strokeStyle = i % 2 ? "rgba(96,140,74,0.5)" : "rgba(38,66,34,0.55)";
+        ctx.strokeStyle = theme.grassBlade[i % 2] as string;
         const x = rand() * s, y = rand() * s;
         ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rand() - 0.5) * 3, y - 3 - rand() * 4); ctx.stroke();
       }
       for (let i = 0; i < 26; i++) { // worn patches
-        ctx.fillStyle = "rgba(122,110,72,0.10)";
+        ctx.fillStyle = theme.grassWorn;
         ctx.beginPath(); ctx.ellipse(rand() * s, rand() * s, 12 + rand() * 30, 6 + rand() * 14, rand() * 3, 0, 7); ctx.fill();
+      }
+      for (let i = 0; i < 900; i++) { // bare-earth speckle
+        ctx.fillStyle = "rgba(112,96,64,0.22)";
+        ctx.fillRect(rand() * s, rand() * s, 3, 2);
+      }
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 700; i++) { // dry straw blades
+        ctx.strokeStyle = "rgba(168,152,92,0.32)";
+        const x = rand() * s, y = rand() * s;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rand() - 0.5) * 4, y - 3 - rand() * 3); ctx.stroke();
       }
       for (let i = 0; i < 130; i++) { // sparse clover flowers
         ctx.fillStyle = i % 3 ? "rgba(240,238,220,0.75)" : "rgba(232,196,84,0.8)";
@@ -1773,7 +2378,7 @@ export function Drive3D(props: Props) {
     });
     const kerbTex = canvasTexture((ctx, s) => {
       for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = i % 2 ? "#e9e5db" : "#c8102e";
+        ctx.fillStyle = i % 2 ? "#e9e5db" : theme.kerb;
         ctx.fillRect((i * s) / 4, 0, s / 4, s);
         // Faded / dirty variation per block.
         ctx.fillStyle = `rgba(${i % 2 ? "90,84,70" : "70,10,16"},${0.05 + rand() * 0.1})`;
@@ -1839,6 +2444,49 @@ export function Drive3D(props: Props) {
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
     const cy = (Math.min(...ys) + Math.max(...ys)) / 2;
     const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    // Theme water (harbour / marina / lake / sea) and the airfield
+    // runway are big flat rectangles searched around the circuit:
+    // the whole rectangle must stay >= 20 m from every centreline
+    // point (the existing building setback), so water/runway can
+    // never lap over the track, runoff or barriers. Terrain is
+    // flattened inside them (below) so mounds do not poke through.
+    interface ThemeRect { cxr: number; cyr: number; ang: number; hw: number; hd: number }
+    const rectSignedDist = (r: ThemeRect, x: number, y: number) => {
+      const ca = Math.cos(r.ang), sa = Math.sin(r.ang);
+      const dx = x - r.cxr, dy = y - r.cyr;
+      const lx = Math.abs(dx * ca + dy * sa) - r.hw;
+      const ly = Math.abs(-dx * sa + dy * ca) - r.hd;
+      return Math.hypot(Math.max(lx, 0), Math.max(ly, 0)) + Math.min(Math.max(lx, ly), 0);
+    };
+    const findThemeRect = (hwF: number, hdF: number, distFs: number[]): ThemeRect | null => {
+      let best: ThemeRect | null = null;
+      let bestClear = -Infinity;
+      for (const distF of distFs) {
+        for (let k = 0; k < 24; k++) {
+          const dir = (k / 24) * Math.PI * 2;
+          const rect: ThemeRect = {
+            cxr: cx + Math.cos(dir) * span * distF,
+            cyr: cy + Math.sin(dir) * span * distF,
+            ang: dir + Math.PI / 2, hw: span * hwF, hd: span * hdF,
+          };
+          let clear = Infinity;
+          for (const pt of pts) {
+            const d = rectSignedDist(rect, pt[0], pt[1]);
+            if (d < clear) clear = d;
+            if (clear < 20) break;
+          }
+          if (clear >= 20) return rect; // nearest placement that clears
+          if (clear > bestClear) { bestClear = clear; best = rect; }
+        }
+      }
+      return bestClear >= 20 ? best : null;
+    };
+    const waterRect = theme.water ? findThemeRect(0.85, 0.42, [0.58, 0.68, 0.8, 0.95, 1.12]) : null;
+    const runwayRect = theme.landmark === "hangars" ? findThemeRect(0.62, 0.045, [0.72, 0.88, 1.05]) : null;
+    const inWater = (x: number, y: number, pad = 0) =>
+      waterRect !== null && rectSignedDist(waterRect, x, y) < pad;
+    const inRunway = (x: number, y: number, pad = 0) =>
+      runwayRect !== null && rectSignedDist(runwayRect, x, y) < pad;
     // Surrounding terrain: flat (and vertex-colour calm) anywhere near
     // the circuit so no scenery floats or sinks, gentle mounds beyond
     // ~65 m, and a hazed hill ring at the horizon. Vertex colours
@@ -1852,10 +2500,21 @@ export function Drive3D(props: Props) {
       + 0.22 * Math.sin(x * 0.021 + y * 0.017) * Math.cos(y * 0.019 - x * 0.013);
     const terrainH = (wx: number, wy: number, distTrack: number) => {
       const r = Math.hypot(wx - cx, wy - cy);
-      const mounds = Math.pow(Math.max(0, terrainNoise(wx, wy)), 1.5) * 6.5 * smooth01(65, 260, distTrack);
-      const hills = smooth01(span * 0.8, span * 1.3, r)
-        * (24 + terrainNoise(wx * 0.6 + 900, wy * 0.6) * 52) * smooth01(90, 280, distTrack);
-      return mounds + hills;
+      const mounds = Math.pow(Math.max(0, terrainNoise(wx, wy)), 1.5) * theme.moundAmp * smooth01(65, 260, distTrack);
+      const hills = smooth01(span * theme.hillStart, span * (theme.hillStart + 0.5), r)
+        * (24 + terrainNoise(wx * 0.6 + 900, wy * 0.6) * 52) * theme.hillAmp * smooth01(90, 280, distTrack);
+      let h = mounds + hills;
+      // Flatten inside theme water (seabed below the water plane,
+      // rising to a shoreline at the edge) and under the runway.
+      if (waterRect) {
+        const sd = rectSignedDist(waterRect, wx, wy);
+        if (sd < 30) h = Math.min(h, -0.8 + smooth01(-18, 14, sd) * 2.2);
+      }
+      if (runwayRect) {
+        const sd = rectSignedDist(runwayRect, wx, wy);
+        if (sd < 26) h = Math.min(h, -0.25 + smooth01(-4, 24, sd) * 2.4);
+      }
+      return h;
     };
     const distToTrack = (wx: number, wy: number) => {
       let best = Infinity;
@@ -1866,16 +2525,20 @@ export function Drive3D(props: Props) {
       }
       return Math.sqrt(best);
     };
-    const groundSeg = quality0 === "low" ? 56 : 104;
+    const groundSeg = quality0 === "low" ? 72 : 128;
     const groundGeo = new THREE.PlaneGeometry(span * 2.6, span * 2.6, groundSeg, groundSeg);
     groundGeo.rotateX(-Math.PI / 2);
     {
       const pos = groundGeo.attributes.position as THREE.BufferAttribute;
       const colours = new Float32Array(pos.count * 3);
-      const cDark = new THREE.Color(0.74, 0.86, 0.7);
-      const cLight = new THREE.Color(1.06, 1.04, 0.9);
-      const cDry = new THREE.Color(1.14, 1.02, 0.72);
-      const cHill = new THREE.Color(0.58, 0.76, 0.72);
+      const gc = theme.ground;
+      const cDark = new THREE.Color(...gc.dark);
+      const cLight = new THREE.Color(...gc.light);
+      const cDry = new THREE.Color(...gc.dry);
+      const cHill = new THREE.Color(...gc.hill);
+      const cMeadow = new THREE.Color(...gc.meadow);
+      const cRock = new THREE.Color(...gc.rock);
+      const cDip = new THREE.Color(...gc.dip);
       const tmpC = new THREE.Color();
       for (let i = 0; i < pos.count; i++) {
         const wx = cx + pos.getX(i);
@@ -1886,9 +2549,15 @@ export function Drive3D(props: Props) {
         const patch = terrainNoise(wx * 1.7 + 400, wy * 1.7);
         tmpC.copy(cDark).lerp(cLight, Math.min(1, Math.max(0, patch)));
         if (patch > 0.78) tmpC.lerp(cDry, (patch - 0.78) * 2.2);
+        // Large meadow fields + damp dips at a second noise scale,
+        // so the ground is not one repeating green.
+        const field = terrainNoise(wx * 0.32 - 700, wy * 0.32 + 250);
+        if (field > 0.72) tmpC.lerp(cMeadow, Math.min(0.55, (field - 0.72) * 1.8));
+        if (field < 0.3 && h < 1.5) tmpC.lerp(cDip, (0.3 - field) * 1.1);
         if (h > 4) tmpC.lerp(cHill, Math.min(0.75, (h - 4) / 46));
+        if (h > 26) tmpC.lerp(cRock, Math.min(0.5, (h - 26) / 60));
         // Infield/apron grass nearest the circuit stays rich and even.
-        if (d < 48) tmpC.lerp(new THREE.Color(0.94, 1.0, 0.88), 0.55);
+        if (d < 48) tmpC.lerp(new THREE.Color(...gc.apron), 0.55);
         colours.set([tmpC.r, tmpC.g, tmpC.b], i * 3);
       }
       groundGeo.setAttribute("color", new THREE.BufferAttribute(colours, 3));
@@ -1896,7 +2565,10 @@ export function Drive3D(props: Props) {
     }
     const ground = new THREE.Mesh(
       groundGeo,
-      new THREE.MeshStandardMaterial({ map: grassTex, roughness: 1, vertexColors: true }),
+      new THREE.MeshStandardMaterial({
+        map: grassTex, bumpMap: grassTex, bumpScale: 0.18,
+        roughness: 1, vertexColors: true,
+      }),
     );
     ground.position.set(cx, -0.08, cy);
     ground.receiveShadow = true;
@@ -1904,7 +2576,7 @@ export function Drive3D(props: Props) {
     // Distant tree line silhouetted on the hill ring (instanced cones,
     // fog does the aerial perspective). Kept >120 m from the lap.
     {
-      const hillTreeCount = quality0 === "low" ? 90 : 230;
+      const hillTreeCount = Math.round((quality0 === "low" ? 120 : 300) * theme.hillTreeMul);
       const hillTrees = new THREE.InstancedMesh(
         new THREE.ConeGeometry(1, 1, 7),
         new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 }),
@@ -1918,18 +2590,70 @@ export function Drive3D(props: Props) {
         const wx = cx + Math.cos(ang) * r;
         const wy = cy + Math.sin(ang) * r;
         const d = distToTrack(wx, wy);
-        if (d < 120) continue;
-        const h = 17 + rand() * 19;
+        if (d < 120 || inWater(wx, wy, 12) || inRunway(wx, wy, 12)) continue;
+        const h = (17 + rand() * 19) * theme.treeH;
         hd.position.set(wx, terrainH(wx, wy, d) - 0.5 + h / 2, wy);
         hd.scale.set(6 + rand() * 7, h, 6 + rand() * 7);
         hd.rotation.set(0, rand() * Math.PI, 0);
         hd.updateMatrix();
         hillTrees.setMatrixAt(placedHill, hd.matrix);
-        hillTrees.setColorAt(placedHill, new THREE.Color(["#2c5231", "#355e36", "#274a30", "#3f6b3a"][placedHill % 4] as string));
+        hillTrees.setColorAt(placedHill, new THREE.Color(theme.hillTreeCols[placedHill % theme.hillTreeCols.length] as string));
         placedHill++;
       }
       hillTrees.count = placedHill;
       scene.add(hillTrees);
+    }
+    // Distant skyline: instanced city blocks on the horizon so the
+    // circuit sits in a place, not an empty field. Kept >= 150 m
+    // from every centreline point and hazed by fog; windows glow
+    // after dark (emissive driven in applySky). One draw call.
+    const skylineTex = canvasTexture((ctx, s) => {
+      ctx.fillStyle = "#77808e";
+      ctx.fillRect(0, 0, s, s);
+      const shade = ctx.createLinearGradient(0, 0, s, 0);
+      shade.addColorStop(0, "rgba(30,36,48,0.35)");
+      shade.addColorStop(0.5, "rgba(255,255,255,0.10)");
+      shade.addColorStop(1, "rgba(30,36,48,0.28)");
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, s, s);
+      for (let r = 0; r < 14; r++) {
+        for (let c = 0; c < 8; c++) {
+          const lit = rand() > 0.62;
+          ctx.fillStyle = lit ? "#ffd98a" : ["#2c3646", "#39465a", "#232c3c"][Math.floor(rand() * 3)] as string;
+          ctx.fillRect(10 + c * 30, 10 + r * 17, 19, 11);
+        }
+      }
+      ctx.fillStyle = "rgba(24,28,38,0.55)";
+      ctx.fillRect(0, 0, s, 7); // roofline
+    });
+    const skylineMat = new THREE.MeshStandardMaterial({
+      map: skylineTex, roughness: 0.92,
+      emissive: new THREE.Color("#ffd98a"), emissiveMap: skylineTex, emissiveIntensity: 0.04,
+    });
+    {
+      const skyCount = Math.round((quality0 === "low" ? 70 : 120) * theme.skylineMul);
+      const skyline = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), skylineMat, skyCount);
+      const sd = new THREE.Object3D();
+      const skyPalette = theme.skylinePalette;
+      let placedSky = 0;
+      for (let attempt = 0; attempt < skyCount * 6 && placedSky < skyCount; attempt++) {
+        const ang = rand() * Math.PI * 2;
+        const r = span * (theme.skylineR[0] + rand() * (theme.skylineR[1] - theme.skylineR[0]));
+        const wx = cx + Math.cos(ang) * r;
+        const wy = cy + Math.sin(ang) * r;
+        const d = distToTrack(wx, wy);
+        if (d < theme.skylineMinDist || inWater(wx, wy, 20) || inRunway(wx, wy, 20)) continue;
+        const h = theme.skylineH[0] + rand() * (theme.skylineH[1] - theme.skylineH[0]);
+        sd.position.set(wx, terrainH(wx, wy, d) + h / 2 - 2, wy);
+        sd.scale.set(18 + rand() * 26, h, 18 + rand() * 26);
+        sd.rotation.set(0, rand() * Math.PI, 0);
+        sd.updateMatrix();
+        skyline.setMatrixAt(placedSky, sd.matrix);
+        skyline.setColorAt(placedSky, new THREE.Color(skyPalette[placedSky % skyPalette.length] as string));
+        placedSky++;
+      }
+      skyline.count = placedSky;
+      scene.add(skyline);
     }
     // Gradient sky dome + procedural cloud sprites (applySky recolours).
     const skyUniforms = {
@@ -1974,7 +2698,7 @@ export function Drive3D(props: Props) {
       new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.6, depthWrite: false, fog: false }),
       new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.42, depthWrite: false, fog: false }),
     ];
-    const cloudCount = quality0 === "low" ? 22 : 44;
+    const cloudCount = quality0 === "low" ? 28 : 56;
     for (let i = 0; i < cloudCount; i++) {
       const near = i % 3 === 0;
       const cloud = new THREE.Sprite(cloudMats[near ? 1 : 0]);
@@ -2011,22 +2735,22 @@ export function Drive3D(props: Props) {
     skirtTex.needsUpdate = true;
     const skirt = new THREE.Mesh(
       skirtGeometry(pts, heights, 12.5),
-      new THREE.MeshStandardMaterial({ map: skirtTex, color: "#b9c4ae", roughness: 1, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ map: skirtTex, color: theme.skirtTint, roughness: 1, side: THREE.DoubleSide }),
     );
     skirt.receiveShadow = true;
     scene.add(skirt);
     // Runoff (gravel) -> kerbs -> asphalt -> edge lines, all following
     // the estimated elevation profile.
-    const runoff = new THREE.Mesh(ribbonGeometry(pts, 13.6, -0.03, 0, 0.11, heights), new THREE.MeshStandardMaterial({ map: gravelTex, roughness: 1 }));
+    const runoff = new THREE.Mesh(ribbonGeometry(pts, 13.6, -0.03, 0, 0.11, heights), new THREE.MeshStandardMaterial({ map: gravelTex, bumpMap: gravelTex, bumpScale: 0.25, roughness: 1, color: theme.runoffTint }));
     runoff.receiveShadow = true;
     scene.add(runoff);
-    const painted = new THREE.Mesh(ribbonGeometry(pts, 11.1, -0.005, 0, 0.07, heights), new THREE.MeshStandardMaterial({ map: paintedRunoffTex, roughness: 0.94 }));
+    const painted = new THREE.Mesh(ribbonGeometry(pts, 11.1, -0.005, 0, 0.07, heights), new THREE.MeshStandardMaterial({ map: paintedRunoffTex, bumpMap: paintedRunoffTex, bumpScale: 0.06, roughness: 0.94, color: theme.paintedTint }));
     painted.receiveShadow = true;
     scene.add(painted);
-    const kerb = new THREE.Mesh(ribbonGeometry(pts, 8.55, 0.012, 0, 0.22, heights), new THREE.MeshStandardMaterial({ map: kerbTex, roughness: 0.85 }));
+    const kerb = new THREE.Mesh(ribbonGeometry(pts, 8.55, 0.012, 0, 0.22, heights), new THREE.MeshStandardMaterial({ map: kerbTex, bumpMap: kerbTex, bumpScale: 0.08, roughness: 0.85 }));
     kerb.receiveShadow = true;
     scene.add(kerb);
-    const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.96, metalness: 0.02 });
+    const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, bumpMap: asphaltTex, bumpScale: 0.12, roughness: 0.96, metalness: 0.02 });
     const asphalt = new THREE.Mesh(ribbonGeometry(pts, 7.5, 0.03, 0, 0.09, heights), asphaltMat);
     asphalt.receiveShadow = true;
     scene.add(asphalt);
@@ -2056,6 +2780,49 @@ export function Drive3D(props: Props) {
       );
       line.receiveShadow = true;
       scene.add(line);
+    }
+    // Surface blending strips: speckled alpha ribbons that feather
+    // the hard painted->gravel and gravel->grass joins, plus a
+    // rubber-marble/dust strip where the asphalt meets the kerb.
+    // All follow the elevation profile and sit between the existing
+    // surface layers, so nothing intrudes on the racing surface.
+    const speckleTex = (cols: string[], count: number) => canvasTexture((ctx, s) => {
+      ctx.clearRect(0, 0, s, s);
+      for (let i = 0; i < count; i++) {
+        const x = rand() * s, y = rand() * s;
+        const fade = Math.max(0, 1 - Math.abs(y / s - 0.5) * 2);
+        ctx.globalAlpha = fade * (0.35 + rand() * 0.6);
+        ctx.fillStyle = cols[i % cols.length] as string;
+        const r = 2 + rand() * 4;
+        ctx.fillRect(x, y, r, r * 0.75);
+      }
+      ctx.globalAlpha = 1;
+    });
+    const blendTex = speckleTex(["#8a7a5c", "#97855f", "#6d5f45", "#5d7a44", "#7a6c4e"], 9000);
+    const marbleTex = speckleTex(["#101014", "#1c1c22", "#2a2a30", "#8a7c62"], 7000);
+    const blendMat = new THREE.MeshStandardMaterial({
+      map: blendTex, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, roughness: 1,
+    });
+    const blendMatSoft = blendMat.clone();
+    blendMatSoft.opacity = 0.6;
+    const marbleMat = new THREE.MeshStandardMaterial({
+      map: marbleTex, transparent: true, opacity: 0.85, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, roughness: 1,
+    });
+    for (const side of [-1, 1]) {
+      const outer = new THREE.Mesh(ribbonGeometry(pts, 1.15, 0.005, side * 13.35, 0.11, heights), blendMat);
+      outer.renderOrder = 1;
+      outer.receiveShadow = true;
+      scene.add(outer);
+      const inner = new THREE.Mesh(ribbonGeometry(pts, 0.85, 0.008, side * 11.75, 0.09, heights), blendMatSoft);
+      inner.renderOrder = 1;
+      inner.receiveShadow = true;
+      scene.add(inner);
+      const marbles = new THREE.Mesh(ribbonGeometry(pts, 0.34, 0.052, side * 7.92, 0.14, heights), marbleMat);
+      marbles.renderOrder = 1;
+      marbles.receiveShadow = true;
+      scene.add(marbles);
     }
     // Armco barrier walls both sides (pit side open at the start
     // straight) with a red/white top band texture.
@@ -2169,7 +2936,7 @@ export function Drive3D(props: Props) {
         new THREE.MeshStandardMaterial({ map: hoardTex, roughness: 0.62 }),
         Math.max(1, hoardPlaces.length),
       );
-      const hoardPalette = ["#ffffff", "#e8b4b0", "#a9c6e8", "#f2d492", "#a8d8c8", "#d8d5cc", "#f0c8a0", "#b8c4e0"];
+      const hoardPalette = theme.hoardPalette;
       hoardPlaces.forEach((pl, i) => {
         const base = Math.max(groundYAt(pl.idx, 15.15), elevAtIdx(pl.idx) - 0.55);
         hd2.position.set(pl.x, base + 0.6, pl.y);
@@ -2180,6 +2947,7 @@ export function Drive3D(props: Props) {
         hoardings.setColorAt(i, new THREE.Color(hoardPalette[(i + (pl.side > 0 ? 3 : 0)) % hoardPalette.length] as string));
       });
       hoardings.count = hoardPlaces.length;
+      hoardings.castShadow = quality0 !== "low";
       hoardings.receiveShadow = true;
       scene.add(hoardings);
       const fencePosts = new THREE.InstancedMesh(
@@ -2196,6 +2964,7 @@ export function Drive3D(props: Props) {
         fencePosts.setMatrixAt(i, hd2.matrix);
       });
       fencePosts.count = postPlaces.length;
+      fencePosts.castShadow = quality0 !== "low";
       scene.add(fencePosts);
     }
     // Racing-line assist (vertex-coloured by braking zone). Two meshes:
@@ -2760,29 +3529,651 @@ export function Drive3D(props: Props) {
     standAt(Math.floor(n * 0.55), -1, 42);
     standAt(Math.floor(n * 0.8), 1, 42);
 
+    // Service blocks (race control / media / hospitality / paddock
+    // club): low glass-fronted buildings around the lap, searched
+    // outward until the whole footprint clears every part of the
+    // circuit by >= 20 m and stays out of the grandstands.
+    const svcGlassTex = glassTex.clone();
+    svcGlassTex.repeat.set(3, 1);
+    svcGlassTex.needsUpdate = true;
+    const svcWindowMat = new THREE.MeshStandardMaterial({
+      map: svcGlassTex, roughness: 0.28, metalness: 0.35,
+      emissive: new THREE.Color("#ffd98a"), emissiveMap: svcGlassTex, emissiveIntensity: 0.15,
+    });
+    {
+      const svcRoofMat = new THREE.MeshStandardMaterial({ color: "#454a55", roughness: 0.6, metalness: 0.25 });
+      const svcAcMat = new THREE.MeshStandardMaterial({ color: "#6a707c", roughness: 0.6, metalness: 0.35 });
+      const svcCanopyMat = new THREE.MeshStandardMaterial({ color: "#22242c", roughness: 0.55 });
+      const svcSpots: [number, number, string][] = [
+        [0.13, -1, "RACE CONTROL"], [0.38, 1, "MEDIA CENTRE"],
+        [0.63, -1, "HOSPITALITY"], [0.88, 1, "PADDOCK CLUB"],
+      ];
+      for (const [frac, side0, label] of svcSpots) {
+        const idx = Math.floor(frac * n) % n;
+        let done = false;
+        for (const side of [side0, -side0]) {
+          if (done) break;
+          if (side < 0 && (idx < n * 0.1 || idx > n * 0.9)) continue; // pit strip
+          for (const offAbs of [36, 42, 48, 55]) {
+            const off = side * offAbs;
+            const [bx, by] = offsetPoint(idx, off);
+            if (!footprintClear(idx, off, 12.5, -6, 6, 20)) continue;
+            if (!standSpots.every(([sx, sy, r]) => Math.hypot(sx - bx, sy - by) > r + 14)) continue;
+            const grp = new THREE.Group();
+            // Local -z faces the track (same convention as stands).
+            const main = new THREE.Mesh(
+              new THREE.BoxGeometry(24, 7.5, 11),
+              [buildingMat, buildingMat, svcRoofMat, buildingMat, buildingMat, svcWindowMat],
+            );
+            main.position.y = 3.75;
+            main.castShadow = true;
+            main.receiveShadow = true;
+            grp.add(main);
+            const roofSlab2 = new THREE.Mesh(new THREE.BoxGeometry(25, 0.35, 12), svcRoofMat);
+            roofSlab2.position.y = 7.68;
+            roofSlab2.castShadow = true;
+            grp.add(roofSlab2);
+            for (const ax of [-7, 0.5, 7.5]) {
+              const ac = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.1, 2.4), svcAcMat);
+              ac.position.set(ax, 8.4, 1.5 - Math.abs(ax) * 0.12);
+              ac.castShadow = true;
+              grp.add(ac);
+            }
+            const canopy = new THREE.Mesh(new THREE.BoxGeometry(9, 0.25, 2.4), svcCanopyMat);
+            canopy.position.set(0, 2.7, -6.6);
+            canopy.castShadow = true;
+            grp.add(canopy);
+            const sign = textPanel(label, "#101014", "#f2f0ea", 11, 1.15);
+            sign.rotation.y = Math.PI;
+            sign.position.set(0, 6.45, -5.62);
+            grp.add(sign);
+            grp.position.set(bx, groundYAt(idx, offAbs), by);
+            grp.rotation.y = -headingAt(idx) + (off > 0 ? 0 : Math.PI);
+            scene.add(grp);
+            done = true;
+            break;
+          }
+        }
+      }
+    }
+
+    // ---- Per-circuit theme scenery: water + boats, dense street
+    // buildings, landmark (ferris wheel / hangars+runway / old
+    // banking / dunes), palms, cactus. Every placement reuses the
+    // existing clearance rules: buildings footprint-checked >= 20 m
+    // from every centreline point, trees/plants >= 20.5 m, landmark
+    // rims/edges >= ~28 m, water/runway rectangles >= 20 m (searched
+    // above). Counts scale with quality; instancing keeps draw calls
+    // flat on phones.
+    const qScale = quality0 === "low" ? 0.45 : quality0 === "medium" ? 0.75 : 1;
+    const tdummy = new THREE.Object3D();
+    const themeAnim: {
+      ferrisWheel: THREE.Group | null; ferrisR: number; ferrisHubY: number;
+      cabins: { m: THREE.Mesh; ph: number }[];
+      boats: THREE.Group | null; waterTex: THREE.CanvasTexture | null;
+    } = { ferrisWheel: null, ferrisR: 0, ferrisHubY: 0, cabins: [], boats: null, waterTex: null };
+    let waterMat: THREE.MeshStandardMaterial | null = null;
+    const clearOfStandsPad = (x: number, y: number, pad: number) =>
+      standSpots.every(([sx, sy, r]) => Math.hypot(sx - x, sy - y) > r + pad);
+    const nearPitStripT = (idx: number, side: number) =>
+      side < 0 && (idx < n * 0.1 || idx > n * 0.9);
+    const tubeBetween = (
+      a: [number, number, number], b: [number, number, number],
+      r: number, m: THREE.Material, parent: THREE.Object3D,
+    ) => {
+      const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b);
+      const dir = vb.clone().sub(va);
+      const mesh = new THREE.Mesh(unitCyl, m);
+      mesh.scale.set(r * 2, dir.length(), r * 2);
+      mesh.position.copy(va).add(vb).multiplyScalar(0.5);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+      mesh.castShadow = quality0 !== "low";
+      parent.add(mesh);
+      return mesh;
+    };
+    // Search lap fractions / sides / offsets for a landmark centre
+    // whose whole footprint (radius clearR) stays >= 20 m clear.
+    const findSpot = (fracs: number[], offs: number[], clearR: number) => {
+      for (const frac of fracs) {
+        const idx = Math.floor(frac * n) % n;
+        for (const side of [1, -1]) {
+          if (nearPitStripT(idx, side)) continue;
+          for (const offAbs of offs) {
+            const [x, y] = offsetPoint(idx, side * offAbs);
+            if (minTrackDist(x, y, clearR + 21) < clearR + 20) continue;
+            if (inWater(x, y, clearR) || inRunway(x, y, clearR)) continue;
+            if (!clearOfStandsPad(x, y, clearR)) continue;
+            return { idx, x, y, side, offAbs };
+          }
+        }
+      }
+      return null;
+    };
+    const baseYAt = (idx: number, offAbs: number, x: number, y: number) =>
+      Math.max(groundYAt(idx, offAbs), terrainH(x, y, offAbs)) - 0.15;
+
+    // Water plane + quay + boats (harbour / marina / lake / sea).
+    if (theme.water && waterRect) {
+      const wr = waterRect;
+      const waveTex = canvasTexture((ctx, s) => {
+        ctx.fillStyle = "#cfe2e8";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 240; i++) {
+          ctx.strokeStyle = i % 3 ? "rgba(255,255,255,0.35)" : "rgba(90,140,160,0.4)";
+          ctx.lineWidth = 2;
+          const x = rand() * s, y = rand() * s, len = 14 + rand() * 42;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.quadraticCurveTo(x + len / 2, y - 3 - rand() * 4, x + len, y);
+          ctx.stroke();
+        }
+      }, 1, 256);
+      waveTex.repeat.set(Math.max(4, wr.hw / 16), Math.max(3, wr.hd / 16));
+      themeAnim.waterTex = waveTex;
+      waterMat = new THREE.MeshStandardMaterial({
+        map: waveTex, color: theme.water.color, roughness: 0.16, metalness: 0.08,
+        transparent: true, opacity: 0.94,
+        emissive: new THREE.Color(theme.water.color), emissiveIntensity: 0.06,
+      });
+      const water = new THREE.Mesh(new THREE.PlaneGeometry(wr.hw * 2, wr.hd * 2), waterMat);
+      water.rotation.set(-Math.PI / 2, 0, 0);
+      // PlaneGeometry rotated flat: local x -> world x, local y -> world -z;
+      // wrap in a group yawed by -ang to match the searched rectangle.
+      const waterGrp = new THREE.Group();
+      waterGrp.add(water);
+      waterGrp.position.set(wr.cxr, 0.1, wr.cyr);
+      waterGrp.rotation.y = -wr.ang;
+      water.receiveShadow = true;
+      scene.add(waterGrp);
+      // Quay along the near edge (local +z side faces the circuit:
+      // rect local +y axis points back toward the centroid, which is
+      // world -z after the flat rotation... verified by construction:
+      // ang = dir + 90deg, so local +z in the group maps to the
+      // direction from water centre toward the circuit).
+      const quayMat = new THREE.MeshStandardMaterial({ color: "#9a968c", roughness: 0.95 });
+      const quay = new THREE.Mesh(new THREE.BoxGeometry(wr.hw * 2, 1.1, 5), quayMat);
+      quay.position.set(0, 0.35, wr.hd - 2.5);
+      quay.receiveShadow = true;
+      waterGrp.add(quay);
+      const quayEdge = new THREE.Mesh(
+        new THREE.BoxGeometry(wr.hw * 2, 0.24, 0.7),
+        new THREE.MeshStandardMaterial({ color: "#e8e4da", roughness: 0.8 }),
+      );
+      quayEdge.position.set(0, 0.95, wr.hd - 0.4);
+      waterGrp.add(quayEdge);
+      // Boats: instanced hull + cabin + mast + sail, moored in rows
+      // near the quay plus a few anchored out. All inside the water
+      // rectangle, so the >= 20 m track clearance already holds.
+      const boatCount = Math.round(theme.water.boats * qScale);
+      if (boatCount > 0) {
+        const boats = new THREE.Group();
+        const hulls = new THREE.InstancedMesh(unitBox, new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.55 }), boatCount);
+        const cabins = new THREE.InstancedMesh(unitBox, new THREE.MeshStandardMaterial({ color: "#f2f0ea", roughness: 0.6 }), boatCount);
+        const masts = new THREE.InstancedMesh(unitCyl, new THREE.MeshStandardMaterial({ color: "#6a707c", roughness: 0.5, metalness: 0.4 }), boatCount);
+        const sailGeo = new THREE.PlaneGeometry(1, 1);
+        sailGeo.translate(0.5, 0.5, 0);
+        const sails = new THREE.InstancedMesh(
+          sailGeo,
+          new THREE.MeshStandardMaterial({ color: "#f6f2e8", roughness: 0.85, side: THREE.DoubleSide }),
+          boatCount,
+        );
+        const hullCols = ["#f2f0ea", "#2a5a8c", "#c0392f", "#e8e4da", "#1d4e79", "#d8d5cc", "#27a79c"];
+        const ca = Math.cos(wr.ang), sa = Math.sin(wr.ang);
+        for (let i = 0; i < boatCount; i++) {
+          const moored = i < boatCount * 0.7;
+          const lx = (rand() * 2 - 1) * wr.hw * 0.92;
+          const ly = moored ? wr.hd - 9 - rand() * 16 : (rand() * 2 - 1) * wr.hd * 0.72;
+          const wx = wr.cxr + lx * ca - ly * sa;
+          const wy = wr.cyr + lx * sa + ly * ca;
+          const len = 6.5 + rand() * 8;
+          const rotY = moored ? -wr.ang + (rand() - 0.5) * 0.25 : rand() * Math.PI * 2;
+          tdummy.position.set(wx, 0.55, wy);
+          tdummy.rotation.set(0, rotY, 0);
+          tdummy.scale.set(len, 1.15, 2.4 + rand() * 0.9);
+          tdummy.updateMatrix();
+          hulls.setMatrixAt(i, tdummy.matrix);
+          hulls.setColorAt(i, new THREE.Color(hullCols[i % hullCols.length] as string));
+          tdummy.position.y = 1.45;
+          tdummy.scale.set(len * 0.42, 0.95, 1.9);
+          tdummy.updateMatrix();
+          cabins.setMatrixAt(i, tdummy.matrix);
+          const mastH = 6 + rand() * 5;
+          tdummy.position.y = 1 + mastH / 2;
+          tdummy.scale.set(0.16, mastH, 0.16);
+          tdummy.updateMatrix();
+          masts.setMatrixAt(i, tdummy.matrix);
+          tdummy.position.y = 1.2;
+          tdummy.scale.set(len * 0.34, mastH * 0.82, 1);
+          tdummy.updateMatrix();
+          sails.setMatrixAt(i, tdummy.matrix);
+        }
+        boats.add(hulls, cabins, masts, sails);
+        scene.add(boats);
+        themeAnim.boats = boats;
+      }
+    }
+
+    // Dense trackside buildings (street / harbour / city themes):
+    // one instanced draw, footprint-checked >= 20 m like the
+    // existing service blocks, out of stands, pit strip and water.
+    if (theme.nearBuildings) {
+      const nb = theme.nearBuildings;
+      const stepM = nb.stepM / qScale;
+      const step = Math.max(2, Math.round((stepM / geom.total) * n));
+      const places: { x: number; y: number; base: number; rotY: number; w: number; h: number; d: number }[] = [];
+      for (let idx = 0; idx < n; idx += step) {
+        for (const side of [-1, 1]) {
+          if (nearPitStripT(idx, side) || rand() > 0.82) continue;
+          const w = 15 + rand() * 15;
+          const d = 13 + rand() * 12;
+          const h = nb.h[0] + rand() * (nb.h[1] - nb.h[0]);
+          for (const offAbs of [27, 34, 43, 54]) {
+            const off = side * offAbs;
+            const [x, y] = offsetPoint(idx, off);
+            if (!footprintClear(idx, off, w / 2, -d / 2, d / 2, 20)) continue;
+            if (inWater(x, y, Math.max(w, d) / 2) || inRunway(x, y, Math.max(w, d) / 2)) continue;
+            if (!clearOfStandsPad(x, y, Math.max(w, d) / 2)) continue;
+            places.push({
+              x, y, base: baseYAt(idx, offAbs, x, y),
+              rotY: -headingAt(idx) + (rand() - 0.5) * 0.12, w, h, d,
+            });
+            break;
+          }
+        }
+      }
+      if (places.length > 0) {
+        const blocks = new THREE.InstancedMesh(unitBox, skylineMat, places.length);
+        const roofs = new THREE.InstancedMesh(
+          unitBox,
+          new THREE.MeshStandardMaterial({ color: "#7a766c", roughness: 0.9 }),
+          places.length,
+        );
+        places.forEach((pl, i) => {
+          tdummy.position.set(pl.x, pl.base + pl.h / 2, pl.y);
+          tdummy.rotation.set(0, pl.rotY, 0);
+          tdummy.scale.set(pl.w, pl.h, pl.d);
+          tdummy.updateMatrix();
+          blocks.setMatrixAt(i, tdummy.matrix);
+          blocks.setColorAt(i, new THREE.Color(nb.palette[i % nb.palette.length] as string));
+          tdummy.position.y = pl.base + pl.h + 0.5;
+          tdummy.scale.set(pl.w * 0.82, 1, pl.d * 0.82);
+          tdummy.updateMatrix();
+          roofs.setMatrixAt(i, tdummy.matrix);
+        });
+        blocks.castShadow = quality0 !== "low";
+        blocks.receiveShadow = true;
+        scene.add(blocks, roofs);
+      }
+    }
+
+    // Landmarks.
+    if (theme.landmark === "ferris") {
+      const spot = findSpot([0.2, 0.42, 0.64, 0.84, 0.08], [72, 88, 104, 62], 34)
+        ?? findSpot([0.3, 0.55, 0.78], [58, 70], 26);
+      if (spot) {
+        const R = spot.offAbs >= 70 ? 25 : 19;
+        const hubY = R + 4.5;
+        const grp = new THREE.Group();
+        const steel = new THREE.MeshStandardMaterial({ color: "#d8dde4", roughness: 0.4, metalness: 0.55 });
+        const accent = new THREE.MeshStandardMaterial({ color: "#c8102e", roughness: 0.5 });
+        // A-frame legs + cross braces + base platform + booth.
+        for (const sz of [-3.2, 3.2]) {
+          tubeBetween([-R * 0.58, 0, sz], [0, hubY, 0], 0.42, steel, grp);
+          tubeBetween([R * 0.58, 0, sz], [0, hubY, 0], 0.42, steel, grp);
+          tubeBetween([-R * 0.4, hubY * 0.42, sz], [R * 0.4, hubY * 0.42, sz], 0.18, steel, grp);
+        }
+        const platform = new THREE.Mesh(new THREE.BoxGeometry(R * 1.5, 0.7, 11), new THREE.MeshStandardMaterial({ color: "#8f8c82", roughness: 0.95 }));
+        platform.position.y = 0.35;
+        platform.receiveShadow = true;
+        grp.add(platform);
+        const booth = new THREE.Mesh(new THREE.BoxGeometry(5, 3, 4), accent);
+        booth.position.set(R * 0.62, 1.5, 5.5);
+        booth.castShadow = quality0 !== "low";
+        grp.add(booth);
+        // Rotating wheel: rim + inner rim + spokes + hub (cabins are
+        // positioned per-frame so they stay upright while orbiting).
+        const wheel = new THREE.Group();
+        wheel.position.y = hubY;
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(R, 0.34, 8, 48), steel);
+        rim.castShadow = quality0 !== "low";
+        wheel.add(rim);
+        const rim2 = new THREE.Mesh(new THREE.TorusGeometry(R * 0.7, 0.2, 8, 40), steel);
+        wheel.add(rim2);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          tubeBetween([0, 0, 0], [Math.cos(a) * R, Math.sin(a) * R, 0], 0.13, steel, wheel);
+        }
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 7.6, 14), accent);
+        hub.rotation.x = Math.PI / 2;
+        wheel.add(hub);
+        grp.add(wheel);
+        const cabinCols = ["#c8102e", "#3671c6", "#ffd12e", "#27a79c", "#f47600", "#f2f0ea", "#ff87bc", "#64c4ff"];
+        const cabinCount = quality0 === "low" ? 10 : 16;
+        for (let i = 0; i < cabinCount; i++) {
+          const cabin = new THREE.Mesh(
+            new THREE.BoxGeometry(3.1, 2.7, 3.1),
+            new THREE.MeshStandardMaterial({
+              color: cabinCols[i % cabinCols.length], roughness: 0.5,
+              emissive: new THREE.Color("#ffd98a"), emissiveIntensity: 0.12,
+            }),
+          );
+          cabin.castShadow = quality0 !== "low";
+          grp.add(cabin);
+          themeAnim.cabins.push({ m: cabin, ph: (i / cabinCount) * Math.PI * 2 });
+        }
+        grp.position.set(spot.x, baseYAt(spot.idx, spot.offAbs, spot.x, spot.y), spot.y);
+        // Wheel face toward the track (axle along the track normal).
+        grp.rotation.y = spot.side > 0 ? -headingAt(spot.idx) : Math.PI - headingAt(spot.idx);
+        scene.add(grp);
+        themeAnim.ferrisWheel = wheel;
+        themeAnim.ferrisR = R;
+        themeAnim.ferrisHubY = hubY;
+      }
+    } else if (theme.landmark === "hangars") {
+      // Runway strip (rectangle searched >= 20 m clear above).
+      if (runwayRect) {
+        const rr = runwayRect;
+        const runwayTex = canvasTexture((ctx, s) => {
+          ctx.fillStyle = "#3c3c44";
+          ctx.fillRect(0, 0, s, s);
+          for (let i = 0; i < 5000; i++) {
+            const v = 48 + Math.floor(rand() * 36);
+            ctx.fillStyle = `rgb(${v},${v},${v + 5})`;
+            ctx.fillRect(rand() * s, rand() * s, 2, 2);
+          }
+          ctx.fillStyle = "#e8e4da";
+          ctx.fillRect(0, 6, s, 5);
+          ctx.fillRect(0, s - 11, s, 5);
+          for (let x = 8; x < s; x += 42) ctx.fillRect(x, s / 2 - 3, 24, 6); // centreline dashes
+          for (let i = 0; i < 6; i++) ctx.fillRect(10, 18 + i * 36, 34, 14); // threshold bars
+        }, 1, 256);
+        runwayTex.repeat.set(Math.max(3, rr.hw / 60), 1);
+        const runway = new THREE.Mesh(
+          new THREE.PlaneGeometry(rr.hw * 2, rr.hd * 2),
+          new THREE.MeshStandardMaterial({ map: runwayTex, roughness: 0.95 }),
+        );
+        runway.rotation.set(-Math.PI / 2, 0, 0);
+        const runwayGrp = new THREE.Group();
+        runwayGrp.add(runway);
+        runwayGrp.position.set(rr.cxr, 0.06, rr.cyr);
+        runwayGrp.rotation.y = -rr.ang;
+        runway.receiveShadow = true;
+        scene.add(runwayGrp);
+      }
+      // Arched hangars + a small control tower, well back.
+      const hangarWall = new THREE.MeshStandardMaterial({ color: "#7c828c", roughness: 0.75, metalness: 0.25 });
+      const hangarRoof = new THREE.MeshStandardMaterial({ color: "#5d646e", roughness: 0.65, metalness: 0.35 });
+      const hangarDoor = new THREE.MeshStandardMaterial({ color: "#3a4048", roughness: 0.7, metalness: 0.3 });
+      let hangars = 0;
+      for (const frac of [0.16, 0.38, 0.6, 0.82]) {
+        if (hangars >= 3) break;
+        const spot = findSpot([frac], [118, 145, 175, 98], 30);
+        if (!spot) continue;
+        const grp = new THREE.Group();
+        const walls = new THREE.Mesh(new THREE.BoxGeometry(36, 7, 27), hangarWall);
+        walls.position.y = 3.5;
+        walls.castShadow = quality0 !== "low";
+        walls.receiveShadow = true;
+        grp.add(walls);
+        const roof = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 13.5, 36, 16), hangarRoof);
+        roof.rotation.z = Math.PI / 2;
+        roof.scale.set(1, 1, 0.52);
+        roof.position.y = 6.4;
+        roof.castShadow = quality0 !== "low";
+        grp.add(roof);
+        const door = new THREE.Mesh(new THREE.BoxGeometry(26, 6.4, 0.4), hangarDoor);
+        door.position.set(0, 3.2, -13.6);
+        grp.add(door);
+        for (let i = -2; i <= 2; i++) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.35, 6.4, 0.5), hangarWall);
+          rib.position.set(i * 5.2, 3.2, -13.65);
+          grp.add(rib);
+        }
+        grp.position.set(spot.x, baseYAt(spot.idx, spot.offAbs, spot.x, spot.y), spot.y);
+        grp.rotation.y = -headingAt(spot.idx) + (spot.side > 0 ? 0 : Math.PI);
+        scene.add(grp);
+        hangars++;
+        if (hangars === 1) {
+          // Control tower beside the first hangar.
+          const tower = new THREE.Group();
+          const shaft = new THREE.Mesh(new THREE.BoxGeometry(4.2, 17, 4.2), hangarWall);
+          shaft.position.y = 8.5;
+          shaft.castShadow = quality0 !== "low";
+          tower.add(shaft);
+          const cab = new THREE.Mesh(
+            new THREE.BoxGeometry(7.5, 3.2, 7.5),
+            new THREE.MeshStandardMaterial({
+              color: "#22303f", roughness: 0.25, metalness: 0.35,
+              emissive: new THREE.Color("#ffd98a"), emissiveIntensity: 0.3,
+            }),
+          );
+          cab.position.y = 18.6;
+          tower.add(cab);
+          const towerRoof = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.5, 8.4), hangarRoof);
+          towerRoof.position.y = 20.4;
+          tower.add(towerRoof);
+          tower.position.set(spot.x + 30, baseYAt(spot.idx, spot.offAbs, spot.x, spot.y), spot.y + 14);
+          if (minTrackDist(tower.position.x, tower.position.z, 42) >= 41 && !inWater(tower.position.x, tower.position.z, 8)) {
+            scene.add(tower);
+          }
+        }
+      }
+    } else if (theme.landmark === "banking") {
+      // Old banked curve hint: an arc of sloped concrete segments
+      // with support pillars, distant in the park trees.
+      const spot = findSpot([0.24, 0.5, 0.74, 0.05], [125, 150, 175, 110], 66);
+      if (spot) {
+        const grp = new THREE.Group();
+        const concrete = new THREE.MeshStandardMaterial({ color: "#8a877e", roughness: 0.95 });
+        const concreteDark = new THREE.MeshStandardMaterial({ color: "#6e6b62", roughness: 0.95 });
+        const segCount = quality0 === "low" ? 16 : 26;
+        const radius = 58;
+        const segs = new THREE.InstancedMesh(unitBox, concrete, segCount);
+        const lips = new THREE.InstancedMesh(
+          unitBox,
+          new THREE.MeshStandardMaterial({ color: "#c8102e", roughness: 0.7 }),
+          segCount,
+        );
+        for (let i = 0; i < segCount; i++) {
+          const a = -1.05 + (i / (segCount - 1)) * 2.1;
+          const px = Math.sin(a) * radius;
+          const pz = (Math.cos(a) - 1) * radius;
+          const py = 5.5 + Math.cos(a * 0.8) * 1.6;
+          tdummy.position.set(px, py, pz);
+          tdummy.rotation.order = "YXZ";
+          tdummy.rotation.set(0, -a, 0.52);
+          tdummy.scale.set((2.1 * radius) / segCount + 0.6, 0.85, 13.5);
+          tdummy.updateMatrix();
+          segs.setMatrixAt(i, tdummy.matrix);
+          tdummy.position.set(px - Math.cos(a) * 5.4, py + 3.1, pz + Math.sin(a) * 5.4);
+          tdummy.scale.set((2.1 * radius) / segCount + 0.6, 0.7, 0.8);
+          tdummy.updateMatrix();
+          lips.setMatrixAt(i, tdummy.matrix);
+          if (i % 4 === 0) {
+            const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.6, py, 1.6), concreteDark);
+            pillar.position.set(px, py / 2 - 0.4, pz);
+            grp.add(pillar);
+          }
+        }
+        tdummy.rotation.order = "XYZ";
+        segs.castShadow = quality0 !== "low";
+        segs.receiveShadow = true;
+        grp.add(segs, lips);
+        grp.position.set(spot.x, baseYAt(spot.idx, spot.offAbs, spot.x, spot.y), spot.y);
+        grp.rotation.y = -headingAt(spot.idx) + (spot.side > 0 ? 0 : Math.PI);
+        scene.add(grp);
+      }
+    } else if (theme.landmark === "dunes") {
+      // Sand dunes: flattened instanced mounds, edge-checked so no
+      // dune toe reaches inside the existing 20.5 m vegetation line.
+      const duneCount = Math.round(95 * qScale);
+      const dunes = new THREE.InstancedMesh(
+        new THREE.SphereGeometry(1, 12, 8),
+        new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 }),
+        duneCount,
+      );
+      let placedDunes = 0;
+      for (let attempt = 0; attempt < duneCount * 9 && placedDunes < duneCount; attempt++) {
+        const idx = Math.floor(rand() * n);
+        const side = rand() > 0.5 ? 1 : -1;
+        if (nearPitStripT(idx, side)) continue;
+        const offAbs = 34 + rand() * 85;
+        const [x, y] = offsetPoint(idx, side * offAbs);
+        const rx = 7 + rand() * 11;
+        const rz = 5 + rand() * 8;
+        if (minTrackDist(x, y, 40) < 16.5 + Math.max(rx, rz) * 0.8) continue;
+        if (inWater(x, y, 2) || !clearOfStandsPad(x, y, rx)) continue;
+        const h = 1.6 + rand() * 3.2;
+        tdummy.position.set(x, baseYAt(idx, offAbs, x, y) - h * 0.32, y);
+        tdummy.rotation.set(0, rand() * Math.PI, 0);
+        tdummy.scale.set(rx, h, rz);
+        tdummy.updateMatrix();
+        dunes.setMatrixAt(placedDunes, tdummy.matrix);
+        dunes.setColorAt(placedDunes, new THREE.Color(
+          ["#d8c69a", "#cdb586", "#e2d0a4", "#c4ae7c"][placedDunes % 4] as string,
+        ));
+        placedDunes++;
+      }
+      dunes.count = placedDunes;
+      dunes.receiveShadow = true;
+      scene.add(dunes);
+    }
+
+    // Palms (desert / marina / coastal): instanced tilted trunks +
+    // alpha frond crowns, same >= 20.5 m line as trees.
+    if (theme.palms > 0) {
+      const palmCount = Math.round(theme.palms * qScale);
+      const frondTex = canvasTexture((ctx, s) => {
+        ctx.clearRect(0, 0, s, s);
+        ctx.strokeStyle = "#3c7038";
+        ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(4, s / 2); ctx.lineTo(s - 4, s / 2); ctx.stroke();
+        ctx.lineWidth = 3;
+        for (let x = 14; x < s - 6; x += 11) {
+          const len = 34 * (1 - x / (s * 1.5));
+          ctx.strokeStyle = x % 22 ? "#478544" : "#356b34";
+          ctx.beginPath(); ctx.moveTo(x, s / 2); ctx.lineTo(x + 16, s / 2 - len); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(x, s / 2); ctx.lineTo(x + 16, s / 2 + len); ctx.stroke();
+        }
+      });
+      frondTex.repeat.set(1, 1);
+      const frondGeo = new THREE.PlaneGeometry(4.4, 1.5);
+      frondGeo.translate(2.2, 0, 0);
+      const trunks = new THREE.InstancedMesh(
+        new THREE.CylinderGeometry(0.16, 0.3, 1, 7),
+        new THREE.MeshStandardMaterial({ color: "#8a7256", roughness: 1 }),
+        palmCount,
+      );
+      const fronds = new THREE.InstancedMesh(
+        frondGeo,
+        new THREE.MeshStandardMaterial({
+          map: frondTex, alphaTest: 0.35, side: THREE.DoubleSide, roughness: 1,
+        }),
+        palmCount * 7,
+      );
+      let placedPalms = 0;
+      for (let attempt = 0; attempt < palmCount * 12 && placedPalms < palmCount; attempt++) {
+        const idx = Math.floor(rand() * n);
+        const side = rand() > 0.5 ? 1 : -1;
+        if (nearPitStripT(idx, side)) continue;
+        const offAbs = 23 + rand() * 58;
+        const [x, y] = offsetPoint(idx, side * offAbs);
+        if (minTrackDist(x, y, 21) < 20.5 || inWater(x, y, 1) || !clearOfStandsPad(x, y, 3)) continue;
+        const h = 6.5 + rand() * 4.5;
+        const lean = 0.06 + rand() * 0.14;
+        const rotY = rand() * Math.PI * 2;
+        const base = baseYAt(idx, offAbs, x, y);
+        tdummy.position.set(x, base + h / 2, y);
+        tdummy.rotation.order = "YXZ";
+        tdummy.rotation.set(0, rotY, lean);
+        tdummy.scale.set(1, h, 1);
+        tdummy.updateMatrix();
+        trunks.setMatrixAt(placedPalms, tdummy.matrix);
+        const topX = x - Math.sin(lean) * (h / 2) * Math.cos(rotY) * 2 * 0.5;
+        const topZ = y + Math.sin(lean) * (h / 2) * Math.sin(rotY) * 2 * 0.5;
+        const topY = base + Math.cos(lean) * h;
+        for (let f = 0; f < 7; f++) {
+          tdummy.position.set(topX, topY, topZ);
+          tdummy.rotation.set(0, rotY + (f / 7) * Math.PI * 2 + rand() * 0.3, -0.38 - rand() * 0.3);
+          const fs = 0.85 + rand() * 0.45;
+          tdummy.scale.set(fs, fs, fs);
+          tdummy.updateMatrix();
+          fronds.setMatrixAt(placedPalms * 7 + f, tdummy.matrix);
+        }
+        placedPalms++;
+      }
+      tdummy.rotation.order = "XYZ";
+      trunks.count = placedPalms;
+      fronds.count = placedPalms * 7;
+      trunks.castShadow = quality0 === "high";
+      scene.add(trunks, fronds);
+    }
+
+    // Cacti (desert-parkland): instanced columns + arms.
+    if (theme.cactus) {
+      const cactusCount = Math.round(70 * qScale);
+      const cactusMat = new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9 });
+      const columns = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.42, 1, 3, 8), cactusMat, cactusCount);
+      const arms = new THREE.InstancedMesh(new THREE.CapsuleGeometry(0.26, 1, 3, 8), cactusMat, cactusCount * 2);
+      let placedCactus = 0;
+      for (let attempt = 0; attempt < cactusCount * 12 && placedCactus < cactusCount; attempt++) {
+        const idx = Math.floor(rand() * n);
+        const side = rand() > 0.5 ? 1 : -1;
+        if (nearPitStripT(idx, side)) continue;
+        const offAbs = 24 + rand() * 72;
+        const [x, y] = offsetPoint(idx, side * offAbs);
+        if (minTrackDist(x, y, 21) < 20.5 || inWater(x, y, 1) || !clearOfStandsPad(x, y, 3)) continue;
+        const h = 2.2 + rand() * 2.6;
+        const rotY = rand() * Math.PI * 2;
+        const base = baseYAt(idx, offAbs, x, y);
+        const tint = new THREE.Color(["#3e7038", "#478544", "#356b34", "#528c44"][placedCactus % 4] as string);
+        tdummy.position.set(x, base + h / 2, y);
+        tdummy.rotation.set(0, rotY, 0);
+        tdummy.scale.set(1, h / 1.84, 1);
+        tdummy.updateMatrix();
+        columns.setMatrixAt(placedCactus, tdummy.matrix);
+        columns.setColorAt(placedCactus, tint);
+        for (let a = 0; a < 2; a++) {
+          const dir = a === 0 ? 1 : -1;
+          const ax = x + Math.cos(rotY) * dir * 0.72;
+          const az = y - Math.sin(rotY) * dir * 0.72;
+          tdummy.position.set(ax, base + h * (0.52 + a * 0.16), az);
+          tdummy.scale.set(1, (h * 0.42) / 1.52, 1);
+          tdummy.updateMatrix();
+          arms.setMatrixAt(placedCactus * 2 + a, tdummy.matrix);
+          arms.setColorAt(placedCactus * 2 + a, tint);
+        }
+        placedCactus++;
+      }
+      columns.count = placedCactus;
+      arms.count = placedCactus * 2;
+      columns.castShadow = quality0 === "high";
+      scene.add(columns, arms);
+    }
+
     // Trees: instanced trunks + layered canopies, kept off the runoff.
     // Fallback until the GLB trees land: each tree is a trunk plus two
     // stacked, offset canopy blobs (cone for pines, sphere for broad-
     // leaf) so the silhouette is irregular, not a single party hat.
-    const treeCount = quality0 === "low" ? 130 : 340;
+    const treeCount = Math.round((quality0 === "low" ? 150 : 400) * theme.treeDensity);
     const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.34, 2.8, 6), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 }), treeCount);
     const canopy = new THREE.InstancedMesh(new THREE.ConeGeometry(2.3, 7.5, 8), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 }), treeCount);
     const canopyTop = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.85, 1), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, flatShading: true }), treeCount);
     const dummy = new THREE.Object3D();
     let placedTrees = 0;
-    const canopyPalette = ["#3c6b38", "#2f5c33", "#4a7a3c", "#5d8438", "#35663a", "#6b8a3c"];
+    const canopyPalette = theme.canopy;
     for (let i = 0; i < treeCount; i++) {
       let tx = 0, ty = 0, tidx = 0, ok = false;
       for (let attempt = 0; attempt < 14 && !ok; attempt++) {
         tidx = Math.floor(rand() * n);
-        const off = (rand() > 0.5 ? 1 : -1) * (30 + rand() * 100);
+        const off = (rand() > 0.5 ? 1 : -1) * (theme.treeOff[0] + rand() * (theme.treeOff[1] - theme.treeOff[0]));
         [tx, ty] = offsetPoint(tidx, off);
-        ok = minTrackDist(tx, ty, 21) >= 20.5;
+        ok = minTrackDist(tx, ty, 21) >= 20.5 && !inWater(tx, ty, 2) && !inRunway(tx, ty, 2);
       }
       if (!ok) continue;
-      const sc = 0.7 + rand() * 1.05;
+      const sc = (0.7 + rand() * 1.05) * theme.treeH;
       const baseY = groundYAt(tidx, 40);
-      const broadleaf = rand() > 0.55;
+      const broadleaf = rand() > theme.pineShare;
       dummy.position.set(tx, baseY + 1.4 * sc, ty);
       dummy.scale.set(sc, sc, sc);
       dummy.rotation.set(0, rand() * Math.PI, (rand() - 0.5) * 0.05);
@@ -2818,7 +4209,7 @@ export function Drive3D(props: Props) {
 
     // Floodlights around the lap (emissive heads; real light follows player)
     const floodHeadMat = new THREE.MeshStandardMaterial({ color: "#2a2a33", emissive: new THREE.Color("#dfeaff"), emissiveIntensity: 0 });
-    const floodCount = 28;
+    const floodCount = theme.floodCount;
     const floodSpots: { idx: number; x: number; y: number; side: number }[] = [];
     for (let i = 0; i < floodCount; i++) {
       const idx = Math.floor((i / floodCount) * n);
@@ -2838,12 +4229,13 @@ export function Drive3D(props: Props) {
     const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.22, 15, 6), postMat, Math.max(1, floodSpots.length));
     const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 1.1, 0.35), floodHeadMat, Math.max(1, floodSpots.length));
     floodSpots.forEach((spot, i) => {
-      dummy.position.set(spot.x, groundYAt(spot.idx, 20) + 7.5, spot.y);
-      dummy.scale.set(1, 1, 1);
+      dummy.position.set(spot.x, groundYAt(spot.idx, 20) + theme.floodH / 2, spot.y);
+      dummy.scale.set(1, theme.floodH / 15, 1);
       dummy.rotation.set(0, -headingAt(spot.idx), 0);
       dummy.updateMatrix();
       poles.setMatrixAt(i, dummy.matrix);
-      dummy.position.y = groundYAt(spot.idx, 20) + 14.6;
+      dummy.position.y = groundYAt(spot.idx, 20) + theme.floodH - 0.4;
+      dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       heads.setMatrixAt(i, dummy.matrix);
     });
@@ -3049,12 +4441,12 @@ export function Drive3D(props: Props) {
         }
       }
       // --- Manicured hedges outside the fence, intermittent ---
-      const hedgeStepM = quality0 === "low" ? 36 : 24;
+      const hedgeStepM = quality0 === "low" ? 30 : 20;
       const hedgeStep = Math.max(2, Math.round((hedgeStepM / geom.total) * n));
       const hedgePlaces: { idx: number; x: number; y: number }[] = [];
       for (let idx = 0; idx < n; idx += hedgeStep) {
         for (const side of [-1, 1]) {
-          if (nearPitStrip(idx, side) || rand() > 0.5) continue;
+          if (!theme.hedge || nearPitStrip(idx, side) || rand() > 0.62) continue;
           const [x, y] = offsetPoint(idx, side * 17.6);
           const h = headingAt(idx);
           if (minTrackDist(x, y, 18) < 16.4) continue;
@@ -3075,13 +4467,14 @@ export function Drive3D(props: Props) {
         dummy.scale.set(5.4 + rand() * 2.2, 0.95 + rand() * 0.4, 1.15 + rand() * 0.4);
         dummy.updateMatrix();
         hedges.setMatrixAt(i, dummy.matrix);
-        hedges.setColorAt(i, new THREE.Color(["#2e5c30", "#356636", "#2a522c", "#3d7038"][i % 4] as string));
+        hedges.setColorAt(i, new THREE.Color(theme.hedgeCols[i % theme.hedgeCols.length] as string));
       });
       hedges.count = hedgePlaces.length;
+      hedges.castShadow = quality0 !== "low";
       hedges.receiveShadow = true;
       scene.add(hedges);
       // --- Grass wear / mowing patches (flat tinted discs) ---
-      const patchCount = quality0 === "low" ? 60 : 150;
+      const patchCount = Math.round((quality0 === "low" ? 85 : 210) * (theme.hedge ? 1 : 0.7));
       const patches = new THREE.InstancedMesh(
         new THREE.CircleGeometry(1, 18),
         new THREE.MeshStandardMaterial({
@@ -3099,19 +4492,124 @@ export function Drive3D(props: Props) {
         // Whole disc must stay beyond the Armco (14.3 m) — a patch
         // edge creeping over the kerb would stain the racing surface.
         if (minTrackDist(x, y, 30) < 15.4 + Math.max(rx, rz)) continue;
+        if (inWater(x, y, Math.max(rx, rz)) || inRunway(x, y, Math.max(rx, rz))) continue;
         dummy.position.set(x, groundYAt(idx, offAbs) + 0.05, y);
         dummy.rotation.set(-Math.PI / 2, 0, rand() * Math.PI);
         dummy.scale.set(rx, rz, 1);
         dummy.updateMatrix();
         patches.setMatrixAt(placedPatches, dummy.matrix);
         patches.setColorAt(placedPatches, new THREE.Color(
-          ["#2c4f2a", "#5d7a38", "#7a7a48", "#3a6034", "#8a7a52"][placedPatches % 5] as string,
+          theme.patchCols[placedPatches % theme.patchCols.length] as string,
         ));
         placedPatches++;
       }
       patches.count = placedPatches;
       patches.renderOrder = 1;
       scene.add(patches);
+      // --- Grass tufts / flower drifts outside the Armco ---
+      // Cross-plane instanced tufts (two draws) feather the wall /
+      // hoarding / fence line into the grass. Centres stay >= 15.1 m
+      // from every centreline point, clear of stands and pit strip.
+      const tuftTex = canvasTexture((ctx, s) => {
+        ctx.clearRect(0, 0, s, s);
+        for (let i = 0; i < 110; i++) {
+          const bx = s * (0.14 + rand() * 0.72);
+          const lean = (rand() - 0.5) * s * 0.34;
+          const top = s * (0.06 + rand() * 0.4);
+          ctx.strokeStyle = ["#3d6b34", "#4d7f3e", "#5d8a42", "#2f5c30", "#6b9448"][i % 5] as string;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(bx, s);
+          ctx.quadraticCurveTo(bx + lean * 0.3, s * 0.6, bx + lean, top);
+          ctx.stroke();
+        }
+        for (let i = 0; i < 16; i++) { // flower heads
+          ctx.fillStyle = ["#f2ecd8", "#e8c854", "#e8a8c8"][i % 3] as string;
+          ctx.beginPath();
+          ctx.arc(s * (0.16 + rand() * 0.68), s * (0.18 + rand() * 0.42), 3.2, 0, 7);
+          ctx.fill();
+        }
+      });
+      tuftTex.repeat.set(1, 1);
+      {
+        const tuftCount = Math.round((quality0 === "low" ? 500 : 950) * theme.tuftMul);
+        const tuftGeo = new THREE.PlaneGeometry(1.15, 0.62);
+        tuftGeo.translate(0, 0.31, 0);
+        const tuftMat = new THREE.MeshStandardMaterial({
+          map: tuftTex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 1,
+        });
+        const tuftsA = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
+        const tuftsB = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
+        const tuftPalette = theme.tuftTint;
+        let placedTufts = 0;
+        for (let attempt = 0; attempt < tuftCount * 6 && placedTufts < tuftCount; attempt++) {
+          const idx = Math.floor(rand() * n);
+          const side = rand() > 0.5 ? 1 : -1;
+          if (nearPitStrip(idx, side)) continue;
+          const offAbs = 15.6 + rand() * 20;
+          const [x, y] = offsetPoint(idx, side * offAbs);
+          if (minTrackDist(x, y, 17) < 15.1) continue;
+          if (inWater(x, y, 1) || inRunway(x, y, 1)) continue;
+          if (!clearOfStandSpots(x, y, 2)) continue;
+          const gy = Math.max(groundYAt(idx, offAbs), terrainH(x, y, offAbs)) - 0.04;
+          const sc = 0.9 + rand() * 0.8;
+          const rot = rand() * Math.PI;
+          const tint = new THREE.Color(tuftPalette[Math.floor(rand() * tuftPalette.length)] as string);
+          for (const [mesh, extra] of [[tuftsA, 0], [tuftsB, Math.PI / 2]] as [THREE.InstancedMesh, number][]) {
+            dummy.position.set(x, gy, y);
+            dummy.rotation.set(0, rot + extra, 0);
+            dummy.scale.set(sc, 0.7 + rand() * 0.45, sc);
+            dummy.updateMatrix();
+            mesh.setMatrixAt(placedTufts, dummy.matrix);
+            mesh.setColorAt(placedTufts, tint);
+          }
+          placedTufts++;
+        }
+        tuftsA.count = placedTufts;
+        tuftsB.count = placedTufts;
+        tuftsA.receiveShadow = true;
+        tuftsB.receiveShadow = true;
+        scene.add(tuftsA);
+        scene.add(tuftsB);
+      }
+      // --- Mown field strips: long light/dark grass bands in the
+      // infield/outfield that break up the ground texture tiling.
+      // Whole strip stays >= ~16 m from the centreline.
+      {
+        const stripCount = quality0 === "low" ? 70 : 130;
+        const strips = new THREE.InstancedMesh(
+          new THREE.CircleGeometry(1, 20),
+          new THREE.MeshStandardMaterial({
+            color: "#ffffff", roughness: 1, transparent: true, opacity: 0.15,
+            depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+          }),
+          stripCount,
+        );
+        let placedStrips = 0;
+        for (let attempt = 0; attempt < stripCount * 7 && placedStrips < stripCount; attempt++) {
+          const idx = Math.floor(rand() * n);
+          const offAbs = 34 + rand() * 72;
+          const [x, y] = offsetPoint(idx, (rand() > 0.5 ? 1 : -1) * offAbs);
+          const len = 16 + rand() * 19, wid = 3 + rand() * 2.4;
+          const dTrack = minTrackDist(x, y, 90);
+          if (dTrack < 16 + len / 2) continue;
+          if (inWater(x, y, len / 2) || inRunway(x, y, len / 2)) continue;
+          if (!clearOfStandSpots(x, y, 0)) continue;
+          const gy = Math.max(groundYAt(idx, offAbs), terrainH(x, y, dTrack)) - 0.02;
+          dummy.position.set(x, gy + 0.05, y);
+          dummy.rotation.set(-Math.PI / 2, 0, rand() * Math.PI);
+          dummy.scale.set(len / 2, wid / 2, 1);
+          dummy.updateMatrix();
+          strips.setMatrixAt(placedStrips, dummy.matrix);
+          strips.setColorAt(placedStrips, new THREE.Color(
+            theme.stripCols[placedStrips % theme.stripCols.length] as string,
+          ));
+          placedStrips++;
+        }
+        strips.count = placedStrips;
+        strips.renderOrder = 1;
+        scene.add(strips);
+      }
     }
 
     // Rain streaks + spray/smoke particle pool + skid marks
@@ -3165,7 +4663,7 @@ export function Drive3D(props: Props) {
     }
     scene.add(skidMesh);
 
-    const player = buildCar(stateRef.current.design.body, stateRef.current.design.stripe, stateRef.current.design.wing, false, stateRef.current.design.number, stateRef.current.design.era ?? "2026");
+    const player = buildCar(stateRef.current.design.body, stateRef.current.design.stripe, stateRef.current.design.wing, false, stateRef.current.design.number, stateRef.current.design.era ?? "2026", stateRef.current.design.pattern ?? "classic");
     scene.add(player.group);
     let remoteRig: CarRig | null = null;
     // Pit crew: simple animated figures at the pit box (visible in a stop).
@@ -3193,7 +4691,7 @@ export function Drive3D(props: Props) {
     // Saturated blue ghost, not off-white: at Monaco the white walls
     // washed a #f2f0ea translucent car out entirely where it overlapped
     // the player / itself.
-    const ghost = buildCar("#2e7fd9", "#bfe0ff", "#1d4e79", true, stateRef.current.design.number, stateRef.current.design.era ?? "2026");
+    const ghost = buildCar("#2e7fd9", "#bfe0ff", "#1d4e79", true, stateRef.current.design.number, stateRef.current.design.era ?? "2026", stateRef.current.design.pattern ?? "classic");
     ghost.group.visible = false;
     scene.add(ghost.group);
     const aiCars = new Map<string, CarRig>();
@@ -3202,7 +4700,7 @@ export function Drive3D(props: Props) {
     const lampMats: THREE.MeshStandardMaterial[] = [];
     type MatOverride = { color?: string; map?: null; emissive?: string; alphaTest?: number; doubleSide?: boolean };
     const MAT_OVERRIDES: Record<string, MatOverride> = {
-      leafsDark: { color: "#2f6636", map: null }, leafsGreen: { color: "#478a3e", map: null },
+      leafsDark: { color: theme.leafDark, map: null }, leafsGreen: { color: theme.leafGreen, map: null },
       woodBark: { color: "#5a4030" }, woodBarkDark: { color: "#4a3428" },
       grass: { color: "#3d7a38" }, dirt: { color: "#7a756c" },
       grey: { color: "#bcc1c9" }, _defaultMat: { color: "#d8d5cc" },
@@ -3307,34 +4805,34 @@ export function Drive3D(props: Props) {
       ];
       // Placements (deterministic; rejection-sampled against the whole lap)
       const treePlaces: Record<"pine" | "oak" | "def", Placement[]> = { pine: [], oak: [], def: [] };
-      const treeTarget = lowQ ? 130 : 310;
+      const treeTarget = Math.round((lowQ ? 150 : 385) * theme.treeDensity);
       let treeCount2 = 0;
-      for (let attempt = 0; attempt < 3400 && treeCount2 < treeTarget; attempt++) {
+      for (let attempt = 0; attempt < 4400 * Math.max(1, theme.treeDensity) && treeCount2 < treeTarget; attempt++) {
         const idx = Math.floor(rand() * n);
         const side = rand() > 0.5 ? 1 : -1;
-        const [ax, ay] = offsetPoint(idx, side * (32 + rand() * 84));
+        const [ax, ay] = offsetPoint(idx, side * (theme.treeOff[0] + 2 + rand() * (theme.treeOff[1] - theme.treeOff[0])));
         const cluster = 2 + Math.floor(rand() * 5);
         for (let k = 0; k < cluster && treeCount2 < treeTarget; k++) {
           const x = ax + (rand() - 0.5) * 20;
           const y = ay + (rand() - 0.5) * 20;
-          if (minTrackDist(x, y, 21) < 20 || !clearOfStands(x, y)) continue;
+          if (minTrackDist(x, y, 21) < 20 || !clearOfStands(x, y) || inWater(x, y, 2) || inRunway(x, y, 2)) continue;
           const pick = rand();
-          const kind = pick < 0.46 ? "pine" : pick < 0.8 ? "oak" : "def";
-          const h = kind === "pine" ? 8 + rand() * 6 : kind === "oak" ? 6.5 + rand() * 4.5 : 7 + rand() * 5;
+          const kind = pick < theme.pineShare ? "pine" : pick < theme.pineShare + theme.oakShare ? "oak" : "def";
+          const h = (kind === "pine" ? 8 + rand() * 6 : kind === "oak" ? 6.5 + rand() * 4.5 : 7 + rand() * 5) * theme.treeH;
           const w = (kind === "pine" ? h * 0.36 : h * 0.52) * (0.85 + rand() * 0.4);
           treePlaces[kind].push({
             x, y: groundYAt(idx, 34), z: y, rotY: rand() * Math.PI * 2, scale: [w, h, w * (0.85 + rand() * 0.3)],
             // Mostly greens; a rare warm tint reads as an autumn tree.
-            tint: ["#ffffff", "#e8f2e2", "#d4e6cc", "#cfe0c2", "#e2ecc8", "#f4ecd8", "#e8d8b0"][Math.floor(rand() * 7)],
+            tint: theme.glbTint[Math.floor(rand() * theme.glbTint.length)],
           });
           treeCount2++;
         }
       }
       const bushPlaces: Placement[] = [];
-      for (let attempt = 0; attempt < 1000 && bushPlaces.length < (lowQ ? 55 : 135); attempt++) {
+      for (let attempt = 0; attempt < 1500 && bushPlaces.length < (lowQ ? 75 : 190) * theme.bushMul; attempt++) {
         const idx = Math.floor(rand() * n);
         const [x, y] = offsetPoint(idx, (rand() > 0.5 ? 1 : -1) * (18 + rand() * 30));
-        if (minTrackDist(x, y, 18) < 16.5 || !clearOfStands(x, y)) continue;
+        if (minTrackDist(x, y, 18) < 16.5 || !clearOfStands(x, y) || inWater(x, y, 1)) continue;
         const h = 1.0 + rand() * 1.3;
         bushPlaces.push({
           x, y: groundYAt(idx, 22), z: y, rotY: rand() * Math.PI * 2,
@@ -3343,10 +4841,10 @@ export function Drive3D(props: Props) {
         });
       }
       const rockPlaces: Placement[] = [];
-      for (let attempt = 0; attempt < 500 && rockPlaces.length < 44; attempt++) {
+      for (let attempt = 0; attempt < 750 && rockPlaces.length < 60 * theme.rockMul; attempt++) {
         const idx = Math.floor(rand() * n);
         const [x, y] = offsetPoint(idx, (rand() > 0.5 ? 1 : -1) * (20 + rand() * 48));
-        if (minTrackDist(x, y, 18) < 17 || !clearOfStands(x, y)) continue;
+        if (minTrackDist(x, y, 18) < 17 || !clearOfStands(x, y) || inWater(x, y, 1)) continue;
         const h = 0.7 + rand() * 1.2;
         rockPlaces.push({
           x, y: groundYAt(idx, 26), z: y, rotY: rand() * Math.PI * 2,
@@ -3366,7 +4864,7 @@ export function Drive3D(props: Props) {
           if (minTrackDist(x, y, 16) < 14.6) continue;
           if (minTrackDist(x + Math.cos(fh) * fHalf, y + Math.sin(fh) * fHalf, 16) < 14.2) continue;
           if (minTrackDist(x - Math.cos(fh) * fHalf, y - Math.sin(fh) * fHalf, 16) < 14.2) continue;
-          fencePlaces.push({ x, y: groundYAt(idx, 15.5), z: y, rotY: -headingAt(idx), scale: [fenceStepM + 0.4, 2.6, 0.25] });
+          fencePlaces.push({ x, y: groundYAt(idx, 15.5), z: y, rotY: -headingAt(idx), scale: [fenceStepM + 0.4, 3.0, 0.25] });
         }
       }
       const barrierPlaces: Record<"red" | "white", Placement[]> = { red: [], white: [] };
@@ -3404,7 +4902,7 @@ export function Drive3D(props: Props) {
       }
       const lightPlaces: Placement[] = floodSpots.map((spot) => ({
         x: spot.x, y: groundYAt(spot.idx, 20), z: spot.y,
-        rotY: -headingAt(spot.idx) + (spot.side > 0 ? Math.PI : 0), scale: [2.4, 15, 1.3] as [number, number, number],
+        rotY: -headingAt(spot.idx) + (spot.side > 0 ? Math.PI : 0), scale: [2.4, theme.floodH, 1.3] as [number, number, number],
       }));
       const results = await Promise.allSettled(jobs.map(async ([url, build]) => {
         const template = await loadModel(url);
@@ -3422,7 +4920,7 @@ export function Drive3D(props: Props) {
       const sky = SKY[tod];
       scene.background = new THREE.Color(rain && tod === "day" ? "#5d6b78" : sky.bg);
       const domeCols: Record<TimeOfDay, [string, string]> = {
-        day: ["#4f86bd", "#d7e5f0"], sunset: ["#2e2440", "#e88a4e"], night: ["#04060d", "#131c2c"],
+        day: [theme.skyTop, theme.skyHorizon], sunset: ["#2e2440", "#e88a4e"], night: ["#04060d", "#131c2c"],
       };
       const [top, horizon] = domeCols[tod];
       skyUniforms.top.value.set(rain && tod === "day" ? "#54626e" : top);
@@ -3451,7 +4949,7 @@ export function Drive3D(props: Props) {
       }
       // Hemisphere tint: sky bounce from above, grass bounce below.
       const hemiCols: Record<TimeOfDay, [string, string]> = {
-        day: ["#dfe8ff", "#3d4f36"], sunset: ["#8a6474", "#33281f"], night: ["#2c3d63", "#0d1016"],
+        day: ["#dfe8ff", theme.hemiGround], sunset: ["#8a6474", "#33281f"], night: ["#2c3d63", "#0d1016"],
       };
       hemi.color.set(rain && tod === "day" ? "#aebac4" : hemiCols[tod][0]);
       hemi.groundColor.set(hemiCols[tod][1]);
@@ -3460,16 +4958,24 @@ export function Drive3D(props: Props) {
       asphaltMat.roughness = rain ? 0.34 : 0.96;
       asphaltMat.metalness = rain ? 0.32 : 0.02;
       asphaltMat.color.set(rain ? "#8d939e" : "#ffffff");
-      scene.fog = new THREE.Fog(scene.background, sky.fog[0], sky.fog[1]);
+      scene.fog = new THREE.Fog(
+        tod === "day" && !rain ? new THREE.Color(theme.fogDay) : scene.background,
+        sky.fog[0], sky.fog[1],
+      );
       hemi.intensity = sky.hemi * (rain ? 0.8 : 1);
       sun.intensity = sky.sun * (rain ? 0.45 : 1);
       sun.color.set(sky.sunColor);
       renderer.toneMappingExposure = sky.exposure;
       scene.environmentIntensity = tod === "day" ? (rain ? 0.35 : 0.55) : tod === "sunset" ? 0.4 : 0.22;
-      floodHeadMat.emissiveIntensity = tod === "night" ? 2.4 : tod === "sunset" ? 1.1 : 0;
+      floodHeadMat.emissiveIntensity = (tod === "night" ? 2.4 : tod === "sunset" ? 1.1 : theme.floodGlow > 1.4 ? 0.35 : 0) * theme.floodGlow;
       for (const lm of lampMats) lm.emissiveIntensity = tod === "night" ? 1.6 : tod === "sunset" ? 0.8 : 0.05;
       windowMat.emissiveIntensity = tod === "day" ? 0.15 : 0.9;
-      flood.intensity = tod === "night" ? 900 : tod === "sunset" ? 350 : 0;
+      svcWindowMat.emissiveIntensity = tod === "day" ? 0.15 : 0.85;
+      skylineMat.emissiveIntensity = (tod === "night" ? 0.55 : tod === "sunset" ? 0.3 : 0.04) * theme.skylineGlow;
+      fill.intensity = tod === "day" ? (rain ? 0.15 : 0.3) : tod === "sunset" ? 0.16 : 0.07;
+      fill.color.set(tod === "sunset" ? "#e8b48f" : "#cfe0f4");
+      flood.intensity = (tod === "night" ? 900 : tod === "sunset" ? 350 : 0) * theme.floodGlow;
+      if (waterMat) waterMat.emissiveIntensity = tod === "night" ? 0.16 : tod === "sunset" ? 0.1 : 0.06;
     };
     let lastSkyKey = "";
     const resize = () => {
@@ -3513,6 +5019,25 @@ export function Drive3D(props: Props) {
       if (skyKey !== lastSkyKey) {
         lastSkyKey = skyKey;
         applySky(tod, st.rain);
+      }
+      // Theme landmark animation: ferris wheel turns slowly (cabins
+      // orbit upright), boats bob, harbour water drifts.
+      if (themeAnim.ferrisWheel) {
+        themeAnim.ferrisWheel.rotation.z += dt * 0.055;
+        const baseA = themeAnim.ferrisWheel.rotation.z;
+        for (const c of themeAnim.cabins) {
+          const a = baseA + c.ph;
+          c.m.position.set(
+            Math.cos(a) * themeAnim.ferrisR,
+            themeAnim.ferrisHubY + Math.sin(a) * themeAnim.ferrisR - 1.9,
+            0,
+          );
+        }
+      }
+      if (themeAnim.boats) themeAnim.boats.position.y = Math.sin(now / 1400) * 0.09;
+      if (themeAnim.waterTex) {
+        themeAnim.waterTex.offset.x = (now / 90000) % 1;
+        themeAnim.waterTex.offset.y = Math.sin(now / 7000) * 0.01;
       }
       // Quality auto-scale: step pixel ratio / shadows down if fps sags
       if ((st.quality ?? "auto") === "auto" && dt > 0) {
@@ -3722,7 +5247,10 @@ export function Drive3D(props: Props) {
         const rem = st.remoteRef?.current;
         if (rem && Date.now() - rem.ts < 4000) {
           if (!remoteRig) {
-            remoteRig = buildCar(rem.color, "#f2f0ea", "#16161d");
+            const remPattern = LIVERY_PATTERN_IDS[
+              [...rem.color].reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 3), 0) % LIVERY_PATTERN_IDS.length
+            ] as LiveryPattern;
+            remoteRig = buildCar(rem.color, "#f2f0ea", "#16161d", false, "", "2026", remPattern);
             scene.add(remoteRig.group);
           }
           remoteRig.group.visible = true;
@@ -3781,7 +5309,14 @@ export function Drive3D(props: Props) {
             : st.design.aiMixedEras
               ? (CAR_ERA_IDS[[...ai.code].reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % CAR_ERA_IDS.length] as CarEra)
               : (st.design.era ?? "2026");
-          rig = buildCar(ai.color, ai.safetyCar ? "#ff7a00" : "#f2f0ea", "#16161d", false, ai.safetyCar ? "" : ai.code, aiEra);
+          // Varied patterns across the field, deterministic per
+          // driver code (safety car keeps its plain classic livery).
+          const aiPattern: LiveryPattern = ai.safetyCar
+            ? "classic"
+            : (LIVERY_PATTERN_IDS[
+              [...ai.code].reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 3), 0) % LIVERY_PATTERN_IDS.length
+            ] as LiveryPattern);
+          rig = buildCar(ai.color, ai.safetyCar ? "#ff7a00" : "#f2f0ea", "#16161d", false, ai.safetyCar ? "" : ai.code, aiEra, aiPattern);
           if (ai.safetyCar) {
             // Roof light bar: black base + orange/yellow beacons.
             const bar = new THREE.Mesh(
