@@ -2149,12 +2149,12 @@ export function DriveMode({
               <span className="block h-full" style={{ width: `${Math.round(car.brakePressure * 100)}%`, background: "var(--accent)" }} />
             </span>
           </span>
-          <span className="tnum font-bold" style={{ color: car.gripState === "grip" ? "var(--good)" : "#ffd12e" }}>
+          <span className="tnum hud-optional font-bold" style={{ color: car.gripState === "grip" ? "var(--good)" : "#ffd12e" }}>
             {car.gripState === "under" ? t.understeer : car.gripState === "over" ? t.oversteer : t.gripping}
           </span>
           <span className="tnum"><span className="eyebrow hud-label mr-2">{t.damage}</span><span className="font-bold" style={{ color: car.damage > 35 ? "var(--accent)" : car.damage > 0 ? "#ffd12e" : undefined }}>{Math.round(car.damage)}%</span></span>
           <span className="tnum hud-optional font-bold" style={{ color: rainOn ? "#7aa7c7" : "var(--dim)" }}>{rainOn ? t.weatherRain : t.weatherDry}{autoWeather ? " · AUTO" : ""}</span>
-          <span className="ml-auto px-2 font-bold" style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
+          <span className={`ml-auto px-2 font-bold${car.offTrack ? "" : " hud-optional"}`} style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
             {car.offTrack ? t.offTrack : t.onTrack}
           </span>
         </div>

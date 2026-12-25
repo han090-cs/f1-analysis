@@ -121,6 +121,7 @@ interface CarRig {
   glbSpin: number;
   colors: { body: string; stripe: string; wing: string; ghost: boolean };
   frontWheels: THREE.Group[];
+  extraFront: THREE.Group[];
   allWheels: THREE.Mesh[];
   steering: THREE.Mesh;
   drsFlap: THREE.Mesh;
@@ -241,7 +242,7 @@ function buildCar(body: string, stripe: string, wing: string, ghost = false): Ca
   const rig: CarRig = {
     group: g, proc, glbWheels: [], glbSpin: 0,
     colors: { body, stripe, wing, ghost },
-    frontWheels, allWheels, steering, drsFlap, brakeGlow, rainLight: rainLightMat, compoundRings,
+    frontWheels, extraFront: [], allWheels, steering, drsFlap, brakeGlow, rainLight: rainLightMat, compoundRings,
   };
   if (carTemplate) attachGlbCar(rig);
   else pendingRigs.add(rig);
@@ -347,22 +348,61 @@ function attachGlbCar(rig: CarRig) {
     color: new THREE.Color(color), roughness: rough, metalness: 0.15,
     transparent: ghost, opacity: ghost ? 0.35 : 1, depthWrite: !ghost,
   });
-  const ringGeo = new THREE.TorusGeometry(0.21, 0.018, 8, 28);
+  // Visible tyres over the GLB wheels: the model's black tyres vanish
+  // against the asphalt in chase view, leaving only the thin compound
+  // rings looking detached/floating (Ko Han's phone screenshot
+  // 2026-12-25). A slightly larger tyre cylinder + rim + suspension arms
+  // at the exact GLB axle positions (front x +1.58, rear x -2.03,
+  // centre y 0.335, outer face z +/-1.00, radius 0.335) makes each
+  // wheel read as attached. Front pair steers with the GLB wheels.
+  const tyreGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.46, 28);
+  const rimGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.47, 18);
+  const hubGeo = new THREE.CylinderGeometry(0.065, 0.065, 0.48, 12);
+  const ringGeo = new THREE.TorusGeometry(0.27, 0.022, 8, 32);
   const glowGeo = new THREE.CylinderGeometry(0.12, 0.12, 0.05, 14);
+  const tyreMat = mat("#17171c", 0.92);
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color("#454552"), roughness: 0.35, metalness: 0.65,
+    transparent: ghost, opacity: ghost ? 0.35 : 1, depthWrite: !ghost,
+  });
+  const armMat = mat("#1c1c22", 0.7);
   rig.compoundRings = [];
   rig.brakeGlow = [];
+  rig.extraFront = [];
   for (const [wx, wz] of [[1.58, -1.0], [1.58, 1.0], [-2.03, -1.0], [-2.03, 1.0]] as [number, number][]) {
+    const side = Math.sign(wz);
+    const pivot = new THREE.Group();
+    pivot.position.set(wx, 0.335, side * 0.77);
+    const tyreMesh = new THREE.Mesh(tyreGeo, tyreMat);
+    tyreMesh.rotation.x = Math.PI / 2;
+    tyreMesh.castShadow = !ghost;
+    pivot.add(tyreMesh);
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    rim.rotation.x = Math.PI / 2;
+    pivot.add(rim);
+    const hub = new THREE.Mesh(hubGeo, armMat);
+    hub.rotation.x = Math.PI / 2;
+    pivot.add(hub);
     const ringMat = new THREE.MeshStandardMaterial({ color: "#ffd12e", roughness: 0.6, transparent: ghost, opacity: ghost ? 0.35 : 1 });
     const ring = new THREE.Mesh(ringGeo, ringMat);
-    ring.position.set(wx, 0.33, wz * 0.995);
-    extras.add(ring);
+    ring.position.z = side * 0.235;
+    pivot.add(ring);
     rig.compoundRings.push(ringMat);
     const glowMat = new THREE.MeshStandardMaterial({ color: "#1a0500", emissive: new THREE.Color("#ff4400"), emissiveIntensity: 0 });
     const glow = new THREE.Mesh(glowGeo, glowMat);
     glow.rotation.x = Math.PI / 2;
-    glow.position.set(wx, 0.33, wz * 0.99);
-    extras.add(glow);
+    glow.position.z = side * 0.22;
+    pivot.add(glow);
     rig.brakeGlow.push(glowMat);
+    extras.add(pivot);
+    if (wx > 0) rig.extraFront.push(pivot);
+    // Suspension arms: body -> wheel inner face, upper + lower wishbone.
+    for (const [dy, dx] of [[0.16, 0.2], [0.16, -0.2], [-0.14, 0.2], [-0.14, -0.2]] as [number, number][]) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.52), armMat);
+      arm.position.set(wx + dx * 0.55, 0.335 + dy, side * 0.42);
+      arm.rotation.y = side * dx * 1.15;
+      extras.add(arm);
+    }
   }
   const rainMat = new THREE.MeshStandardMaterial({ color: "#550000", emissive: new THREE.Color("#ff0000"), emissiveIntensity: 0 });
   const rainBox = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, 0.12), rainMat);
@@ -1402,6 +1442,7 @@ export function Drive3D(props: Props) {
         player.group.position.set(car.x, carY + 0.05, car.y);
         orientCar(player.group, car.heading, pitch, -(car.steer ?? 0) * Math.min(0.05, speed * 0.0006));
         for (const w of player.frontWheels) w.rotation.y = -(car.steer ?? 0) * 0.42;
+        for (const w of player.extraFront) w.rotation.y = -(car.steer ?? 0) * 0.42;
         for (const w of player.allWheels) w.rotation.y += (speed * dt) / 0.36;
         player.glbSpin += (speed * dt) / 0.33;
         for (const w of player.glbWheels) {

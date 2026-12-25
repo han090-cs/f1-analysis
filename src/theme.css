@@ -342,6 +342,9 @@ select.u-select { max-width: 100%; }
     font-size: 13px;
     line-height: 1.2;
     align-items: center !important;
+    flex-wrap: nowrap !important;
+    white-space: nowrap;
+    overflow: hidden;
   }
   .drive-hud .hud-optional,
   .drive-hud .hud-label { display: none !important; }
