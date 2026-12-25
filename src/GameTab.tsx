@@ -363,7 +363,7 @@ export function GameTab({ race, lang }: { race?: RaceData | null; lang: Lang }) 
       setRoomCode(r.code);
       setDriveCircuit(r.circuitId);
       setRival(null);
-      setStatus(`${t.room} ${r.code} — ${t.shareCode}`);
+      setStatus(`${t.room} ${r.code}`);
     },
     onError: (e) => setStatus(e instanceof Error ? e.message : String(e)),
   });

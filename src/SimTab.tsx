@@ -3,7 +3,7 @@
 // illustrative assumptions, labelled and adjustable. 2026 is complete
 // (ANT champion, 442 pts), so the Monte Carlo is a next-season /
 // hypothetical tool; start-points inputs also allow in-season use.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { teamColor, type Lang, type SeasonData } from "./lib";
 import {
   DEFAULT_CAR_FACTOR,
@@ -132,6 +132,7 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
   const [running, setRunning] = useState(false);
   const [ranWith, setRanWith] = useState<string | null>(null);
   const [ranKey, setRanKey] = useState<string | null>(null);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
   const inputKey = JSON.stringify({ sims, dnfPct, carFactor });
 
   const run = () => {
@@ -146,6 +147,8 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
       );
       setRanKey(inputKey);
       setRunning(false);
+      // Audit: results landed below the fold with no feedback.
+      setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
     }, 30);
   };
 
@@ -236,7 +239,7 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
         </div>
         <p className="mt-1 text-sm text-[var(--dim)]">{t.otherTeams}</p>
         {results && (
-          <>
+          <div ref={resultsRef}>
             <p className="tnum mt-4 text-sm text-[var(--dim)]">
               {ranWith} · {t.topShown}
               {ranKey !== null && ranKey !== inputKey ? ` ${t.staleInputs}` : ""}
@@ -283,7 +286,7 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
                 </tbody>
               </table>
             </div>
-          </>
+          </div>
         )}
       </section>
 

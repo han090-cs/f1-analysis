@@ -232,16 +232,16 @@ export function App() {
     { id: "analysis", label: t.tabAnalysis },
     { id: "prediction", label: t.tabPrediction },
     { id: "drive", label: t.tabDrive },
-    { id: "wind", label: lang === "my" ? "Wind Tunnel" : "Wind Tunnel" },
-    { id: "game", label: lang === "my" ? "Game" : "Game" },
-    { id: "simulator", label: lang === "my" ? "Simulator" : "Simulator" },
+    { id: "wind", label: lang === "my" ? "လေစမ်းခန်း" : "Wind Tunnel" },
+    { id: "game", label: lang === "my" ? "ဂိမ်း" : "Game" },
+    { id: "simulator", label: lang === "my" ? "စမ်းသပ်ခန်း" : "Simulator" },
     { id: "compare", label: t.tabCompare },
     { id: "season", label: t.tabSeason },
     { id: "weekend", label: t.tabWeekend },
     { id: "profiles", label: t.tabProfiles },
     { id: "moments", label: t.tabMoments },
     { id: "explore", label: lang === "my" ? "လေ့လာရန်" : "Explore" },
-    { id: "more", label: lang === "my" ? "Settings" : "Settings" },
+    { id: "more", label: lang === "my" ? "ဆက်တင်" : "Settings" },
   ];
 
   // Global keyboard shortcuts (listed in Settings & more).

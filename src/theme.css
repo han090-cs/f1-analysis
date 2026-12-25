@@ -91,6 +91,9 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
+  /* Audit 2026-12-25: 16 tabs wrapped to 6 rows on phones (58-80% of
+     viewport before content). One scrollable row on small screens. */
+  scrollbar-width: none;
   background: var(--panel);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
@@ -467,4 +470,10 @@ select.u-select { max-width: 100%; }
 .grid-walk-scroll { scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
 @media (prefers-reduced-motion: reduce) {
   .visor-drop, .confetti-piece { animation: none; }
+}
+
+.tabbar::-webkit-scrollbar { display: none; }
+@media (max-width: 1023px) {
+  .tabbar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+  .text-tab { flex: 0 0 auto; padding: 8px 10px; font-size: 16px; }
 }

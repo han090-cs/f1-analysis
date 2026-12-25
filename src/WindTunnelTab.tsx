@@ -1015,9 +1015,9 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
         <Slider label={my ? "Wing ထောင့်" : "Wing angle"} value={wing} min={0} max={10} unit="" onChange={setWing} />
         <Slider label="Ride height" value={rideMm} min={20} max={80} unit=" mm" onChange={setRideMm} />
         <div className="flex flex-wrap items-end gap-2">
-          <button type="button" className="driver-toggle" aria-pressed={drs} onClick={() => setDrs(!drs)}>DRS {drs ? "OPEN" : "closed"}</button>
+          <button type="button" className="driver-toggle" aria-pressed={drs} disabled={eraId === "1950s" || eraId === "1960s"} title={eraId === "1950s" || eraId === "1960s" ? "No rear wing in this era" : undefined} onClick={() => setDrs(!drs)}>DRS {eraId === "1950s" || eraId === "1960s" ? "n/a" : drs ? "OPEN" : "closed"}</button>
           <button type="button" className="driver-toggle" aria-pressed={pressure} onClick={() => setPressure(!pressure)}>
-            {my ? "Pressure အရောင်" : "Pressure view"}
+            {my ? `Pressure အရောင် ${pressure ? "ON" : "OFF"}` : `Pressure view ${pressure ? "ON" : "OFF"}`}
           </button>
         </div>
       </div>
@@ -1486,7 +1486,7 @@ function SuspensionRoom({ my }: { my: boolean }) {
         <Slider label={my ? "Actuator frequency" : "Actuator frequency"} value={freqHz} min={1} max={12} unit=" Hz" onChange={setFreqHz} />
         <div className="flex flex-wrap items-end gap-2">
           <button type="button" className="driver-toggle" aria-pressed={continuous} onClick={() => setContinuous(!continuous)}>
-            {continuous ? (my ? "ဆက်တိုက် လှုပ်နေသည်" : "Continuous shake ON") : (my ? "ဆက်တိုက် လှုပ်" : "Continuous shake")}
+            {continuous ? (my ? "ဆက်တိုက် လှုပ်နေသည်" : "Continuous shake ON")  : (my ? "ဆက်တိုက် လှုပ် OFF" : "Continuous shake OFF")}
           </button>
           <button type="button" className="driver-toggle"
             onClick={() => { impulsePendingRef.current = true; }}>
@@ -2459,7 +2459,7 @@ function SimulatorRoom({ my }: { my: boolean }) {
                 <span key={i} className="inline-block h-9 w-9 rounded-full border"
                   style={{
                     borderColor: "var(--border)",
-                    background: phase === "lights" && i < lit ? "#e10600" : phase === "go" ? "#2ea84f" : "#23232b",
+                    background: phase === "lights" && i < lit ? "#e10600" : "#23232b",
                   }} />
               ))}
             </div>

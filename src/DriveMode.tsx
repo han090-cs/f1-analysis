@@ -2097,8 +2097,11 @@ export function DriveMode({
         // Tyre wear + fuel burn (arcade model)
         const load = Math.abs(fwd) / 90;
         const wearRate = car.compound === "soft" ? 1.55 : car.compound === "hard" ? 0.55 : car.compound === "wet" ? (rain ? 0.8 : 1.9) : car.compound === "inter" ? (rain ? 0.95 : 1.45) : 1;
-        car.tyreWear = Math.min(100, car.tyreWear + dt * (0.12 + load * 0.35 + Math.abs(car.steer) * load * 0.8 + (car.offTrack ? 0.6 : 0)) * (rain ? 0.6 : 1) * wearRate);
-        if (throttleIn) car.fuel = Math.max(0, car.fuel - dt * (0.10 + load * 0.22));
+        // Wear/fuel scaled for 3-10 lap arcade races (audit 2026-12-25:
+        // softs hit 100% wear inside ONE lap and wear rose at a standstill).
+        const speedGate = Math.min(1, Math.abs(fwd) / 18);
+        car.tyreWear = Math.min(100, car.tyreWear + dt * speedGate * (0.035 + load * 0.10 + Math.abs(car.steer) * load * 0.22 + (car.offTrack ? 0.18 : 0)) * (rain ? 0.6 : 1) * wearRate);
+        if (throttleIn) car.fuel = Math.max(0, car.fuel - dt * (0.045 + load * 0.10));
         // Tyre temperature (arcade): cornering/braking/wheelspin heat
         // the tyres, airflow + rain cool them. Grip peaks ~95–112 °C.
         // Formation lap: weaving (steer sign changes at speed) and
@@ -2114,14 +2117,14 @@ export function DriveMode({
           if (steerSign !== 0) wk.lastSteerSign = steerSign;
           wk.weaveHeat = Math.max(0, wk.weaveHeat - dt * 0.22);
           const heat =
-            Math.abs(car.steer) * load * 7.5 +
-            Math.abs(car.slip) * load * 26 +
+            Math.abs(car.steer) * load * 4.2 +
+            Math.abs(car.slip) * load * 13 +
             car.brakePressure * load * 3.2 +
             (throttleIn && Math.abs(fwd) < 16 ? 2.4 : 0) +
             (car.offTrack ? 1.6 : 0) +
             (formation ? wk.weaveHeat * 6.5 + Math.abs(car.steer) * Math.min(1, Math.abs(fwd) / 26) * 5.5 + car.brakePressure * 4.2 : 0);
           const cool = (car.tyreTemp - ambient) * (0.016 + load * 0.02) * (rain ? 1.7 : 1);
-          car.tyreTemp = Math.max(45, Math.min(135, car.tyreTemp + (heat - cool) * dt));
+          car.tyreTemp = Math.max(45, Math.min(128, car.tyreTemp + (heat - cool) * dt));
         }
         // Ghost recording for the current lap
         if (car.lapStart !== null) {
@@ -2859,7 +2862,7 @@ export function DriveMode({
     car.x = p.x; car.y = p.y; car.heading = p.heading;
     car.vx = 0; car.vy = 0; car.offTrack = false; camRef.current = null;
     const wk = weekendRef.current;
-    if (wk.mode === "weekend" && (wk.phase === "race" || wk.phase === "qualifying")) {
+    if (wk.mode === "weekend" && (wk.phase === "race" || wk.phase === "qualifying") && wk.flag !== "red") {
       wk.penalties += 5; wk.lapDirty = true;
       pushRadio("Reset to track — 5 second penalty (arcade).", "Track ပေါ် ပြန်ထားပြီ — ၅ စက္ကန့် penalty (arcade)။");
     } else {
@@ -4115,7 +4118,7 @@ export function DriveMode({
             </div>
           )}
           {/* own-lap analysis panel */}
-          {!photoMode && analysisOpen && analysis && (
+          {!photoMode && analysisOpen && analysis && !podiumShow && (
             <div
               className="absolute bottom-20 right-2 max-h-[78%] w-[min(350px,88vw)] overflow-y-auto border p-3 text-sm"
               style={{ background: "rgba(12,12,17,0.94)", borderColor: "var(--border)", color: "#f2f0ea" }}
