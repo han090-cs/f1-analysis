@@ -60,6 +60,8 @@ export interface Drive3DCar {
   elevation?: number;
   grade?: number;
   tyreTemp?: number;
+  /** front-wing damage 0..100 (drooping wing, smoke, sparks) */
+  damage?: number;
 }
 export interface Drive3DAi {
   arc: number;
@@ -68,6 +70,8 @@ export interface Drive3DAi {
   color: string;
   compound?: string;
   pitTimer?: number;
+  /** DRS flap open (DRS train / slipstream battles) */
+  drsOpen?: boolean;
   /** physical safety car: distinct livery + flashing roof lights */
   safetyCar?: boolean;
 }
@@ -90,7 +94,22 @@ export interface Drive3DDesign {
   era?: CarEra;
   /** AI field mixes eras instead of matching the player's era */
   aiMixedEras?: boolean;
+  /** driver character colours (generic, no real-driver likeness) */
+  driver?: DriverDesign;
 }
+
+export type DriverPattern = "stripe" | "split" | "band" | "plain";
+export interface DriverDesign {
+  helmet: string;
+  helmetStripe: string;
+  suit: string;
+  gloves: string;
+  pattern: DriverPattern;
+}
+export const DEFAULT_DRIVER: DriverDesign = {
+  helmet: "#ffd12e", helmetStripe: "#16161d", suit: "#e10600",
+  gloves: "#f2f0ea", pattern: "stripe",
+};
 
 interface Props {
   geom: Drive3DGeom;
@@ -116,6 +135,10 @@ interface Props {
   fovEffect?: boolean;
   cameraHeight?: number;
   cameraDistance?: number;
+  /** camera shake multiplier 0..1.5 (0 = off) */
+  cameraShake?: number;
+  /** live dash data for the cockpit steering-wheel display */
+  dashRef?: { current: { gear: string; speedKmh: number; rpm: number; redline: number; drs: boolean } };
   photoMode?: boolean;
   photoRef?: {
     current: {
@@ -137,7 +160,18 @@ interface CarRig {
   extraFront: THREE.Group[];
   extraSpin: THREE.Group[];
   allWheels: THREE.Mesh[];
-  steering: THREE.Mesh;
+  steering: THREE.Group;
+  /** dynamic forearms (elbow -> glove), follow the wheel */
+  forearms: { mesh: THREE.Mesh; elbow: THREE.Vector3; side: number }[];
+  wheelR: number;
+  wheelCentre: THREE.Vector3;
+  /** helmet + torso (hidden in cockpit cam; DOM visor replaces them) */
+  driverBody: THREE.Group;
+  shiftLights: THREE.MeshStandardMaterial[];
+  dash: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; key: string } | null;
+  /** front wing group + loose endplate (damage visuals) */
+  frontWing: THREE.Group;
+  fwFlap: THREE.Mesh | null;
   drsFlap: THREE.Mesh;
   brakeGlow: THREE.MeshStandardMaterial[];
   rainLight: THREE.MeshStandardMaterial;
@@ -405,10 +439,25 @@ function roundelTexture(label: string, bg: string, fg: string): THREE.CanvasText
   });
 }
 
+const AI_DRIVER_PATTERNS: DriverPattern[] = ["stripe", "split", "band", "plain"];
+/** Deterministic generic driver colours per AI code (no likeness). */
+function aiDriverOf(code: string, color: string): DriverDesign {
+  const h = [...code].reduce((acc, ch) => acc + ch.charCodeAt(0) * 7, 0);
+  const palette = ["#ffd12e", "#f2f0ea", "#3671c6", "#e10600", "#2fbf71", "#f47600", "#16161d", "#9b5de5"];
+  return {
+    helmet: palette[h % palette.length] as string,
+    helmetStripe: palette[(h + 3) % palette.length] as string,
+    suit: color,
+    gloves: palette[(h + 5) % palette.length] as string,
+    pattern: AI_DRIVER_PATTERNS[h % AI_DRIVER_PATTERNS.length] as DriverPattern,
+  };
+}
+
 function buildCar(
   body: string, stripe: string, wing: string,
   ghost = false, number = "", era: CarEra = "2026",
   pattern: LiveryPattern = "classic",
+  driver: DriverDesign = DEFAULT_DRIVER,
 ): CarRig {
   const E = ERAS[era] ?? ERA_BASE;
   const g = new THREE.Group();
@@ -824,63 +873,164 @@ function buildCar(
     tube([hx - 0.42, E.helmetY - 0.18, -0.2], [hx - 0.5, E.helmetY + 0.22, 0], 0.028, chrome);
     tube([hx - 0.42, E.helmetY - 0.18, 0.2], [hx - 0.5, E.helmetY + 0.22, 0], 0.028, chrome);
   }
+  // ---- Driver character (customisable helmet/suit/gloves, generic
+  // design — no real-driver likeness or logos) ----
+  const driverBody = new THREE.Group();
+  proc.add(driverBody);
+  const suitMat = E.openFace ? flat("#e8e2d4", 0.8) : paint(driver.suit, 0.62);
+  const helmetMat = paint(driver.helmet, 0.22);
+  const helmetStripeMat = paint(driver.helmetStripe, 0.3);
+  const gloveMat = flat(driver.gloves, 0.75);
+  const dBall = (r: number, x: number, y: number, z: number, m: THREE.Material, sx = 1, sy = 1, sz = 1) => {
+    const mesh = new THREE.Mesh(unitSphere, m);
+    mesh.scale.set(r * sx, r * sy, r * sz);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = !ghost;
+    driverBody.add(mesh);
+    return mesh;
+  };
   // Suit torso + shoulders (exposed more in classic eras).
-  const suitMat = E.openFace ? flat("#e8e2d4", 0.8) : paint(body, 0.55);
-  ball(0.24, hx - 0.08, E.helmetY - 0.3, 0, suitMat, 1.25, 0.95, 1.15);
+  dBall(0.24, hx - 0.08, E.helmetY - 0.3, 0, suitMat, 1.25, 0.95, 1.15);
+  const forearms: CarRig["forearms"] = [];
   for (const side of [-1, 1]) {
-    ball(0.11, hx - 0.02, E.helmetY - 0.2, side * 0.24, suitMat, 1, 0.85, 1);
-    // Upper arm reaching to the wheel.
-    tube([hx - 0.02, E.helmetY - 0.22, side * 0.24], [hx + 0.42, E.helmetY - 0.14, side * 0.15], 0.055, suitMat);
+    dBall(0.11, hx - 0.02, E.helmetY - 0.2, side * 0.24, suitMat, 1, 0.85, 1);
+    // Upper arm: shoulder -> elbow (static); forearm elbow -> glove is
+    // re-aimed every frame so hands stay glued to the turning wheel.
+    const elbow: [number, number, number] = [hx + 0.16, E.helmetY - 0.3, side * 0.27];
+    tube([hx - 0.02, E.helmetY - 0.22, side * 0.24], elbow, 0.058, suitMat, driverBody);
+    const fore = new THREE.Mesh(unitCyl, suitMat);
+    fore.castShadow = !ghost;
+    proc.add(fore);
+    forearms.push({ mesh: fore, elbow: new THREE.Vector3(...elbow), side });
+    // Suit stripe down the arm (pattern accent).
+    if (driver.pattern !== "plain" && !E.openFace) {
+      tube([hx - 0.02, E.helmetY - 0.18, side * 0.25], [elbow[0], elbow[1] + 0.035, elbow[2]], 0.02, helmetStripeMat, driverBody);
+    }
   }
   if (!E.openFace) {
-    const chest = box(0.3, 0.16, 0.34, hx + 0.08, E.helmetY - 0.26, 0, stripeMat, proc, false);
+    const chest = box(0.3, 0.16, 0.34, hx + 0.08, E.helmetY - 0.26, 0, helmetStripeMat, driverBody, false);
     chest.rotation.z = 0.35;
+    // Harness straps over the suit.
+    for (const side of [-1, 1]) {
+      const strap = box(0.34, 0.05, 0.07, hx + 0.02, E.helmetY - 0.2, side * 0.1, carbon, driverBody, false);
+      strap.rotation.z = 0.5;
+    }
   }
-  // Helmet: shell, centre stripe band, visor + tear-off (or open face).
-  const helmet = ball(0.185, hx, E.helmetY, 0, stripeMat, 1.12, 0.95, 0.92);
+  // Helmet: shell + design pattern + visor/tear-off (or open face).
+  const helmet = dBall(0.185, hx, E.helmetY, 0, helmetMat, 1.12, 0.95, 0.92);
   helmet.castShadow = !ghost;
-  const band = new THREE.Mesh(
-    cachedGeo("helmet-band", () => new THREE.TorusGeometry(0.185, 0.042, 8, 22, Math.PI)),
-    bodyMat,
-  );
-  band.position.set(hx, E.helmetY, 0);
-  band.scale.set(1.12, 0.95, 1.7);
-  proc.add(band);
-  if (E.openFace) {
-    ball(0.13, hx + 0.1, E.helmetY - 0.04, 0, flat("#c89878", 0.7), 0.85, 0.9, 0.9); // face
-    const goggles = box(0.1, 0.07, 0.26, hx + 0.15, E.helmetY + 0.03, 0, glassMat, proc, false);
-    goggles.rotation.z = -0.1;
-    box(0.3, 0.035, 0.34, hx - 0.02, E.helmetY + 0.03, 0, carbon, proc, false); // strap
-  } else {
-    const visor = box(0.16, 0.09, 0.27, hx + 0.15, E.helmetY + 0.03, 0, glassMat, proc, false);
-    visor.rotation.z = -0.18;
-    const tear = box(0.02, 0.025, 0.24, hx + 0.2, E.helmetY + 0.085, 0, flat("#dfe8f2", 0.25), proc, false);
-    tear.rotation.z = -0.18;
-    box(0.14, 0.07, 0.2, hx + 0.14, E.helmetY - 0.11, 0, stripeMat, proc, false); // chin bar
+  if (driver.pattern === "stripe" || driver.pattern === "band") {
+    const band = new THREE.Mesh(
+      cachedGeo("helmet-band", () => new THREE.TorusGeometry(0.185, driver.pattern === "band" ? 0.07 : 0.042, 8, 22, Math.PI)),
+      helmetStripeMat,
+    );
+    band.position.set(hx, E.helmetY, 0);
+    band.scale.set(1.12, 0.95, 1.7);
+    driverBody.add(band);
+  } else if (driver.pattern === "split") {
+    // Two-tone split: stripe-colour half-shell cap offset to one side.
+    const cap = dBall(0.188, hx, E.helmetY + 0.004, 0.055, helmetStripeMat, 1.12, 0.95, 0.62);
+    cap.castShadow = false;
   }
-  // Steering wheel (gloves ride on it and turn with the input).
-  const wheelR = E.openFace ? 0.19 : 0.145;
-  const steering = new THREE.Mesh(
-    cachedGeo(`steer-${wheelR}`, () => new THREE.TorusGeometry(wheelR, E.openFace ? 0.016 : 0.024, 8, 24)),
+  if (E.openFace) {
+    dBall(0.13, hx + 0.1, E.helmetY - 0.04, 0, flat("#c89878", 0.7), 0.85, 0.9, 0.9); // face
+    const goggles = box(0.1, 0.07, 0.26, hx + 0.15, E.helmetY + 0.03, 0, glassMat, driverBody, false);
+    goggles.rotation.z = -0.1;
+    box(0.3, 0.035, 0.34, hx - 0.02, E.helmetY + 0.03, 0, carbon, driverBody, false); // strap
+  } else {
+    const visor = box(0.16, 0.09, 0.27, hx + 0.15, E.helmetY + 0.03, 0, glassMat, driverBody, false);
+    visor.rotation.z = -0.18;
+    const tear = box(0.02, 0.025, 0.24, hx + 0.2, E.helmetY + 0.085, 0, flat("#dfe8f2", 0.25), driverBody, false);
+    tear.rotation.z = -0.18;
+    box(0.14, 0.07, 0.2, hx + 0.14, E.helmetY - 0.11, 0, helmetMat, driverBody, false); // chin bar
+  }
+  // ---- Steering wheel: group rotates about the column axis (+x).
+  // Rim, spokes, hub dash (live canvas), shift lights, buttons and
+  // gloves all ride the group — the cockpit view frames it lower
+  // centre (see camera code) so it is never cropped on phones.
+  const wheelR = E.openFace ? 0.2 : 0.165;
+  const wheelCentre = new THREE.Vector3(hx + 0.5, E.helmetY - 0.13, 0);
+  const steering = new THREE.Group();
+  steering.position.copy(wheelCentre);
+  steering.rotation.z = -0.1; // slight column tilt toward the driver
+  proc.add(steering);
+  const rim = new THREE.Mesh(
+    cachedGeo(`steer-${wheelR}`, () => new THREE.TorusGeometry(wheelR, E.openFace ? 0.017 : 0.026, 10, 28)),
     E.openFace ? flat("#5a3a22", 0.6) : carbon,
   );
-  steering.position.set(hx + 0.5, E.helmetY - 0.12, 0);
-  steering.rotation.y = Math.PI / 2;
-  steering.scale.set(1, 0.82, 1);
-  proc.add(steering);
+  rim.rotation.y = Math.PI / 2;
+  rim.scale.set(1, 0.84, 1);
+  rim.castShadow = !ghost;
+  steering.add(rim);
+  const shiftLights: THREE.MeshStandardMaterial[] = [];
+  let dash: CarRig["dash"] = null;
   if (!E.openFace) {
-    const hubPlate = box(0.05, 0.09, 0.2, hx + 0.5, E.helmetY - 0.12, 0, carbonGloss, proc, false);
-    hubPlate.rotation.z = 0.1;
-    box(0.055, 0.03, 0.1, hx + 0.52, E.helmetY - 0.08, 0, stripeMat, proc, false); // dash strip
+    // Spokes + hub plate.
+    box(0.035, 0.045, wheelR * 1.72, 0, -0.01, 0, carbonGloss, steering, false);
+    box(0.035, wheelR * 0.95, 0.05, 0, -wheelR * 0.42, 0, carbonGloss, steering, false);
+    box(0.05, 0.13, 0.21, 0.005, 0.01, 0, carbonGloss, steering, false);
+    // Live dash screen on the hub, facing the driver (-x).
+    const canvas = document.createElement("canvas");
+    canvas.width = 256; canvas.height = 160;
+    const dctx = canvas.getContext("2d") as CanvasRenderingContext2D;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    dash = { canvas, ctx: dctx, tex, key: "" };
+    const screen = new THREE.Mesh(
+      unitPlane,
+      new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }),
+    );
+    screen.scale.set(0.185, 0.115, 1);
+    screen.position.set(-0.022, 0.012, 0);
+    screen.rotation.y = -Math.PI / 2;
+    steering.add(screen);
+    // Shift-light row across the top of the hub.
+    for (let i = 0; i < 10; i++) {
+      const col = i < 5 ? "#2fbf71" : i < 8 ? "#ffd12e" : "#e10600";
+      const mat = new THREE.MeshStandardMaterial({
+        color: "#1c1c22", emissive: new THREE.Color(col), emissiveIntensity: 0.06, roughness: 0.4,
+      });
+      const led = new THREE.Mesh(unitSphere, mat);
+      led.scale.setScalar(0.0115);
+      led.position.set(-0.038, 0.082, (i - 4.5) * 0.0195);
+      steering.add(led);
+      shiftLights.push(mat);
+    }
+    // Coloured thumb buttons + rotary dials (generic, no logos).
+    const btnCols = ["#e10600", "#ffd12e", "#2fbf71", "#3671c6", "#f47600", "#e8e4da"];
+    btnCols.forEach((c, i) => {
+      const side = i % 2 === 0 ? -1 : 1;
+      const btn = new THREE.Mesh(unitSphere, flat(c, 0.45));
+      btn.scale.set(0.012, 0.012, 0.016);
+      btn.position.set(-0.024, 0.045 - Math.floor(i / 2) * 0.042, side * 0.128);
+      steering.add(btn);
+    });
+    for (const side of [-1, 1]) {
+      const dial = new THREE.Mesh(unitCyl, darkMetal);
+      dial.scale.set(0.034, 0.02, 0.034);
+      dial.rotation.z = Math.PI / 2;
+      dial.position.set(-0.02, -0.062, side * 0.075);
+      steering.add(dial);
+    }
+  } else {
+    box(0.03, 0.035, wheelR * 1.8, 0, 0, 0, flat("#5a3a22", 0.6), steering, false);
+    box(0.03, wheelR * 1.5, 0.035, 0, 0, 0, flat("#5a3a22", 0.6), steering, false);
   }
-  tube([hx + 0.5, E.helmetY - 0.12, 0], [hx + 0.72, E.helmetY - 0.24, 0], 0.028, darkMetal);
+  tube([hx + 0.52, E.helmetY - 0.14, 0], [hx + 0.74, E.helmetY - 0.26, 0], 0.028, darkMetal);
   for (const side of [-1, 1]) {
-    // Glove on the rim (child of the wheel: local XY plane, y squashed
-    // by the wheel scale, compensated here).
-    const glove = new THREE.Mesh(unitSphere, E.openFace ? flat("#7a5a3a", 0.75) : stripeMat);
-    glove.scale.set(0.055, 0.075, 0.055);
-    glove.position.set(side * wheelR * 0.92, 0.03, -0.03);
+    // Glove gripping the rim at 9-and-3 (child of the wheel group:
+    // local +z is sideways, so gloves orbit as the wheel turns).
+    const glove = new THREE.Mesh(unitSphere, E.openFace ? flat("#7a5a3a", 0.75) : gloveMat);
+    glove.scale.set(0.042, 0.056, 0.044);
+    glove.position.set(-0.015, 0.035, side * wheelR * 0.94);
+    glove.castShadow = !ghost;
     steering.add(glove);
+    // Glove cuff in suit colour.
+    const cuff = new THREE.Mesh(unitSphere, suitMat);
+    cuff.scale.set(0.034, 0.042, 0.036);
+    cuff.position.set(-0.075, 0.02, side * wheelR * 0.9);
+    steering.add(cuff);
   }
   // Halo with aero fairing blades (2018+ eras only).
   if (E.halo) {
@@ -908,18 +1058,22 @@ function buildCar(
   }
   // Mirrors on stalks.
   for (const side of [-1, 1]) {
-    const mz = E.openFace ? 0.42 : 0.6;
+    const mz = E.openFace ? 0.42 : 0.52;
     tube([hx + 0.62, E.helmetY - 0.14, side * (E.bodyHalf - 0.02)], [hx + 0.7, E.helmetY - 0.04, side * mz], 0.014, carbon);
     if (E.mirrors === "round") {
       const mir = ball(0.055, hx + 0.7, E.helmetY - 0.02, side * (mz + 0.02), chrome, 0.45, 1, 1);
       mir.castShadow = false;
     } else {
-      box(0.05, 0.075, 0.14, hx + 0.72, E.helmetY - 0.02, side * (mz + 0.02), bodyMat, proc, false);
-      box(0.015, 0.06, 0.12, hx + 0.69, E.helmetY - 0.02, side * (mz + 0.02), chrome, proc, false);
+      box(0.055, 0.095, 0.175, hx + 0.72, E.helmetY - 0.01, side * (mz + 0.02), bodyMat, proc, false);
+      // Mirror glass: bright blue-grey so it reads as a mirror in cockpit.
+      box(0.016, 0.078, 0.155, hx + 0.69, E.helmetY - 0.01, side * (mz + 0.02), flat("#a9c4d8", 0.08), proc, false);
     }
   }
 
-  // ---- Front wing ----
+  // ---- Front wing (grouped so damage can droop/flap it) ----
+  const frontWing = new THREE.Group();
+  proc.add(frontWing);
+  let fwFlap: THREE.Mesh | null = null;
   if (E.fw !== "none") {
     const fwX = E.noseTip - 0.18;
     const half = E.fwW / 2;
@@ -930,26 +1084,28 @@ function buildCar(
         0.5 - i * 0.07, 0.03, w,
         fwX - i * 0.1, 0.09 + i * 0.075, 0,
         i === 0 ? carbonGloss : i === elements - 1 ? stripeMat : wingMat,
+        frontWing,
       );
       el.rotation.z = -0.04 + i * 0.17;
     }
     // Footplate: upturned outer ends of the main plane.
     for (const side of [-1, 1]) {
-      const foot = box(0.46, 0.025, 0.3, fwX, 0.13, side * (half - 0.12), carbonGloss, proc, false);
+      const foot = box(0.46, 0.025, 0.3, fwX, 0.13, side * (half - 0.12), carbonGloss, frontWing, false);
       foot.rotation.x = side * -0.38;
+      if (side === 1) fwFlap = foot; // loose flap when damaged
       // Endplate (shaped) + louvre slats + cascade/outwash winglet.
-      extrude(`fw-ep-${era}`, [
+      frontWing.add(extrude(`fw-ep-${era}`, [
         [fwX - 0.34, 0.05], [fwX + 0.3, 0.05], [fwX + 0.3, 0.28],
         [fwX - 0.05, 0.37], [fwX - 0.34, 0.29],
-      ], 0.03, wingMat, side * half - 0.015);
+      ], 0.03, wingMat, side * half - 0.015));
       for (let i = 0; i < 3; i++) {
-        const slat = box(0.3, 0.016, 0.02, fwX - 0.02, 0.16 + i * 0.07, side * (half + 0.012), carbon, proc, false);
+        const slat = box(0.3, 0.016, 0.02, fwX - 0.02, 0.16 + i * 0.07, side * (half + 0.012), carbon, frontWing, false);
         slat.rotation.z = 0.22;
       }
       if (elements >= 3) {
-        const cascade = box(0.26, 0.022, 0.32, fwX - 0.12, 0.36, side * (half - 0.18), carbonGloss, proc, false);
+        const cascade = box(0.26, 0.022, 0.32, fwX - 0.12, 0.36, side * (half - 0.18), carbonGloss, frontWing, false);
         cascade.rotation.set(side * 0.12, side * -0.2, 0.3);
-        const dive = box(0.2, 0.02, 0.16, fwX + 0.05, 0.3, side * (half - 0.05), stripeMat, proc, false);
+        const dive = box(0.2, 0.02, 0.16, fwX + 0.05, 0.3, side * (half - 0.05), stripeMat, frontWing, false);
         dive.rotation.set(side * 0.3, 0, 0.15);
       }
       tube([fwX, 0.13, side * 0.1], [E.noseTip - 0.05, 0.28, side * 0.05], 0.022, carbon);
@@ -1387,7 +1543,9 @@ function buildCar(
     group: g, proc, glbWheels: [], glbSpin: 0,
     colors: { body, stripe, wing, ghost },
     frontWheels, extraFront: frontWheels, extraSpin, allWheels: [],
-    steering, drsFlap, brakeGlow, rainLight: rainLightMat, compoundRings,
+    steering, forearms, wheelR, wheelCentre, driverBody, shiftLights, dash,
+    frontWing, fwFlap,
+    drsFlap, brakeGlow, rainLight: rainLightMat, compoundRings,
   };
 }
 
@@ -4254,6 +4412,36 @@ export function Drive3D(props: Props) {
     heads.count = floodSpots.length;
     scene.add(poles);
     scene.add(heads);
+    // Night race: additive glow halo at each flood head + a soft
+    // light cone down to the track (one instanced draw each).
+    const floodGlowMat = new THREE.MeshBasicMaterial({
+      color: "#bcd8ff", transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    });
+    const glows = new THREE.InstancedMesh(new THREE.SphereGeometry(2.6, 12, 8), floodGlowMat, Math.max(1, floodSpots.length));
+    const floodConeMat = new THREE.MeshBasicMaterial({
+      color: "#9fc4ee", transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const cones = new THREE.InstancedMesh(new THREE.ConeGeometry(11, 1, 14, 1, true), floodConeMat, Math.max(1, floodSpots.length));
+    floodSpots.forEach((spot, i) => {
+      const gy = groundYAt(spot.idx, 20);
+      dummy.position.set(spot.x, gy + theme.floodH - 0.4, spot.y);
+      dummy.scale.set(1.5, 0.62, 1.5);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      glows.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(spot.x, gy + theme.floodH / 2, spot.y);
+      dummy.scale.set(1, theme.floodH, 1);
+      dummy.updateMatrix();
+      cones.setMatrixAt(i, dummy.matrix);
+    });
+    glows.count = floodSpots.length;
+    cones.count = floodSpots.length;
+    glows.renderOrder = 5;
+    cones.renderOrder = 4;
+    scene.add(glows);
+    scene.add(cones);
 
     // Sector + distance + DRS boards: fixed panels angled to face
     // approaching cars (normal against the direction of travel,
@@ -4633,7 +4821,7 @@ export function Drive3D(props: Props) {
     }
     const rainGeo = new THREE.BufferGeometry();
     rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPos, 3));
-    const rainPoints = new THREE.Points(rainGeo, new THREE.PointsMaterial({ color: "#bcd2e8", size: 0.55, transparent: true, opacity: 0.65 }));
+    const rainPoints = new THREE.Points(rainGeo, new THREE.PointsMaterial({ color: "#bcd2e8", size: 0.32, transparent: true, opacity: 0.5 }));
     rainPoints.visible = false;
     scene.add(rainPoints);
 
@@ -4647,6 +4835,51 @@ export function Drive3D(props: Props) {
     const puffMat = new THREE.PointsMaterial({ color: "#c9c5ba", size: 1.5, transparent: true, opacity: 0.4, depthWrite: false });
     const puffs = new THREE.Points(puffGeo, puffMat);
     scene.add(puffs);
+    // Sparks pool (damage scraping): additive orange points, gravity.
+    const SPARKS = 160;
+    const sparkPos = new Float32Array(SPARKS * 3);
+    const sparkVel = new Float32Array(SPARKS * 3);
+    const sparkLife = new Float32Array(SPARKS);
+    sparkPos.fill(-999);
+    const sparkGeo = new THREE.BufferGeometry();
+    sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPos, 3));
+    const sparks = new THREE.Points(sparkGeo, new THREE.PointsMaterial({
+      color: "#ffb347", size: 0.16, transparent: true, opacity: 0.95,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    scene.add(sparks);
+    let sparkCursor = 0;
+    const emitSpark = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
+      const i = sparkCursor;
+      sparkCursor = (sparkCursor + 1) % SPARKS;
+      sparkPos.set([x, y, z], i * 3);
+      sparkVel.set([vx, vy, vz], i * 3);
+      sparkLife[i] = 0.45 + Math.random() * 0.3;
+    };
+    // Rain spray / rooster tails: bigger, longer-lived mist thrown
+    // up behind the rear tyres; dense enough to cut visibility
+    // behind AI cars ahead (labelled arcade spray, not CFD).
+    const SPRAY = 420;
+    const sprayPos = new Float32Array(SPRAY * 3);
+    const sprayVel = new Float32Array(SPRAY * 3);
+    const sprayLife = new Float32Array(SPRAY);
+    sprayPos.fill(-999);
+    const sprayGeo = new THREE.BufferGeometry();
+    sprayGeo.setAttribute("position", new THREE.BufferAttribute(sprayPos, 3));
+    const sprayMat = new THREE.PointsMaterial({
+      color: "#d7e6f2", size: 2.7, transparent: true, opacity: 0.26, depthWrite: false,
+    });
+    const spray = new THREE.Points(sprayGeo, sprayMat);
+    spray.renderOrder = 3;
+    scene.add(spray);
+    let sprayCursor = 0;
+    const emitSpray = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
+      const i = sprayCursor;
+      sprayCursor = (sprayCursor + 1) % SPRAY;
+      sprayPos.set([x, y, z], i * 3);
+      sprayVel.set([vx, vy, vz], i * 3);
+      sprayLife[i] = 0.8 + Math.random() * 0.7;
+    };
     let puffCursor = 0;
     const emitPuff = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
       const i = puffCursor;
@@ -4674,7 +4907,7 @@ export function Drive3D(props: Props) {
     }
     scene.add(skidMesh);
 
-    const player = buildCar(stateRef.current.design.body, stateRef.current.design.stripe, stateRef.current.design.wing, false, stateRef.current.design.number, stateRef.current.design.era ?? "2026", stateRef.current.design.pattern ?? "classic");
+    const player = buildCar(stateRef.current.design.body, stateRef.current.design.stripe, stateRef.current.design.wing, false, stateRef.current.design.number, stateRef.current.design.era ?? "2026", stateRef.current.design.pattern ?? "classic", stateRef.current.design.driver ?? DEFAULT_DRIVER);
     scene.add(player.group);
     let remoteRig: CarRig | null = null;
     // Pit crew: simple animated figures at the pit box (visible in a stop).
@@ -4965,19 +5198,24 @@ export function Drive3D(props: Props) {
       hemi.color.set(rain && tod === "day" ? "#aebac4" : hemiCols[tod][0]);
       hemi.groundColor.set(hemiCols[tod][1]);
       for (const sm of screenMats) sm.emissiveIntensity = tod === "night" ? 1.15 : tod === "sunset" ? 0.8 : 0.5;
-      // Wet road: darker + reflective sheen in rain.
-      asphaltMat.roughness = rain ? 0.34 : 0.96;
-      asphaltMat.metalness = rain ? 0.32 : 0.02;
+      // Wet road: darker + reflective sheen in rain; at night the
+      // floodlights streak on the surface (lower roughness, env up).
+      asphaltMat.roughness = rain ? (tod === "night" ? 0.16 : 0.34) : tod === "night" ? 0.55 : 0.96;
+      asphaltMat.metalness = rain ? 0.42 : tod === "night" ? 0.18 : 0.02;
       asphaltMat.color.set(rain ? "#8d939e" : "#ffffff");
+      // Rain cuts visibility: fog closes in (spray does the rest).
       scene.fog = new THREE.Fog(
         tod === "day" && !rain ? new THREE.Color(theme.fogDay) : scene.background,
-        sky.fog[0], sky.fog[1],
+        rain ? sky.fog[0] * 0.45 : sky.fog[0],
+        rain ? sky.fog[1] * 0.52 : sky.fog[1],
       );
       hemi.intensity = sky.hemi * (rain ? 0.8 : 1);
       sun.intensity = sky.sun * (rain ? 0.45 : 1);
       sun.color.set(sky.sunColor);
       renderer.toneMappingExposure = sky.exposure;
-      scene.environmentIntensity = tod === "day" ? (rain ? 0.35 : 0.55) : tod === "sunset" ? 0.4 : 0.22;
+      // Night: stronger env reflections so car paint picks up the
+      // floodlights; rain at night is the glossiest combination.
+      scene.environmentIntensity = tod === "day" ? (rain ? 0.35 : 0.55) : tod === "sunset" ? 0.45 : rain ? 0.62 : 0.5;
       floodHeadMat.emissiveIntensity = (tod === "night" ? 2.4 : tod === "sunset" ? 1.1 : theme.floodGlow > 1.4 ? 0.35 : 0) * theme.floodGlow;
       for (const lm of lampMats) lm.emissiveIntensity = tod === "night" ? 1.6 : tod === "sunset" ? 0.8 : 0.05;
       windowMat.emissiveIntensity = tod === "day" ? 0.15 : 0.9;
@@ -4985,7 +5223,9 @@ export function Drive3D(props: Props) {
       skylineMat.emissiveIntensity = (tod === "night" ? 0.55 : tod === "sunset" ? 0.3 : 0.04) * theme.skylineGlow;
       fill.intensity = tod === "day" ? (rain ? 0.15 : 0.3) : tod === "sunset" ? 0.16 : 0.07;
       fill.color.set(tod === "sunset" ? "#e8b48f" : "#cfe0f4");
-      flood.intensity = (tod === "night" ? 900 : tod === "sunset" ? 350 : 0) * theme.floodGlow;
+      flood.intensity = (tod === "night" ? 850 : tod === "sunset" ? 380 : 0) * theme.floodGlow;
+      floodGlowMat.opacity = (tod === "night" ? 0.22 : tod === "sunset" ? 0.12 : 0) * Math.min(1.4, theme.floodGlow);
+      floodConeMat.opacity = (tod === "night" ? 0.03 : tod === "sunset" ? 0.016 : 0) * Math.min(1.4, theme.floodGlow);
       if (waterMat) waterMat.emissiveIntensity = tod === "night" ? 0.16 : tod === "sunset" ? 0.1 : 0.06;
     };
     let lastSkyKey = "";
@@ -5120,7 +5360,77 @@ export function Drive3D(props: Props) {
           if (w.front) w.wrap.rotation.y = -(car.steer ?? 0) * 0.42;
           w.node.rotation.x = player.glbSpin;
         }
-        player.steering.rotation.x = -(car.steer ?? 0) * 1.9;
+        // Steering wheel turns with input (column axis = local +x);
+        // forearms re-aim elbow->glove so hands stay on the rim.
+        const steerAngle = -(car.steer ?? 0) * 1.85;
+        player.steering.rotation.x = steerAngle;
+        for (const fa of player.forearms) {
+          const gy = 0.035, gz = fa.side * player.wheelR * 0.94;
+          const glove = new THREE.Vector3(
+            player.wheelCentre.x - 0.06,
+            player.wheelCentre.y + gy * Math.cos(steerAngle) - gz * Math.sin(steerAngle),
+            gy * Math.sin(steerAngle) + gz * Math.cos(steerAngle),
+          );
+          const dir = glove.clone().sub(fa.elbow);
+          const len = Math.max(0.05, dir.length());
+          fa.mesh.scale.set(0.072, len, 0.072);
+          fa.mesh.position.copy(fa.elbow).add(glove).multiplyScalar(0.5);
+          fa.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        }
+        // Cockpit cam: own helmet/torso hidden (DOM visor edges show
+        // instead); arms/gloves/wheel stay visible lower centre.
+        player.driverBody.visible = st.cameraMode !== "cockpit" || Boolean(st.photoMode);
+        // Dash canvas + shift lights from live dash data.
+        {
+          const dashData = st.dashRef?.current;
+          const kmh = Math.round(speed * 3.6);
+          const gearTxt = dashData?.gear ?? "N";
+          const rpm = dashData?.rpm ?? 0;
+          const redline = dashData?.redline ?? 13600;
+          const frac = Math.max(0, Math.min(1, rpm / Math.max(1, redline)));
+          player.shiftLights.forEach((mat, i) => {
+            const on = frac > 0.52 + i * 0.048;
+            mat.emissiveIntensity += ((on ? 2.6 : 0.06) - mat.emissiveIntensity) * Math.min(1, dt * 18);
+          });
+          if (player.dash) {
+            const key = `${gearTxt}|${kmh}|${Math.round(frac * 20)}|${dashData?.drs ? 1 : 0}`;
+            if (key !== player.dash.key) {
+              player.dash.key = key;
+              const c = player.dash.ctx;
+              c.fillStyle = "#0a0c12"; c.fillRect(0, 0, 256, 160);
+              // shift bar
+              for (let i = 0; i < 10; i++) {
+                c.fillStyle = frac > 0.52 + i * 0.048 ? (i < 5 ? "#2fbf71" : i < 8 ? "#ffd12e" : "#e10600") : "#23232c";
+                c.fillRect(14 + i * 23.4, 10, 19, 13);
+              }
+              c.textAlign = "center";
+              c.fillStyle = "#f2f0ea";
+              c.font = "900 84px sans-serif";
+              c.fillText(gearTxt, 82, 118);
+              c.font = "800 44px sans-serif";
+              c.fillText(String(kmh), 182, 96);
+              c.font = "700 19px sans-serif";
+              c.fillStyle = "#9b978c";
+              c.fillText("km/h", 182, 122);
+              if (dashData?.drs) {
+                c.fillStyle = "#2fbf71";
+                c.font = "900 24px sans-serif";
+                c.fillText("DRS", 182, 150);
+              }
+              player.dash.tex.needsUpdate = true;
+            }
+          }
+        }
+        // Damage visuals: front wing droops + loose flap flutters.
+        {
+          const dmg = Math.max(0, Math.min(100, car.damage ?? 0));
+          const droop = dmg / 100;
+          player.frontWing.rotation.x = droop * 0.16;
+          player.frontWing.position.y = -droop * 0.07;
+          if (player.fwFlap) {
+            player.fwFlap.rotation.x = -0.38 + (dmg > 25 ? Math.sin(now / 47) * 0.14 * droop + droop * 0.5 : 0);
+          }
+        }
         player.drsFlap.rotation.z = car.drsOpen ? 0.55 : 0.08;
         const braking = st.brakingRef?.current ?? false;
         for (const gm of player.brakeGlow) gm.emissiveIntensity += ((braking && speed > 12 ? 2.6 : 0) - gm.emissiveIntensity) * Math.min(1, dt * 9);
@@ -5150,10 +5460,39 @@ export function Drive3D(props: Props) {
           for (let k = 0; k < 2; k++) {
             emitPuff(car.x - fx * 2 + (rand() - 0.5), carY + 0.4, car.y - fy * 2 + (rand() - 0.5), -fx * 3 + (rand() - 0.5) * 2, 1.6 + rand(), -fy * 3 + (rand() - 0.5) * 2);
           }
-        } else if (st.rain && speed > 18) {
-          puffMat.color.set("#bcd2e8");
+        }
+        // Damage smoke from the nose + sparks from the broken wing.
+        if ((car.damage ?? 0) > 32 && speed > 6) {
+          puffMat.color.set("#5a5a60");
+          const rate = (car.damage ?? 0) > 65 ? 3 : 2;
+          for (let k = 0; k < rate; k++) {
+            emitPuff(car.x + fx * 2.2 + (rand() - 0.5) * 0.5, carY + 0.45, car.y + fy * 2.2 + (rand() - 0.5) * 0.5,
+              -fx * speed * 0.16 + (rand() - 0.5), 1.8 + rand() * 1.4, -fy * speed * 0.16 + (rand() - 0.5));
+          }
+        }
+        if ((car.damage ?? 0) > 48 && speed > 16) {
           for (let k = 0; k < 3; k++) {
-            emitPuff(car.x - fx * 2.4 + (rand() - 0.5) * 1.4, carY + 0.5, car.y - fy * 2.4 + (rand() - 0.5) * 1.4, -fx * speed * 0.22, 2.4 + rand() * 2, -fy * speed * 0.22);
+            const side = rand() > 0.35 ? 1 : -1;
+            emitSpark(
+              car.x + fx * 2.55 - fy * side * 0.92, carY + 0.1, car.y + fy * 2.55 + fx * side * 0.92,
+              -fx * (6 + rand() * 9) + (rand() - 0.5) * 3, 1 + rand() * 2.6, -fy * (6 + rand() * 9) + (rand() - 0.5) * 3,
+            );
+          }
+        }
+        if (st.rain && speed > 14) {
+          // Rooster tail: twin plumes from the rear tyres arcing up
+          // and back, denser/taller with speed.
+          const nSpray = speed > 45 ? 7 : speed > 28 ? 5 : 3;
+          for (let k = 0; k < nSpray; k++) {
+            const side = k % 2 === 0 ? -0.85 : 0.85;
+            emitSpray(
+              car.x - fx * 2.1 - fy * side + (rand() - 0.5) * 0.4,
+              carY + 0.35 + rand() * 0.3,
+              car.y - fy * 2.1 + fx * side + (rand() - 0.5) * 0.4,
+              -fx * speed * (0.3 + rand() * 0.22) + (rand() - 0.5) * 2.4,
+              3.2 + rand() * speed * 0.075,
+              -fy * speed * (0.3 + rand() * 0.22) + (rand() - 0.5) * 2.4,
+            );
           }
         }
         skidTimer -= dt;
@@ -5213,11 +5552,20 @@ export function Drive3D(props: Props) {
         camPos.lerp(desired, 1 - Math.exp(-dt * (5.2 + speed * 0.05)));
         camera.position.copy(camPos);
         camera.up.set(0, 1, 0);
-        // Subtle speed/off-track shake (chase only; cockpit shakes more).
-        const shake = (car.offTrack ? 0.04 : 0.01) * Math.min(1, speed / 55);
-        if (shake > 0.004 && !st.photoMode && !tvCam) {
-          camera.position.y += Math.sin(now / 31) * shake;
-          camera.position.x += Math.sin(now / 47) * shake * 0.6;
+        // Natural camera shake (adjustable, 0 = off): road texture at
+        // speed, kerb/off-track buzz, braking judder. Layered sines at
+        // incommensurate rates so it never looks like a metronome.
+        const shakeMul = st.cameraShake ?? 1;
+        const brakingNow = st.brakingRef?.current ?? false;
+        const shakeAmp = shakeMul * (
+          0.006 * Math.min(1, speed / 60)
+          + (car.offTrack ? 0.05 * Math.min(1, speed / 40) : 0)
+          + (brakingNow && speed > 25 ? 0.014 : 0)
+        );
+        if (shakeAmp > 0.0015 && !st.photoMode && !tvCam && st.cameraMode !== "cockpit") {
+          camera.position.y += (Math.sin(now / 31) + Math.sin(now / 17.3) * 0.55) * shakeAmp * 0.66;
+          camera.position.x += Math.sin(now / 47) * shakeAmp * 0.5;
+          camera.position.z += Math.sin(now / 53) * shakeAmp * 0.4;
         }
         lookTarget.lerp(desiredLook, 1 - Math.exp(-dt * 7.5));
         camera.lookAt(lookTarget);
@@ -5232,22 +5580,41 @@ export function Drive3D(props: Props) {
           // Eye points: cockpit = driver eye above/behind halo;
           // nose = front-wing tip; pod = airbox T-cam looking over
           // the halo. All look well ahead toward the apex side.
+          // Cockpit framing (Ko Han: "စီယာတိုင်ကို မြင်ရတဲ့ပုံလေ" —
+          // the view where the steering wheel is visible): eye just
+          // behind/above the helmet, pitched down so the wheel +
+          // gloves + dash sit lower-centre and are NEVER cropped,
+          // including phone landscape (915x412, aspect ~2.7). Wheel
+          // centre lands ~74% down the frame; horizon upper third.
+          const aspectNow = host.clientWidth / Math.max(1, host.clientHeight);
           const eye = st.cameraMode === "nose"
-            ? { fwd: 2.2, up: 0.78, lat: 0, lookUp: 0.52, fov: 60 }
+            ? { fwd: 2.2, up: 0.78, lat: 0, lookUp: 0.52, lookDist: 45, fov: 60 }
             : st.cameraMode === "pod"
-              ? { fwd: -0.55, up: 1.66, lat: 0, lookUp: 0.72, fov: 56 }
-              : { fwd: 0.2, up: 1.42, lat: 0.14, lookUp: 0.78, fov: 62 };
-          const cShake = (car.offTrack ? 0.03 : 0.008) * Math.min(1, speed / 50);
+              ? { fwd: -0.55, up: 1.66, lat: 0, lookUp: 0.72, lookDist: 45, fov: 56 }
+              : {
+                  fwd: -0.32, up: 1.34, lat: 0.055,
+                  lookUp: aspectNow > 1.9 ? -3.4 : aspectNow > 1.35 ? -2.9 : -2.2,
+                  lookDist: 16,
+                  fov: aspectNow > 1.9 ? 57 : aspectNow > 1.35 ? 60 : 68,
+                };
+          const cShake = shakeAmp * (st.cameraMode === "cockpit" ? 1.5 : 1);
           camera.position.set(
             car.x + fx * eye.fwd - fy * steerNow * eye.lat,
-            carY + eye.up + Math.sin(now / 29) * cShake,
+            carY + eye.up + (Math.sin(now / 29) + Math.sin(now / 16.7) * 0.5) * cShake * 0.7,
             car.y + fy * eye.fwd + fx * steerNow * eye.lat);
-          camera.up.set(0, 1, 0);
-          const eyeLookX = car.x + fx * 45 - fy * steerNow * 5;
-          const eyeLookZ = car.y + fy * 45 + fx * steerNow * 5;
-          camera.lookAt(eyeLookX, elevAtXY(eyeLookX, eyeLookZ) + eye.lookUp, eyeLookZ);
+          // Head roll into the corner (cockpit only, subtle).
+          const roll = st.cameraMode === "cockpit"
+            ? steerNow * Math.min(0.045, speed * 0.0007) * shakeMul
+            : 0;
+          camera.up.set(-fy * roll, 1, fx * roll).normalize();
+          const eyeLookX = car.x + fx * eye.lookDist - fy * steerNow * 4.2;
+          const eyeLookZ = car.y + fy * eye.lookDist + fx * steerNow * 4.2;
+          const eyeLookY = st.cameraMode === "cockpit"
+            ? carY + eye.up + eye.lookUp
+            : elevAtXY(eyeLookX, eyeLookZ) + eye.lookUp;
+          camera.lookAt(eyeLookX, eyeLookY, eyeLookZ);
           camPos.copy(camera.position);
-          lookTarget.set(eyeLookX, elevAtXY(eyeLookX, eyeLookZ) + eye.lookUp, eyeLookZ);
+          lookTarget.set(eyeLookX, eyeLookY, eyeLookZ);
           const eyeFov = st.fovEffect === false ? eye.fov : eye.fov + Math.min(5, speed * 0.06);
           if (Math.abs(camera.fov - eyeFov) > 0.05) {
             camera.fov += (eyeFov - camera.fov) * (1 - Math.exp(-dt * 2.2));
@@ -5323,6 +5690,32 @@ export function Drive3D(props: Props) {
         puffPos[i * 3 + 2] = (puffPos[i * 3 + 2] ?? 0) + (puffVel[i * 3 + 2] ?? 0) * dt;
       }
       if (puffDirty) puffGeo.attributes.position.needsUpdate = true;
+      let sparkDirty = false;
+      for (let i = 0; i < SPARKS; i++) {
+        if ((sparkLife[i] ?? 0) <= 0) continue;
+        sparkDirty = true;
+        sparkLife[i] = (sparkLife[i] ?? 0) - dt;
+        if ((sparkLife[i] ?? 0) <= 0) { sparkPos.set([-999, -999, -999], i * 3); continue; }
+        sparkVel[i * 3 + 1] = (sparkVel[i * 3 + 1] ?? 0) - 13 * dt;
+        sparkPos[i * 3] = (sparkPos[i * 3] ?? 0) + (sparkVel[i * 3] ?? 0) * dt;
+        sparkPos[i * 3 + 1] = Math.max(0.03, (sparkPos[i * 3 + 1] ?? 0) + (sparkVel[i * 3 + 1] ?? 0) * dt);
+        sparkPos[i * 3 + 2] = (sparkPos[i * 3 + 2] ?? 0) + (sparkVel[i * 3 + 2] ?? 0) * dt;
+      }
+      if (sparkDirty) sparkGeo.attributes.position.needsUpdate = true;
+      let sprayDirty = false;
+      for (let i = 0; i < SPRAY; i++) {
+        if ((sprayLife[i] ?? 0) <= 0) continue;
+        sprayDirty = true;
+        sprayLife[i] = (sprayLife[i] ?? 0) - dt;
+        if ((sprayLife[i] ?? 0) <= 0) { sprayPos.set([-999, -999, -999], i * 3); continue; }
+        sprayVel[i * 3 + 1] = (sprayVel[i * 3 + 1] ?? 0) - 5.5 * dt;
+        sprayVel[i * 3] = (sprayVel[i * 3] ?? 0) * (1 - dt * 0.9);
+        sprayVel[i * 3 + 2] = (sprayVel[i * 3 + 2] ?? 0) * (1 - dt * 0.9);
+        sprayPos[i * 3] = (sprayPos[i * 3] ?? 0) + (sprayVel[i * 3] ?? 0) * dt;
+        sprayPos[i * 3 + 1] = Math.max(0.15, (sprayPos[i * 3 + 1] ?? 0) + (sprayVel[i * 3 + 1] ?? 0) * dt);
+        sprayPos[i * 3 + 2] = (sprayPos[i * 3 + 2] ?? 0) + (sprayVel[i * 3 + 2] ?? 0) * dt;
+      }
+      if (sprayDirty) sprayGeo.attributes.position.needsUpdate = true;
       // AI cars (up to 19 in Race Weekend) + physical safety car
       // through the same car path with its special livery/flag.
       const scNow = st.safetyCarRef?.current;
@@ -5349,7 +5742,7 @@ export function Drive3D(props: Props) {
             : (LIVERY_PATTERN_IDS[
               [...ai.code].reduce((acc, ch, i) => acc + ch.charCodeAt(0) * (i + 3), 0) % LIVERY_PATTERN_IDS.length
             ] as LiveryPattern);
-          rig = buildCar(ai.color, ai.safetyCar ? "#ff7a00" : "#f2f0ea", "#16161d", false, ai.safetyCar ? "" : ai.code, aiEra, aiPattern);
+          rig = buildCar(ai.color, ai.safetyCar ? "#ff7a00" : "#f2f0ea", "#16161d", false, ai.safetyCar ? "" : ai.code, aiEra, aiPattern, aiDriverOf(ai.code, ai.color));
           if (ai.safetyCar) {
             // Roof light bar: black base + orange/yellow beacons.
             const bar = new THREE.Mesh(
@@ -5396,6 +5789,21 @@ export function Drive3D(props: Props) {
         rig.glbSpin += dt * 16;
         for (const sp of rig.extraSpin) sp.rotation.z = -rig.glbSpin;
         for (const w of rig.glbWheels) w.node.rotation.x = rig.glbSpin;
+        rig.drsFlap.rotation.z += ((ai.drsOpen ? 0.55 : 0.08) - rig.drsFlap.rotation.z) * Math.min(1, dt * 8);
+        if (st.rain && car && Math.hypot(rig.group.position.x - car.x, rig.group.position.z - car.y) < 95) {
+          const ah = heading;
+          for (let k = 0; k < 3; k++) {
+            const side = k % 2 === 0 ? -0.85 : 0.85;
+            emitSpray(
+              rig.group.position.x - Math.cos(ah) * 2.1 + Math.sin(ah) * side,
+              rig.group.position.y + 0.4,
+              rig.group.position.z - Math.sin(ah) * 2.1 - Math.cos(ah) * side,
+              -Math.cos(ah) * 13 + (rand() - 0.5) * 2.4,
+              3.6 + rand() * 3.4,
+              -Math.sin(ah) * 13 + (rand() - 0.5) * 2.4,
+            );
+          }
+        }
         const rc = COMPOUND_RING[ai.compound ?? "medium"] ?? "#ffd12e";
         for (const rm of rig.compoundRings) rm.color.set(rc);
         rig.rainLight.emissiveIntensity = st.rain ? (Math.sin(now / 130 + i) > 0 ? 3 : 0.2) : 0;

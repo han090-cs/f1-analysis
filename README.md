@@ -174,8 +174,43 @@ Track-map race replay (2026 Abu Dhabi GP, lap by lap):
   jumping to the profile or circuit guide
 - **Driving coach (Drive tab)** — compact toast advice while driving
   (braking point/corner speed, under/oversteer, off-track, DRS, tyre
-  wear/pit window, fuel, damage) in English/Myanmar with optional Web
-  Speech voice; toggleable, never blocks the centre view
+  wear/pit window, fuel, damage, lock-up, tyre temperature, gaps, lap
+  calls) in English/Myanmar. Coach + engineer radio share one voice
+  priority queue (cooldowns, critical calls interrupt, engine sound
+  ducks while speaking, volume slider): Myanmar speech when the device
+  has a Myanmar voice, otherwise English voice + Myanmar text toast —
+  labelled in-app, never garbled Burmese through an English voice
+- **Immersion pack (Drive)** — real cockpit camera framed so the
+  steering wheel is clearly visible lower-centre on phone landscape
+  (live dash canvas with gear/speed/DRS, shift-light row, coloured
+  buttons/dials, gloves + forearms that follow the turning wheel,
+  mirrors, halo, head roll); customisable driver character (helmet
+  colour/stripe/design, suit, gloves — generic, no real-driver
+  likeness/logos) seen in cockpit, garage, grid walk and podium;
+  helmet/visor view edges with animated rain drops on the visor;
+  haptic patterns (kerb double-tap, engine tick near redline, lock-up
+  stutter, collision thump; toggleable); spatial sound off by default
+  (Web Audio HRTF PannerNode: engine behind you, tyre screech split
+  left/right by loaded tyre, wide wind, rival engines placed by
+  ahead/side metres so passes sweep past — headphones recommended);
+  adjustable natural camera shake (speed/kerb/braking, 0 = off);
+  pit-stop tap-timing mini-game (jack, four wheel guns, drop — tap in
+  the green to cut the stop toward ~2.1 s, fumbles add time);
+  mid-race weather forecast with an engineer tyre-decision prompt
+  (box for inters/wets/slicks or stay out, dynamic weather on by
+  default); formation-lap tyre warming (cold tyres, weave + brake-drag
+  to heat them, temperature at the grid sets start grip; AI weave
+  too); slipstream tow + DRS trains (AI hold the tow in DRS zones and
+  pull out when close, HUD badge); damage visuals (drooping/flapping
+  front wing, nose smoke, sparks); night race floodlights (glow
+  halos, light cones, paint/track reflections) and rain rooster-tail
+  spray behind player and AI cars with reduced visibility; podium
+  celebration (confetti, trophy, driver figures, English/Myanmar);
+  pre-race grid walk (swipe past all 20 cars/drivers, tap a car for
+  driver/team/tyre/grid/quali info, skippable); and a skippable start
+  sequence (driver holding helmet walks to the car, helmet on, climbs
+  in, steering wheel attached, engine start — respects
+  prefers-reduced-motion and a settings toggle)
 - **Profiles** — driver and constructor career totals from Jolpica
 - **Iconic moments** — eight famous races with stories, key numbers, and
   in-app replay links

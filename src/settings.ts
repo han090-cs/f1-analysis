@@ -19,6 +19,14 @@ export interface F1Settings {
   fovEffect: boolean; // speed-sensitive field of view (3D)
   cameraHeight: number; // multiplier 0.7..1.6 (3D chase)
   cameraDistance: number; // multiplier 0.7..1.5 (3D chase)
+  // Immersion (2026-12-25): cockpit/helmet, haptics, spatial audio,
+  // camera shake, coach/engineer voice volume.
+  haptics: boolean;
+  spatialSound: boolean; // off by default (headphones recommended)
+  helmetView: boolean; // visor edges + rain drops in cockpit cam
+  cameraShake: number; // 0..1.5 multiplier (0 = off)
+  coachVolume: number; // 0..1 speech volume
+  startSequence: boolean; // driver walk-up intro (skippable)
 }
 
 const KEY = "f1-settings";
@@ -41,6 +49,12 @@ const DEFAULTS: F1Settings = {
   fovEffect: true,
   cameraHeight: 0.96,
   cameraDistance: 0.94,
+  haptics: true,
+  spatialSound: false,
+  helmetView: true,
+  cameraShake: 1,
+  coachVolume: 0.9,
+  startSequence: true,
 };
 
 const clampNum = (v: unknown, lo: number, hi: number, fallback: number): number =>
@@ -66,6 +80,12 @@ function sanitize(s: F1Settings): F1Settings {
     brakeCurve: clampNum(s.brakeCurve, 0.6, 1.8, DEFAULTS.brakeCurve),
     cameraHeight: clampNum(s.cameraHeight, 0.7, 1.6, DEFAULTS.cameraHeight),
     cameraDistance: clampNum(s.cameraDistance, 0.7, 1.5, DEFAULTS.cameraDistance),
+    haptics: bool(s.haptics, DEFAULTS.haptics),
+    spatialSound: bool(s.spatialSound, DEFAULTS.spatialSound),
+    helmetView: bool(s.helmetView, DEFAULTS.helmetView),
+    cameraShake: clampNum(s.cameraShake, 0, 1.5, DEFAULTS.cameraShake),
+    coachVolume: clampNum(s.coachVolume, 0, 1, DEFAULTS.coachVolume),
+    startSequence: bool(s.startSequence, DEFAULTS.startSequence),
   };
 }
 
@@ -78,6 +98,9 @@ export function loadSettings(): F1Settings {
       // defaults; any slider the user actually moved is kept as-is.
       const untouched = stored.steerSensitivity === 1 && stored.throttleCurve === 1
         && stored.brakeCurve === 1 && stored.cameraHeight === 1 && stored.cameraDistance === 1;
+      if (stored.haptics === undefined) {
+        try { stored.haptics = window.localStorage.getItem("f1-haptics") !== "0"; } catch { /* keep default */ }
+      }
       return sanitize(untouched
         ? { ...DEFAULTS, ...stored, steerSensitivity: DEFAULTS.steerSensitivity, throttleCurve: DEFAULTS.throttleCurve, brakeCurve: DEFAULTS.brakeCurve, cameraHeight: DEFAULTS.cameraHeight, cameraDistance: DEFAULTS.cameraDistance }
         : { ...DEFAULTS, ...stored });
@@ -86,8 +109,11 @@ export function loadSettings(): F1Settings {
     const mirror = window.localStorage.getItem("f1-mirror");
     const coach = window.localStorage.getItem("f1-coach");
     const coachVoice = window.localStorage.getItem("f1-coach-voice");
+    let haptics = true;
+    try { haptics = window.localStorage.getItem("f1-haptics") !== "0"; } catch { /* default on */ }
     return {
       ...DEFAULTS,
+      haptics,
       mirror: mirror === null ? null : mirror === "1",
       coach: coach !== "0",
       coachVoice: coachVoice === "1",
@@ -111,6 +137,7 @@ export function saveSettings(patch: Partial<F1Settings>): F1Settings {
     if (patch.coachVoice !== undefined) {
       window.localStorage.setItem("f1-coach-voice", patch.coachVoice ? "1" : "0");
     }
+    if (patch.haptics !== undefined) window.localStorage.setItem("f1-haptics", patch.haptics ? "1" : "0");
   } catch { /* storage unavailable */ }
   return next;
 }

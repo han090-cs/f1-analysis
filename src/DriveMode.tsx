@@ -6,7 +6,8 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState, type PointerEvent
 import { CIRCUITS } from "./circuits-data";
 import { EngineSound, gearAndRpm, type EraSoundProfile } from "./audio";
 import { CIRCUIT_OUTLINE, type Lang, type RaceData } from "./lib";
-import type { CarEra, Quality, TimeOfDay } from "./Drive3D";
+import type { CarEra, DriverDesign, DriverPattern, Quality, TimeOfDay } from "./Drive3D";
+import { hasMyanmarVoice, speechAvailable, voiceQueue, type VoicePriority } from "./voice";
 import { loadSettings, saveSettings, type F1Settings, type RacingLineLevel } from "./settings";
 import {
   AI_BALANCE, analyzeLap, elevationProfile, racingLine, resampleTrace,
@@ -169,6 +170,34 @@ const D = {
     pitLimiter: "Limiter",
     adaptiveAi: "Adaptive AI (arcade)",
     noOvertaking: "NO OVERTAKING",
+    spatial: "Spatial sound (headphones)", helmetView: "Helmet / visor view",
+    cameraShake: "Camera shake", coachVolume: "Coach voice volume",
+    voiceNote: "Coach + engineer speak through one queue (priority + cooldowns, engine ducks). No Myanmar voice on this device = English voice + Myanmar text toast.",
+    voiceNoteMy: "Myanmar voice found on this device — coach speaks Myanmar.",
+    immersion: "Immersion",
+    pitGame: "Pit stop — tap in the green!", pitGameNote: "Tap (or Space) when the needle is in the green zone. Perfect/good = faster stop, miss = fumble +time. Arcade mini-game.",
+    pitPerfect: "PERFECT", pitGood: "GOOD", pitMiss: "FUMBLE",
+    pitJack: "JACK UP", pitGun: "WHEEL GUN", pitDrop: "DROP + GO",
+    weatherCall: "Engineer weather call", weatherStay: "Stay out",
+    weatherRainSoon: "Rain in ~12 seconds — box for inters/wets, or stay out?",
+    weatherDrySoon: "Track drying in ~12 seconds — box for slicks, or stay out?",
+    formationWarm: "Tyre warming — weave + brake to heat the tyres",
+    tyreReady: "Tyres in the window — good start grip",
+    tyreColdStart: "Tyres cold — careful, low start grip",
+    slipstream: "SLIPSTREAM", drsTrain: "DRS TRAIN",
+    podiumTitle: "Podium celebration", podiumClose: "Close celebration",
+    driverTitle: "Your driver", driverNote: "Helmet, suit and gloves — generic design, no real-driver likeness or logos. Seen in cockpit, garage and on the podium.",
+    helmetColour: "Helmet colour", helmetStripe: "Helmet stripe", suitColour: "Suit colour", gloveColour: "Gloves colour",
+    driverPattern: "Helmet design", patStripe: "Stripe", patSplit: "Split", patBand: "Band", patPlain: "Plain",
+    startSeq: "Start sequence", startSeqSkip: "SKIP",
+    seqWalk: "Driver walks to the car, helmet in hand…",
+    seqHelmet: "Helmet on. Visor down.",
+    seqClimb: "Climbing into the cockpit…",
+    seqWheel: "Steering wheel attached — dash alive.",
+    seqEngine: "Engine start! Ready to drive.",
+    gridWalk: "Grid walk", gridWalkNote: "Swipe to walk the grid — tap a car for driver / team / tyre / grid info.",
+    gridWalkClose: "Close grid walk", gridPos: "Grid", teamLabel: "Team (arcade)",
+    qualiTime: "Quali time", walkPlay: "Auto-walk", walkPause: "Pause walk",
   },
   my: {
     title: "မောင်းရန် (Drive)",
@@ -322,6 +351,34 @@ const D = {
     pitLimiter: "Limiter",
     adaptiveAi: "Adaptive AI (arcade)",
     noOvertaking: "ကျော်မတက်ရ (NO OVERTAKING)",
+    spatial: "Spatial sound (နားကြပ်ဖြင့်)", helmetView: "Helmet / visor view (ဦးထုပ် မြင်ကွင်း)",
+    cameraShake: "Camera shake (တုန်ခါမှု)", coachVolume: "Coach အသံ volume",
+    voiceNote: "Coach + engineer က queue တစ်ခုတည်းဖြင့် ပြောသည် (priority + cooldown၊ engine အသံ လျှော့ပေး)။ ဒီ device မှာ Myanmar voice မရှိရင် English voice + Myanmar စာသား toast ပြမည်။",
+    voiceNoteMy: "ဒီ device မှာ Myanmar voice ရှိသည် — coach က မြန်မာလို ပြောမည်။",
+    immersion: "Immersion (နစ်မြုပ်မှု)",
+    pitGame: "Pit stop — အစိမ်းရောင်ထဲ tap လုပ်!", pitGameNote: "Needle အစိမ်းရောင် zone ထဲ ရောက်ရင် tap (သို့ Space) နှိပ်။ Perfect/good = stop မြန်၊ miss = fumble အချိန်ပို။ Arcade mini-game။",
+    pitPerfect: "PERFECT", pitGood: "GOOD", pitMiss: "FUMBLE",
+    pitJack: "JACK တင်", pitGun: "WHEEL GUN", pitDrop: "ချ + သွား",
+    weatherCall: "Engineer ရာသီဥတု အခေါ်", weatherStay: "ဆက်မောင်း (Stay out)",
+    weatherRainSoon: "၁၂ စက္ကန့်အတွင်း မိုးလာမည် — inter/wet အတွက် box ဝင်မလား၊ ဆက်မောင်းမလား?",
+    weatherDrySoon: "၁၂ စက္ကန့်အတွင်း လမ်းခြောက်လာမည် — slick အတွက် box ဝင်မလား၊ ဆက်မောင်းမလား?",
+    formationWarm: "Tyre ပူအောင် — weave လုပ်ပြီး brake နင်းပေး",
+    tyreReady: "Tyre window ထဲမှာ — start grip ကောင်း",
+    tyreColdStart: "Tyre အေးနေသေး — သတိထား၊ start grip နည်း",
+    slipstream: "SLIPSTREAM", drsTrain: "DRS TRAIN",
+    podiumTitle: "Podium အောင်ပွဲ", podiumClose: "အောင်ပွဲ ပိတ်",
+    driverTitle: "ကိုယ့် driver", driverNote: "ဦးထုပ်၊ suit နှင့် လက်အိတ် — generic design၊ driver အစစ် ပုံတူ/logo မပါ။ Cockpit၊ garage နှင့် podium မှာ မြင်ရမည်။",
+    helmetColour: "ဦးထုပ် အရောင်", helmetStripe: "ဦးထုပ် stripe", suitColour: "Suit အရောင်", gloveColour: "လက်အိတ် အရောင်",
+    driverPattern: "ဦးထုပ် design", patStripe: "Stripe", patSplit: "Split", patBand: "Band", patPlain: "Plain",
+    startSeq: "Start sequence (အစ အစီအစဉ်)", startSeqSkip: "ကျော်မည် (SKIP)",
+    seqWalk: "Driver က ဦးထုပ်ကိုင်ပြီး ကားဆီ လျှောက်လာနေပြီ…",
+    seqHelmet: "ဦးထုပ် ဆောင်းပြီ။ Visor ချပြီ။",
+    seqClimb: "Cockpit ထဲ တက်နေပြီ…",
+    seqWheel: "စီယာတိုင် တပ်ပြီ — dash မီးလင်းပြီ။",
+    seqEngine: "Engine စပြီ! မောင်းရန် အသင့်ဖြစ်ပြီ။",
+    gridWalk: "Grid walk (grid လျှောက်ကြည့်)", gridWalkNote: "Swipe လုပ်ပြီး grid လျှောက်ကြည့် — ကားကို tap ရင် driver / team / tyre / grid info ပြမည်။",
+    gridWalkClose: "Grid walk ပိတ်", gridPos: "Grid အဆင့်", teamLabel: "Team (arcade)",
+    qualiTime: "Quali အချိန်", walkPlay: "Auto-walk", walkPause: "Walk ရပ်",
   },
 } as const;
 
@@ -339,6 +396,7 @@ interface CarDesign {
   /** AI field mixes eras instead of matching the player's era */
   aiMixedEras?: boolean;
   pattern?: LiveryPattern;
+  driver?: DriverDesign;
 }
 const DEFAULT_CAR: CarDesign = {
   body: "#e10600",
@@ -350,6 +408,7 @@ const DEFAULT_CAR: CarDesign = {
   era: "2026",
   aiMixedEras: false,
   pattern: "classic",
+  driver: { helmet: "#ffd12e", helmetStripe: "#16161d", suit: "#e10600", gloves: "#f2f0ea", pattern: "stripe" },
 };
 /** Era selector metadata. Power/top-speed/grip/downforce are arcade
  *  figures; ERA_PERF below derives the actual driving multipliers
@@ -426,7 +485,7 @@ type Flag = "green" | "yellow" | "safety" | "red";
 interface AiCar {
   arc: number; speed: number; skill: number; lane: number; code: string; color: string;
   dist: number; compound: Compound; pitTimer: number; pitLap: number; pitted: boolean; grid: number;
-  spinTimer?: number; battleCooldown?: number;
+  spinTimer?: number; battleCooldown?: number; drsOpen?: boolean;
   pitPhase?: PitPhase; pitPendingCompound?: Compound;
 }
 export interface RemoteCarState {
@@ -554,6 +613,64 @@ export function CarShape({ design, steer = 0, braking = false, drsOpen = false, 
         {number}
       </text>
     </g>
+  );
+}
+
+/** Generic driver character (front view): customisable helmet design,
+ *  suit and gloves. No real-driver likeness or logos. Used in the
+ *  garage preview, grid walk, podium and start sequence. */
+export function DriverFigure({ driver, helmetOn = true, wave = false }: {
+  driver: DriverDesign; helmetOn?: boolean; wave?: boolean;
+}) {
+  const d = driver;
+  return (
+    <svg viewBox="0 0 100 124" className="block h-full w-full" role="img" aria-label="Driver">
+      {/* legs */}
+      <path d="M38 78 L34 118 L46 118 L49 88 L51 88 L54 118 L66 118 L62 78 Z" fill={d.suit} />
+      <rect x="32" y="116" width="15" height="6" rx="2" fill="#16161d" />
+      <rect x="53" y="116" width="15" height="6" rx="2" fill="#16161d" />
+      {/* torso suit + chest stripe + harness */}
+      <path d="M32 42 Q50 34 68 42 L64 80 L36 80 Z" fill={d.suit} />
+      <path d="M32 52 L68 52 L66 62 L34 62 Z" fill={d.helmetStripe} opacity={0.9} />
+      <path d="M40 40 L48 78 M60 40 L52 78" stroke="#16161d" strokeWidth="4" fill="none" opacity={0.75} />
+      {/* arms + gloves */}
+      {wave ? (
+        <>
+          <path d="M34 46 Q18 40 14 20" stroke={d.suit} strokeWidth="11" fill="none" strokeLinecap="round" />
+          <circle cx="13" cy="16" r="7" fill={d.gloves} />
+          <path d="M66 46 Q78 58 76 74" stroke={d.suit} strokeWidth="11" fill="none" strokeLinecap="round" />
+          <circle cx="76" cy="78" r="7" fill={d.gloves} />
+        </>
+      ) : (
+        <>
+          <path d="M34 46 Q22 58 24 74" stroke={d.suit} strokeWidth="11" fill="none" strokeLinecap="round" />
+          <circle cx="25" cy="78" r="7" fill={d.gloves} />
+          <path d="M66 46 Q78 58 76 74" stroke={d.suit} strokeWidth="11" fill="none" strokeLinecap="round" />
+          <circle cx="75" cy="78" r="7" fill={d.gloves} />
+        </>
+      )}
+      {helmetOn ? (
+        <g>
+          <circle cx="50" cy="24" r="19" fill={d.helmet} />
+          {d.pattern === "stripe" && <path d="M44 6 Q50 3 56 6 L54 24 L46 24 Z" fill={d.helmetStripe} />}
+          {d.pattern === "band" && <path d="M31 18 Q50 10 69 18 L69 27 Q50 20 31 27 Z" fill={d.helmetStripe} />}
+          {d.pattern === "split" && <path d="M50 5 A19 19 0 0 1 50 43 Z" fill={d.helmetStripe} />}
+          {/* visor */}
+          <path d="M33 22 Q50 16 67 22 L65 30 Q50 25 35 30 Z" fill="#10141c" />
+          <path d="M36 23 Q50 18 64 23" stroke="#7aa7c7" strokeWidth="1.6" fill="none" opacity={0.8} />
+          <path d="M40 38 Q50 42 60 38 L58 44 L42 44 Z" fill={d.helmet} />
+        </g>
+      ) : (
+        <g>
+          <circle cx="50" cy="24" r="15" fill="#c89878" />
+          <path d="M35 22 Q38 8 50 8 Q62 8 65 22 Q58 14 50 15 Q42 14 35 22Z" fill="#241a12" />
+          {/* helmet held in hand */}
+          <circle cx="76" cy="86" r="13" fill={d.helmet} />
+          {d.pattern !== "plain" && <path d="M72 74 Q76 72 80 74 L79 86 L73 86 Z" fill={d.helmetStripe} />}
+          <path d="M65 84 Q76 80 87 84 L86 89 Q76 86 66 89 Z" fill="#10141c" />
+        </g>
+      )}
+    </svg>
   );
 }
 
@@ -965,12 +1082,12 @@ export function DriveMode({
   coachRef.current.voice = coachVoice;
   const setCoachOn = (v: boolean) => {
     setCoachOnState(v);
-    if (!v) { setCoachMsg(""); try { window.speechSynthesis?.cancel(); } catch { /* noop */ } }
+    if (!v) { setCoachMsg(""); voiceQueue.cancelAll(); }
     saveSettings({ coach: v });
   };
   const setCoachVoice = (v: boolean) => {
     setCoachVoiceState(v);
-    if (!v) { try { window.speechSynthesis?.cancel(); } catch { /* noop */ } }
+    if (!v) voiceQueue.cancelAll();
     saveSettings({ coachVoice: v });
   };
   // Driving assists + feel (shared settings record with Settings page)
@@ -1004,22 +1121,23 @@ export function DriveMode({
   }, [outlineId]);
   const [tiltOn, setTiltOn] = useState(false);
   const tiltRef = useRef({ on: false, steer: 0, zero: null as number | null });
-  const [hapticsOn, setHapticsOn] = useState<boolean>(() => {
-    try { return window.localStorage.getItem("f1-haptics") !== "0"; } catch { return true; }
-  });
+  const hapticsOn = feel.haptics;
   const hapticsRef = useRef(true);
   hapticsRef.current = hapticsOn;
   const lastBuzzRef = useRef(0);
-  const buzz = (pattern: number | number[]) => {
+  // Haptic patterns: kerb = short double-tap buzz, engine = tiny tick
+  // at high rpm, lockup = stutter, collision = long thump (force:
+  // bypasses the rate limit so impacts always land).
+  const buzz = (pattern: number | number[], force = false) => {
     if (!hapticsRef.current) return;
     const now = performance.now();
-    if (now - lastBuzzRef.current < 180) return;
+    if (!force && now - lastBuzzRef.current < 95) return;
     lastBuzzRef.current = now;
     try { navigator.vibrate?.(pattern); } catch { /* unsupported */ }
   };
   const buzzRef = useRef(buzz);
   buzzRef.current = buzz;
-  const [autoWeather, setAutoWeather] = useState(false);
+  const [autoWeather, setAutoWeather] = useState(true); // dynamic weather on by default (toggle in controls)
   const autoWeatherRef = useRef(false);
   autoWeatherRef.current = autoWeather;
   const [setup, setSetupState] = useState<Setup>(() => {
@@ -1058,24 +1176,59 @@ export function DriveMode({
     giveBack: null as null | { code: string; until: number },
     adaptiveFactor: 1, cleanLaps: [] as number[], lapDirty: false,
     onFormationDone: null as null | (() => void), offTrackPrev: false, qualiBest: null as number | null,
-    nextWeatherAt: Infinity, collisionCooldown: 0, kerbBuzzAt: 0,
+    nextWeatherAt: Infinity, collisionCooldown: 0, kerbBuzzAt: 0, weatherWarned: false,
+    slipstream: 0, drsTrain: 0, weaveHeat: 0, lastSteerSign: 0,
   });
+  // Immersion overlays: pit mini-game, weather call, podium, grid
+  // walk, start sequence.
+  const [pitGame, setPitGame] = useState<{ step: number; results: string[]; startedAt: number } | null>(null);
+  const pitGameRef = useRef(pitGame);
+  pitGameRef.current = pitGame;
+  const [weatherPrompt, setWeatherPrompt] = useState<{ toRain: boolean } | null>(null);
+  const [podiumShow, setPodiumShow] = useState(false);
+  const [gridWalk, setGridWalk] = useState(false);
+  const [gridSel, setGridSel] = useState<string | null>(null);
+  const [startStage, setStartStage] = useState(0);
+  const [startSeq, setStartSeq] = useState<boolean>(() => {
+    try {
+      if (!loadSettings().startSequence) return false;
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return false;
+      if (window.sessionStorage.getItem("f1-start-seq-done") === "1") return false;
+    } catch { /* show it */ }
+    return true;
+  });
+  const [myVoice, setMyVoice] = useState<boolean>(() => hasMyanmarVoice());
+  useEffect(() => {
+    const check = () => setMyVoice(hasMyanmarVoice());
+    check();
+    try { window.speechSynthesis?.addEventListener?.("voiceschanged", check); } catch { /* noop */ }
+    return () => { try { window.speechSynthesis?.removeEventListener?.("voiceschanged", check); } catch { /* noop */ } };
+  }, []);
+  const pitTapRef = useRef<() => void>(() => {});
+  const dashRef = useRef({ gear: "N", speedKmh: 0, rpm: 0, redline: 13600, drs: false });
+  const hapticFxRef = useRef({ gear: 0, engineAt: 0, lockAt: 0 });
   weekendRef.current.mode = mode;
   weekendRef.current.difficulty = difficulty;
   weekendRef.current.raceLaps = raceLaps;
   const setPhase = (ph: Phase) => { weekendRef.current.phase = ph; setPhaseState(ph); };
   const setFlag = (f: Flag) => { weekendRef.current.flag = f; setFlagState(f); };
-  const pushRadio = (en: string, my: string) => {
+  const pushRadio = (en: string, my: string, priority?: VoicePriority) => {
     const msg = lang === "my" ? my : en;
     setRadio(msg);
     if (radioVoiceRef.current) {
-      try {
-        const u = new SpeechSynthesisUtterance(msg);
-        u.lang = lang === "my" ? "my-MM" : "en-GB";
-        u.rate = 1.08;
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(u);
-      } catch { /* voice unsupported — radio text still shows */ }
+      // Priority: flags/penalties/contact interrupt; pit/lap/position
+      // queue; the rest is low. One queue with the coach, engine ducks.
+      const pri: VoicePriority = priority ?? (
+        /red flag|safety car|yellow|penalty|contact|barrier|lights out|jump start/i.test(en) ? 3
+        : /box|pit|lap|position|green|rain|drying|formation|grid|podium|chequered/i.test(en) ? 2
+        : 1
+      );
+      voiceQueue.say({
+        en, my, lang, priority: pri,
+        volume: feelRef.current.coachVolume,
+        key: `radio-${en.slice(0, 28)}`,
+        cooldownMs: pri >= 3 ? 2500 : 7000,
+      });
     }
   };
   useEffect(() => {
@@ -1181,19 +1334,17 @@ export function DriveMode({
       const now = Date.now();
       if (coachMsg && now > st.hideAt) setCoachMsg("");
       const speed = Math.hypot(car.vx, car.vy);
-      const say = (key: string, en: string, my: string, cooldownMs: number) => {
+      const say = (key: string, en: string, my: string, cooldownMs: number, priority: VoicePriority = 1) => {
         if (now - (st.last[key] ?? 0) < cooldownMs) return false;
         st.last[key] = now;
         st.hideAt = now + 4200;
         setCoachMsg(lang === "my" ? my : en);
         if (st.voice) {
-          try {
-            const u = new SpeechSynthesisUtterance(lang === "my" ? my : en);
-            u.lang = lang === "my" ? "my-MM" : "en-GB";
-            u.rate = 1.05;
-            window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(u);
-          } catch { /* voice unsupported — toast still shows */ }
+          voiceQueue.say({
+            en, my, lang, priority,
+            volume: feelRef.current.coachVolume,
+            key: `coach-${key}`, cooldownMs,
+          });
         }
         return true;
       };
@@ -1201,13 +1352,13 @@ export function DriveMode({
         if (say("welcome", "Coach on — brake in a straight line, turn, then throttle out. Tips appear here.", "နည်းပြ ဖွင့်ထားပြီ — ဖြောင့်ဖြောင့် brake နင်း၊ ကွေ့၊ ပြီးမှ throttle ပေး။ အကြံများ ဒီမှာ ပေါ်မည်။", 999999999)) return;
       }
       if (car.offTrack && speed > 6) {
-        if (say("off", "Off track — lift off and rejoin slowly at a shallow angle.", "Track ပြင်ပ ရောက်နေပြီ — throttle လျှော့ပြီး ထောင့်ကျဉ်းကျဉ်းဖြင့် ဖြည်းဖြည်း ပြန်ဝင်။", 9000)) return;
+        if (say("off", "Off track — lift off and rejoin slowly at a shallow angle.", "Track ပြင်ပ ရောက်နေပြီ — throttle လျှော့ပြီး ထောင့်ကျဉ်းကျဉ်းဖြင့် ဖြည်းဖြည်း ပြန်ဝင်။", 9000, 2)) return;
       }
       if (car.gripState === "under" && speed > 14) {
-        if (say("under", "Understeer — you are turning too much. Ease the steering and brake earlier.", "Understeer — steering အလွန်လှည့်နေသည်။ Steering လျှော့ပြီး စောစော brake နင်း။", 12000)) return;
+        if (say("under", "Understeer — you are turning too much. Ease the steering and brake earlier.", "Understeer — steering အလွန်လှည့်နေသည်။ Steering လျှော့ပြီး စောစော brake နင်း။", 12000, 2)) return;
       }
       if (car.gripState === "over" && speed > 9) {
-        if (say("over", "Oversteer — rear is sliding. Ease off the throttle, steer into it gently.", "Oversteer — နောက်ပိုင်း လျှောနေသည်။ Throttle လျှော့ပြီး steering ကို ဖြည်းဖြည်း ပြန်လှည့်။", 12000)) return;
+        if (say("over", "Oversteer — rear is sliding. Ease off the throttle, steer into it gently.", "Oversteer — နောက်ပိုင်း လျှောနေသည်။ Throttle လျှော့ပြီး steering ကို ဖြည်းဖြည်း ပြန်လှည့်။", 12000, 2)) return;
       }
       // Braking point: pace target ~2.4s ahead much slower than now.
       if (speed > 34 && !car.offTrack) {
@@ -1232,7 +1383,33 @@ export function DriveMode({
         if (say("fuel", `Fuel ${Math.round(car.fuel)}% — plan a pit stop soon.`, `ဆီ ${Math.round(car.fuel)}% — မကြာမီ pit ဝင်ရန် စီစဉ်ထား။`, 30000)) return;
       }
       if (car.damage > 32) {
-        if (say("damage", `Damage ${Math.round(car.damage)}% — pit to repair the wing and regain grip.`, `ပျက်စီးမှု ${Math.round(car.damage)}% — wing ပြင်ရန် pit ဝင်၊ grip ပြန်ရမည်။`, 30000)) return;
+        if (say("damage", `Damage ${Math.round(car.damage)}% — pit to repair the wing and regain grip.`, `ပျက်စီးမှု ${Math.round(car.damage)}% — wing ပြင်ရန် pit ဝင်၊ grip ပြန်ရမည်။`, 30000, 2)) return;
+      }
+      if (car.lockup && speed > 20) {
+        if (say("lockup", "Front lock-up — ease off the brake a touch, then squeeze again.", "Front lock-up — brake နည်းနည်း လျှော့ပြီး ပြန်ဖိ။", 14000, 2)) return;
+      }
+      if (car.tyreTemp > 118 && speed > 20) {
+        if (say("tyreHot", `Tyres overheating at ${Math.round(car.tyreTemp)} degrees — back off for a corner or two.`, `Tyre အပူလွန်နေပြီ ${Math.round(car.tyreTemp)}°C — corner တစ်ခု နှစ်ခု လျှော့မောင်း။`, 26000)) return;
+      }
+      // Gap call (weekend): nearest car ahead/behind, every ~35 s.
+      {
+        const wk2 = weekendRef.current;
+        if (wk2.mode === "weekend" && wk2.phase === "race" && aiRef.current.length > 0) {
+          const ahead = aiRef.current.filter((a) => a.dist > wk2.playerDist).sort((a, b) => a.dist - b.dist)[0];
+          const behind = aiRef.current.filter((a) => a.dist < wk2.playerDist).sort((a, b) => b.dist - a.dist)[0];
+          const gapS = (m: number) => Math.max(0.1, m / Math.max(18, speed)).toFixed(1);
+          if (ahead && ahead.dist - wk2.playerDist < 130) {
+            if (say("gapAhead", `Gap ahead: ${ahead.code}, ${gapS(ahead.dist - wk2.playerDist)} seconds. DRS train if you stay close.`, `ရှေ့ gap: ${ahead.code}၊ ${gapS(ahead.dist - wk2.playerDist)} စက္ကန့်။ အနီးကပ်နေရင် DRS train ရမည်။`, 35000, 0)) return;
+          } else if (behind && wk2.playerDist - behind.dist < 90) {
+            if (say("gapBehind", `${behind.code} is ${gapS(wk2.playerDist - behind.dist)} seconds behind — defend the inside.`, `${behind.code} က ${gapS(wk2.playerDist - behind.dist)} စက္ကန့် နောက်မှာ — inside ကို ကာကွယ်။`, 35000, 0)) return;
+          }
+        }
+      }
+      // Lap call: last lap vs best.
+      if (car.lastLap !== null && car.bestLap !== null && speed > 25) {
+        const diff = car.lastLap - car.bestLap;
+        if (say("lapCall", diff <= 0.05 ? "That was your best lap — keep this rhythm." : `Last lap ${diff.toFixed(1)} seconds off your best — clean exits gain it back.`,
+          diff <= 0.05 ? "အဲဒါ best lap ပဲ — ဒီ rhythm ဆက်ထား။" : `နောက် lap က best ထက် ${diff.toFixed(1)} စက္ကန့် နှေးသည် — corner exit သန့်ရင် ပြန်ရမည်။`, 45000, 0)) return;
       }
     }, 500);
     return () => window.clearInterval(timer);
@@ -1357,6 +1534,7 @@ export function DriveMode({
       if (e.code === "KeyM") { setMirrorOn(!mirrorRef.current); return; }
       if (e.code === "KeyO") { photoToggleRef.current(); return; }
       if (e.code === "KeyT") { resetRef.current(); return; }
+      if (e.code === "Space" && pitGameRef.current) { e.preventDefault(); pitTapRef.current(); return; }
       if (set(e.code, true)) e.preventDefault();
     };
     const up = (e: KeyboardEvent) => { if (set(e.code, false)) e.preventDefault(); };
@@ -1374,11 +1552,15 @@ export function DriveMode({
     if (soundOn) {
       if (!engineRef.current) engineRef.current = new EngineSound();
       engineRef.current.setVolume(loadSettings().volume);
+      engineRef.current.setSpatial(feelRef.current.spatialSound);
+      voiceQueue.setDuckHook((on) => engineRef.current?.setDuck(on));
       engineRef.current.start();
     } else {
       engineRef.current?.stop();
+      voiceQueue.setDuckHook(null);
     }
   }, [soundOn]);
+  useEffect(() => { engineRef.current?.setSpatial(feel.spatialSound); }, [feel.spatialSound]);
   useEffect(() => () => { engineRef.current?.dispose(); engineRef.current = null; }, []);
 
   // Physics loop
@@ -1449,6 +1631,7 @@ export function DriveMode({
               car.tyreWear = 0; car.tyreTemp = 88; // tyre blankets
               car.fuel = Math.min(100, car.fuel + 45);
             }
+            setPitGame(null);
             if (wk.pitPhase === "box") {
               wk.pitPhase = "exit";
               wk.playerPitted = true;
@@ -1466,19 +1649,34 @@ export function DriveMode({
             }
           }
         }
-        // Dynamic weather: mid-race change when Auto is on (engineer radio).
+        // Dynamic weather: forecast call ~12 s before the change with
+        // a tyre decision prompt (engineer radio), then the change.
         if (autoWeatherRef.current && inWeekend && wk.phase === "race" && !wk.finished) {
           const raceT2 = nowRef.current - wk.raceStart;
           if (wk.nextWeatherAt === Infinity) wk.nextWeatherAt = raceT2 + 35 + Math.random() * 45;
+          if (!wk.weatherWarned && wk.nextWeatherAt - raceT2 < 12 && wk.nextWeatherAt - raceT2 > 0) {
+            wk.weatherWarned = true;
+            const toRainSoon = !optsRef.current.rain;
+            setWeatherPrompt({ toRain: toRainSoon });
+            pushRadio(
+              toRainSoon ? "Weather call: rain in about 12 seconds. Box for inters or wets, or stay out — your call." : "Weather call: track drying in about 12 seconds. Box for slicks, or stay out — your call.",
+              toRainSoon ? "ရာသီဥတု အခေါ်: ၁၂ စက္ကန့်အတွင်း မိုးလာမည်။ Inter/wet အတွက် box ဝင်မလား ဆက်မောင်းမလား — ကိုယ့်ဆုံးဖြတ်ချက်။" : "ရာသီဥတု အခေါ်: ၁၂ စက္ကန့်အတွင်း လမ်းခြောက်လာမည်။ Slick အတွက် box ဝင်မလား ဆက်မောင်းမလား — ကိုယ့်ဆုံးဖြတ်ချက်။",
+              3,
+            );
+            buzzRef.current([50, 40, 50], true);
+          }
           if (raceT2 > wk.nextWeatherAt) {
             wk.nextWeatherAt = raceT2 + 60 + Math.random() * 70;
+            wk.weatherWarned = false;
+            setWeatherPrompt(null);
             const toRain = !optsRef.current.rain;
             setRainOn(toRain);
             pushRadio(
               toRain ? "Rain arriving — box for wets if it gets heavy, careful on the brakes." : "Rain easing, track drying — slicks will come back to you.",
               toRain ? "မိုးလာနေပြီ — ပြင်းလာရင် wet tyre အတွက် box ဝင်၊ brake သတိထား။" : "မိုးစဲနေပြီ၊ လမ်း ခြောက်လာပြီ — slick tyre ပြန်ကောင်းလာမည်။",
+              3,
             );
-            buzzRef.current(60);
+            buzzRef.current(60, true);
           }
         }
         // Flag events during the race
@@ -1619,7 +1817,34 @@ export function DriveMode({
           drsAllowed = wk.phase === "race" && car.lapCount >= 1 && wk.flag === "green" && Boolean(ahead) && (ahead!.dist - wk.playerDist) < 58;
         }
         car.drsOpen = eraPerf.drs && inDrs && throttleIn && !rain && fwd > 40 && drsAllowed;
-        let topSpeed = car.offTrack ? 30 : ((rain ? 74 : 92) * eraPerf.top) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05 - (su.wing - 5) * 1.1 - car.damage * 0.16;
+        // Slipstream + DRS train: tow from the car ahead (strongest
+        // 8-45 m, aligned), and a train count when a chain of cars is
+        // each within DRS range of the next — everyone gets DRS and
+        // nobody can break away (arcade model, labelled in HUD).
+        {
+          let slip = 0;
+          let train = 0;
+          if ((optsRef.current.opponents || inWeekend) && fwd > 35 && wk.pitPhase === "none") {
+            const sorted = aiRef.current
+              .filter((a) => (a.pitPhase ?? "none") === "none")
+              .map((a) => a.dist)
+              .sort((a, b) => a - b);
+            const aheadDist = sorted.find((d) => d > wk.playerDist + 3);
+            if (aheadDist !== undefined) {
+              const gap = aheadDist - wk.playerDist;
+              if (gap < 48) slip = Math.max(0, 1 - gap / 48) * (gap < 7 ? 0.45 : 1);
+              // Chain ahead: consecutive gaps under 58 m.
+              let prev = wk.playerDist;
+              for (const d of sorted) {
+                if (d <= prev + 3) continue;
+                if (d - prev < 58) { train += 1; prev = d; } else break;
+              }
+            }
+          }
+          wk.slipstream = slip;
+          wk.drsTrain = car.drsOpen && train >= 2 ? train : 0;
+        }
+        let topSpeed = car.offTrack ? 30 : ((rain ? 74 : 92) * eraPerf.top) + (car.drsOpen ? 9 : 0) + wk.slipstream * 5.5 - car.tyreWear * 0.05 - (su.wing - 5) * 1.1 - car.damage * 0.16;
         // Flags cap the PLAYER too, not just the AI (audit defect 5):
         // safety-car pace cap 34 m/s (SC itself runs ~31 so the field
         // bunches); yellow = 82% pace, matching the AI yellow factor.
@@ -1676,7 +1901,7 @@ export function DriveMode({
           + Math.max(0, Math.abs(car.slip) - 0.18) * pedalRef.current.throttle * 1.6)
           * (1 + (1 - eraPerf.grip) * 0.9) / (1 + car.aeroG * 0.55)); // classic tyres spin up easier; aero load plants the rears
         if (pedalRef.current.throttle > 0.01) {
-          fwd += 16.5 * eraPerf.accel * fuelFactor * pedalRef.current.throttle
+          fwd += 16.5 * eraPerf.accel * fuelFactor * (1 + wk.slipstream * 0.22) * pedalRef.current.throttle
             * (1 - 0.38 * car.wheelspin)
             * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
         }
@@ -1704,7 +1929,7 @@ export function DriveMode({
             - (rain ? 0.07 : 0) - car.tyreWear * 0.0006
             - (car.tyreTemp < 82 ? 0.04 : 0) - (car.offTrack ? 0.05 : 0) + Math.min(0.07, car.aeroG * 0.02); // downforce makes high-speed lock-up harder
           const lockup = car.brakePressure > lockThreshold && Math.abs(fwd) > 18;
-          if (lockup && !car.lockup) buzzRef.current([26, 30, 26]);
+          if (lockup && !car.lockup) buzzRef.current([30, 24, 30, 24, 30], true);
           car.lockup = lockup;
           if (lockup) car.gripState = "under";
           if (fwd > 0.5) fwd -= (6.5 + 15.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * (0.72 + 0.28 * eraPerf.grip) * (0.8 + 0.17 * Math.min(3.6, car.gripG)) * dt; // era brakes + aero load shortens high-speed stops
@@ -1743,14 +1968,25 @@ export function DriveMode({
         if (throttleIn) car.fuel = Math.max(0, car.fuel - dt * (0.10 + load * 0.22));
         // Tyre temperature (arcade): cornering/braking/wheelspin heat
         // the tyres, airflow + rain cool them. Grip peaks ~95–112 °C.
+        // Formation lap: weaving (steer sign changes at speed) and
+        // brake-dragging heat tyres much faster — temp at lights-out
+        // is the start grip (tempGrip), so warming up matters.
         {
           const ambient = rain ? 38 : 52;
+          const formation = inWeekend && wk.phase === "formation";
+          const steerSign = Math.abs(car.steer) > 0.32 ? Math.sign(car.steer) : 0;
+          if (formation && steerSign !== 0 && wk.lastSteerSign !== 0 && steerSign !== wk.lastSteerSign && Math.abs(fwd) > 9) {
+            wk.weaveHeat = Math.min(1, wk.weaveHeat + 0.5);
+          }
+          if (steerSign !== 0) wk.lastSteerSign = steerSign;
+          wk.weaveHeat = Math.max(0, wk.weaveHeat - dt * 0.22);
           const heat =
             Math.abs(car.steer) * load * 7.5 +
             Math.abs(car.slip) * load * 26 +
             car.brakePressure * load * 3.2 +
             (throttleIn && Math.abs(fwd) < 16 ? 2.4 : 0) +
-            (car.offTrack ? 1.6 : 0);
+            (car.offTrack ? 1.6 : 0) +
+            (formation ? wk.weaveHeat * 6.5 + Math.abs(car.steer) * Math.min(1, Math.abs(fwd) / 26) * 5.5 + car.brakePressure * 4.2 : 0);
           const cool = (car.tyreTemp - ambient) * (0.016 + load * 0.02) * (rain ? 1.7 : 1);
           car.tyreTemp = Math.max(45, Math.min(135, car.tyreTemp + (heat - cool) * dt));
         }
@@ -1809,7 +2045,13 @@ export function DriveMode({
                 pushRadio(`${ai.code} has made a mistake and spun!`, `${ai.code} အမှားလုပ်ပြီး spin ဖြစ်သွားပြီ!`);
               }
             }
-            if (inWeekend && wk.phase === "formation") target = Math.min(target, 30);
+            if (inWeekend && wk.phase === "formation") {
+              target = Math.min(target, 30);
+              // AI weave to warm tyres on the formation lap.
+              ai.lane = Math.sin(nowRef.current * 0.9 + ai.grid * 1.7) * 2.9;
+            } else if (wk.phase !== "race") {
+              ai.drsOpen = false;
+            }
             if (inWeekend && (wk.phase === "lights" || wk.phase === "grid" || wk.flag === "red")) target = 0;
             if (inWeekend && wk.flag === "safety") target = Math.min(target, 34);
             if (inWeekend && wk.flag === "yellow") target *= 0.82;
@@ -1908,8 +2150,20 @@ export function DriveMode({
               const noOvertake = wk.flag === "yellow" || wk.flag === "safety" || wk.scPhase === "restart";
               if (noOvertake) raceLane = Math.max(-3.4, Math.min(3.4, ai.lane));
               else if (ahead && wk.phase === "race") {
-                // Aggression scales how far they pull out + slipstream.
-                raceLane = (ahead.lane > 0 ? -1 : 1) * (2.6 + balance.aggression * 1.5);
+                // DRS train: in a DRS zone within range, stay in the
+                // tow (lane held) with DRS + slipstream boost until
+                // close enough to pull out and pass.
+                const gapAhead = ahead.dist - ai.dist;
+                const inDrsZone = geom.drsZone[idx] ?? false;
+                ai.drsOpen = inDrsZone && !rain && wk.flag === "green" && gapAhead < 58 && ai.speed > 40;
+                if (ai.drsOpen) target *= 1.045;
+                if (gapAhead < 48 && ai.speed > 35) target *= 1 + Math.max(0, 1 - gapAhead / 48) * 0.035;
+                if (ai.drsOpen && gapAhead > 13) {
+                  raceLane = Math.max(-3.4, Math.min(3.4, ahead.lane));
+                } else {
+                  // Aggression scales how far they pull out + slipstream.
+                  raceLane = (ahead.lane > 0 ? -1 : 1) * (2.6 + balance.aggression * 1.5);
+                }
                 if (ahead.dist - ai.dist < 13) target *= 1 + 0.035 * balance.aggression;
                 // Rare mistake while battling in a corner -> spin (AI vs AI too)
                 if (ai.battleCooldown <= 0 && Math.random() < dt * 0.006 * balance.aggression * (balance.mistakeRate / AI_BALANCE.medium.mistakeRate) && (geom.aiSpeed[idx] ?? 60) < 42) {
@@ -1992,7 +2246,7 @@ export function DriveMode({
               if (vn > 3.5 && wk.collisionCooldown <= 0) {
                 wk.collisionCooldown = 1.2;
                 car.damage = Math.min(100, car.damage + Math.min(14, 2 + vn * 0.55));
-                buzzRef.current([60, 35, 80]);
+                buzzRef.current([80, 40, 120], true);
                 engineRef.current?.thud(Math.min(1, 0.35 + vn / 22));
                 pushRadio(
                   `Into the barrier! Wing damage ${Math.round(car.damage)}% — pit to repair.`,
@@ -2008,14 +2262,15 @@ export function DriveMode({
         if (car.offTrack && Math.abs(fwd) > 18) wk.lapDirty = true;
         // Kerb haptics: buzz while riding the kerb edge at speed.
         const centreDist = Math.sqrt(bestD);
-        if (centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && Math.abs(fwd) > 16 && nowRef.current - wk.kerbBuzzAt > 0.16) {
+        if (centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && Math.abs(fwd) > 16 && nowRef.current - wk.kerbBuzzAt > 0.24) {
           wk.kerbBuzzAt = nowRef.current;
-          buzzRef.current(Math.round(10 + Math.min(14, Math.abs(fwd) * 0.22)));
+          const k = Math.round(9 + Math.min(13, Math.abs(fwd) * 0.2));
+          buzzRef.current([k, 16, k]);
         }
         // Off-track rumble cue (gravel/grass), distinct from kerb buzz.
         if (car.offTrack && Math.abs(fwd) > 12 && nowRef.current - wk.kerbBuzzAt > 0.3) {
           wk.kerbBuzzAt = nowRef.current;
-          buzzRef.current(18);
+          buzzRef.current([16, 26, 16]);
         }
         // Collisions with AI / P2P remote: wing damage + speed loss.
         wk.collisionCooldown = Math.max(0, wk.collisionCooldown - dt);
@@ -2050,7 +2305,7 @@ export function DriveMode({
               car.vy = car.vy * (1 - 0.42 * hit) + (dy / d) * (4 + hit * 7);
               car.heading += (Math.random() - 0.5) * 0.22 * hit;
               if (b.ai && hit > 0.45) b.ai.spinTimer = 1.5;
-              buzzRef.current([70, 40, 90]);
+              buzzRef.current([90, 45, 130], true);
               engineRef.current?.thud(0.4 + hit * 0.6);
               pushRadio(
                 `Contact with ${b.code}! Front wing damage ${Math.round(car.damage)}% — pit to repair.`,
@@ -2144,9 +2399,12 @@ export function DriveMode({
             car.heading = bp.heading;
             car.vx = 0; car.vy = 0;
             wk.pitPhase = "box";
-            wk.pitTimer = 3.0;
-            pushRadio("In the box — pit crew working, hold still.", "Box ထဲ ရောက်ပြီ — pit crew လုပ်နေသည်၊ ငြိမ်ငြိမ်နေ။");
-            buzzRef.current([40, 30, 40]);
+            // Base stop 4.2 s; the tap-timing mini-game (jack, 4 wheel
+            // guns, drop) cuts it toward ~2.1 s or fumbles it longer.
+            wk.pitTimer = 4.2;
+            setPitGame({ step: 0, results: [], startedAt: performance.now() });
+            pushRadio("In the box — pit crew working! Tap in the green for a fast stop.", "Box ထဲ ရောက်ပြီ — pit crew လုပ်နေသည်! Stop မြန်ရန် အစိမ်းရောင်ထဲ tap လုပ်။", 2);
+            buzzRef.current([40, 30, 40], true);
           }
           if (wk.pitPhase === "exit" && car.arc > PIT_EXIT_END_ARC && car.arc < 0.5) {
             wk.pitPhase = "none";
@@ -2277,6 +2535,7 @@ export function DriveMode({
                   points: POINTS[i] ?? 0,
                 }));
                 setClassification(rows);
+                setPodiumShow(true);
                 const myPos = rows.findIndex((r) => r.code === "YOU") + 1;
                 const earned = POINTS[myPos - 1] ?? 0;
                 setCareerPoints((prev) => {
@@ -2309,6 +2568,28 @@ export function DriveMode({
           car.sector = 2;
         }
         lapClockRef.current = car.lapStart !== null ? nowS - car.lapStart : null;
+        // Dash data for the cockpit wheel display + haptic ticks.
+        {
+          const kmhDash = Math.abs(fwd) * 3.6;
+          const eraDash = eraSoundOf(designRef.current.era);
+          const gd = gearAndRpm(kmhDash, eraDash);
+          dashRef.current = {
+            gear: fwd < -1 ? "R" : kmhDash < 1 ? "N" : String(gd.gear),
+            speedKmh: kmhDash, rpm: gd.rpm, redline: eraDash.redlineRpm, drs: car.drsOpen,
+          };
+          const hf = hapticFxRef.current;
+          if (gd.gear !== hf.gear && hf.gear !== 0 && kmhDash > 30 && throttleIn) buzzRef.current(9);
+          hf.gear = gd.gear;
+          // Engine tick near the redline under throttle (subtle).
+          if (throttleIn && gd.rpm > eraDash.redlineRpm * 0.88 && nowRef.current - hf.engineAt > 0.85) {
+            hf.engineAt = nowRef.current;
+            buzzRef.current(10);
+          }
+          if (car.lockup && nowRef.current - hf.lockAt > 0.5) {
+            hf.lockAt = nowRef.current;
+            buzzRef.current([22, 20, 22]);
+          }
+        }
         // Engine sound from speed
         if (soundOn && engineRef.current) {
           const kmh = Math.abs(fwd) * 3.6;
@@ -2330,6 +2611,7 @@ export function DriveMode({
             crowd: Math.max(0, 1 - Math.min(car.arc, 1 - car.arc) / 0.045) * (inWeekend ? 0.9 : 0.45),
             kerb: centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && kmh > 60 ? 0.8 : car.offTrack && kmh > 45 ? 0.45 : 0,
             wind: Math.min(1, kmh / 320),
+            slipSide: car.steer,
           });
           // Spatial rival engines: nearest 3 AI cars, panned by side.
           if (optsRef.current.opponents || inWeekend) {
@@ -2339,7 +2621,8 @@ export function DriveMode({
               const ry = p.y + Math.cos(p.heading) * ai.lane - car.y;
               const dist = Math.hypot(rx, ry);
               const side = (rx * -Math.sin(car.heading) + ry * Math.cos(car.heading)) / Math.max(1, dist);
-              return { dist, pan: Math.max(-1, Math.min(1, side)), speedKmh: ai.speed * 3.6, pitch: eraSoundOf(aiEraOf(ai.code, designRef.current)).pitch };
+              const aheadM = rx * Math.cos(car.heading) + ry * Math.sin(car.heading);
+              return { dist, pan: Math.max(-1, Math.min(1, side)), ahead: aheadM, speedKmh: ai.speed * 3.6, pitch: eraSoundOf(aiEraOf(ai.code, designRef.current)).pitch };
             }).filter((r) => r.dist < 90).sort((a, b) => a.dist - b.dist).slice(0, 3);
             engineRef.current.setRivals(rivals);
           } else {
@@ -2494,7 +2777,7 @@ export function DriveMode({
 
   // --- Race Weekend flow ---
   const wk = weekendRef.current;
-  const placeOnGrid = (order: string[]) => {
+  const placeOnGrid = (order: string[], tyreTemp = 88) => {
     wk.gridOrder = order;
     order.forEach((code, i) => {
       const row = Math.floor(i / 2);
@@ -2510,7 +2793,7 @@ export function DriveMode({
         car.heading = pt.heading;
         car.vx = 0; car.vy = 0; car.arc = arc; car.nearest = Math.floor(arc * SAMPLES) % SAMPLES;
         car.lapStart = null; car.sectorStart = null; car.lapCount = 0; car.sectors = [null, null, null];
-        car.tyreWear = 0; car.tyreTemp = 88; car.fuel = 100;
+        car.tyreWear = 0; car.tyreTemp = tyreTemp; car.fuel = 100; car.damage = 0;
         wk.pitPhase = "none"; wk.playerPitted = false; wk.scPhase = "off"; clearFlagState();
         car.compound = rainOn ? "wet" : "soft";
         wk.playerDist = dist;
@@ -2569,7 +2852,14 @@ export function DriveMode({
     pushRadio(`Grid set — you start P${myPos}. Formation lap next.`, `Grid သတ်မှတ်ပြီ — P${myPos} က စရမည်။ Formation lap နောက်တစ်ဆင့်။`);
   };
   const startLights = () => {
-    placeOnGrid(wk.gridOrder.length === 20 ? wk.gridOrder : ["YOU", ...AI_ROSTER.map((r) => r[0])]);
+    // Formation-lap tyre temp carries to the start (grip at lights-out).
+    const warmedTemp = carRef.current?.tyreTemp ?? 88;
+    placeOnGrid(wk.gridOrder.length === 20 ? wk.gridOrder : ["YOU", ...AI_ROSTER.map((r) => r[0])], warmedTemp);
+    pushRadio(
+      warmedTemp >= 92 ? `Tyres at ${Math.round(warmedTemp)} degrees — in the window, good start grip.` : `Tyres only ${Math.round(warmedTemp)} degrees — cold, careful with the throttle at the start.`,
+      warmedTemp >= 92 ? `Tyre ${Math.round(warmedTemp)}°C — window ထဲမှာ၊ start grip ကောင်းမည်။` : `Tyre ${Math.round(warmedTemp)}°C သာ — အေးနေသေး၊ start မှာ throttle သတိထား။`,
+      2,
+    );
     wk.jumpStart = false;
     wk.pitPhase = "none"; wk.scPhase = "off"; wk.lapDirty = false; clearFlagState();
     // Seed Adaptive AI from the qualifying lap if there is one.
@@ -2595,9 +2885,11 @@ export function DriveMode({
   };
   wk.onFormationDone = () => { if (wk.phase === "formation") startLights(); };
   const startFormation = () => {
-    placeOnGrid(wk.gridOrder.length === 20 ? wk.gridOrder : ["YOU", ...AI_ROSTER.map((r) => r[0])]);
+    // Blankets off: tyres start cold (62°C); weave + brake to warm.
+    placeOnGrid(wk.gridOrder.length === 20 ? wk.gridOrder : ["YOU", ...AI_ROSTER.map((r) => r[0])], rainOn ? 55 : 62);
+    wk.weaveHeat = 0;
     setPhase("formation");
-    pushRadio("Formation lap — warm the tyres, then form the grid (or tap Form grid).", "Formation lap — tyre ပူအောင် မောင်း၊ ပြီးရင် grid ပြန်စီ (သို့ Form grid နှိပ်)။");
+    pushRadio("Formation lap — tyres cold. Weave left-right and drag the brakes to warm them; temp at the grid is your start grip.", "Formation lap — tyre အေးနေပြီ။ ဘယ်-ညာ weave လုပ်ပြီး brake ဆွဲထား၍ ပူအောင်လုပ်။ Grid ရောက်ချိန် temp က start grip ဖြစ်သည်။", 2);
   };
   const queuePit = (compound: Compound) => {
     if (phase !== "race") return;
@@ -2609,6 +2901,56 @@ export function DriveMode({
       `ဒီ lap မှာ ${compound} tyre အတွက် box ဝင် — S/F မတိုင်ခင် pit entry၊ limiter ${lim} km/h၊ arcade assist က လမ်းညွှန်ပေးမည်။`,
     );
   };
+  // Start sequence stages (walk -> helmet -> climb -> wheel -> engine).
+  useEffect(() => {
+    if (!startSeq) return;
+    setStartStage(0);
+    const timers = [1, 2, 3, 4].map((stage) =>
+      window.setTimeout(() => {
+        setStartStage(stage);
+        if (stage === 4) buzzRef.current([45, 60, 90], true);
+      }, stage * 1350),
+    );
+    const done = window.setTimeout(() => {
+      setStartSeq(false);
+      try { window.sessionStorage.setItem("f1-start-seq-done", "1"); } catch { /* noop */ }
+    }, 5 * 1350 + 500);
+    return () => { timers.forEach((x) => window.clearTimeout(x)); window.clearTimeout(done); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startSeq]);
+  const skipStartSeq = () => {
+    setStartSeq(false);
+    try { window.sessionStorage.setItem("f1-start-seq-done", "1"); } catch { /* noop */ }
+  };
+  // Pit mini-game tap: needle sweeps 0..1..0 every 1.8 s; green zone
+  // centre. Perfect -0.35 s, good -0.15 s, fumble +0.45 s.
+  const pitNeedle = (startedAt: number) => {
+    const ph = ((performance.now() - startedAt) / 900) % 2;
+    return ph < 1 ? ph : 2 - ph;
+  };
+  const pitTap = () => {
+    const game = pitGameRef.current;
+    if (!game || weekendRef.current.pitTimer <= 0) return;
+    const needle = pitNeedle(game.startedAt);
+    const off = Math.abs(needle - 0.5);
+    const result = off < 0.07 ? "perfect" : off < 0.17 ? "good" : "miss";
+    weekendRef.current.pitTimer = Math.max(0.35,
+      weekendRef.current.pitTimer + (result === "perfect" ? -0.35 : result === "good" ? -0.15 : 0.45));
+    buzzRef.current(result === "miss" ? [50, 40, 50] : result === "perfect" ? [25, 30, 45] : 30, true);
+    const next = { step: game.step + 1, results: [...game.results, result], startedAt: performance.now() };
+    if (next.step >= 6) {
+      setPitGame(null);
+      const perfects = next.results.filter((r) => r === "perfect").length;
+      pushRadio(
+        perfects >= 4 ? "Lightning stop — crew nailed it!" : "Stop done — crew clear, watch for the release.",
+        perfects >= 4 ? "Stop အရမ်းမြန်တယ် — crew တော်တယ်!" : "Stop ပြီးပြီ — crew ရှင်းပြီ၊ release ကို စောင့်ကြည့်။",
+        2,
+      );
+    } else {
+      setPitGame(next);
+    }
+  };
+  pitTapRef.current = pitTap;
   const exitWeekend = () => {
     setMode("free");
     setPhase("idle");
@@ -2658,6 +3000,18 @@ export function DriveMode({
           ai: aiRef.current.map((a) => ({ code: a.code, era: aiEraOf(a.code, design), pace: eraPerfOf(aiEraOf(a.code, design)).pace })),
         }),
         resetToTrack, setPaused, setCockpit, setCameraMode, setView3d, toggleFullscreen,
+        setRainOn, setTimeOfDay, setGridWalk, setGridSel, setStartSeq, setStartStage,
+        setWeatherPrompt, setPodiumShow, pitTap,
+        qaPitGame: () => { wk.pitPhase = "box"; wk.pitTimer = 4.2; wk.pitPending = "soft"; setPitGame({ step: 1, results: ["perfect"], startedAt: performance.now() - 450 }); },
+        qaPodium: () => {
+          setClassification([
+            { code: "YOU", color: design.body, gap: "—", points: 25 },
+            { code: "VER", color: "#3671c6", gap: "+2.4", points: 18 },
+            { code: "NOR", color: "#f47600", gap: "+5.1", points: 15 },
+          ]);
+          setPodiumShow(true);
+        },
+        qaWeatherPrompt: () => setWeatherPrompt({ toRain: true }),
         enterPhoto, exitPhoto, savePhoto, updateFeel,
         showSyntheticAnalysis: () => {
           const mk = (slow: number): TelemetrySample[] => {
@@ -2972,7 +3326,7 @@ export function DriveMode({
             <div className="drive-canvas" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }}>
               <Suspense fallback={<p className="p-4 text-[var(--dim)]">Loading 3D…</p>}>
               <Drive3D
-                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}-${design.number}-${design.era ?? "2026"}-${design.aiMixedEras ? "mixed" : "same"}-${design.pattern ?? "classic"}-${quality}`}
+                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}-${design.number}-${design.era ?? "2026"}-${design.aiMixedEras ? "mixed" : "same"}-${design.pattern ?? "classic"}-${design.driver?.helmet ?? ""}-${design.driver?.helmetStripe ?? ""}-${design.driver?.suit ?? ""}-${design.driver?.gloves ?? ""}-${design.driver?.pattern ?? ""}-${quality}`}
                 geom={geom}
                 carRef={carRef}
                 aiRef={aiRef}
@@ -2996,6 +3350,8 @@ export function DriveMode({
                 fovEffect={feel.fovEffect}
                 cameraHeight={feel.cameraHeight}
                 cameraDistance={feel.cameraDistance}
+                cameraShake={feel.cameraShake}
+                dashRef={dashRef}
                 photoMode={photoMode}
                 photoRef={photoRef}
               />
@@ -3484,7 +3840,7 @@ export function DriveMode({
           {/* driving coach toast (compact, never blocks centre view) */}
           {!photoMode && coachOn && coachMsg && (
             <div
-              className="pointer-events-none absolute bottom-2 left-1/2 w-max max-w-[46%] -translate-x-1/2 border px-3 py-1.5 text-center text-xs font-bold"
+              className="pointer-events-none absolute bottom-24 left-16 w-max max-w-[34%] border px-3 py-1.5 text-left text-xs font-bold"
               style={{ background: "rgba(10,14,10,0.88)", color: "#d9f2df", borderColor: "var(--good)" }}
               role="status"
               aria-live="polite"
@@ -3571,6 +3927,266 @@ export function DriveMode({
               )}
             </div>
           )}
+          {/* helmet / visor view: brow, cheeks, chin + rain drops */}
+          {!photoMode && cockpit && feel.helmetView && (
+            <div className="pointer-events-none absolute inset-0" aria-hidden="true" data-helmet-view>
+              <svg className="h-full w-full" viewBox="0 0 100 62" preserveAspectRatio="none">
+                <path d="M0,0 L100,0 L100,4.5 Q50,9.5 0,4.5 Z" fill="rgba(8,8,12,0.94)" />
+                <path d="M0,0 L9,0 Q5,31 9,62 L0,62 Z" fill="rgba(8,8,12,0.9)" />
+                <path d="M100,0 L91,0 Q95,31 91,62 L100,62 Z" fill="rgba(8,8,12,0.9)" />
+                <path d="M0,62 L0,54 Q22,58 34,62 Z" fill="rgba(8,8,12,0.92)" />
+                <path d="M100,62 L100,54 Q78,58 66,62 Z" fill="rgba(8,8,12,0.92)" />
+                <path d="M9,4.5 Q50,9.5 91,4.5" fill="none" stroke="rgba(190,215,240,0.35)" strokeWidth="0.35" />
+              </svg>
+              {rainOn && (
+                <div className="absolute inset-0 overflow-hidden">
+                  {Array.from({ length: 42 }, (_, i) => {
+                    const x = ((i * 37.7) % 96) + 2;
+                    const y = ((i * 23.3) % 88) + 4;
+                    const sz = 3 + ((i * 7) % 5);
+                    return (
+                      <span key={i} className="visor-drop" style={{
+                        left: `${x}%`, top: `${y}%`, width: sz, height: sz * 1.5,
+                        animationDelay: `${(i % 9) * 0.37}s`,
+                        animationDuration: `${Math.max(0.7, 2.6 - speedKmh / 160)}s`,
+                      }} />
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+          {/* formation tyre-warming meter */}
+          {!photoMode && mode === "weekend" && phase === "formation" && (
+            <div className="absolute left-1/2 top-12 w-[min(420px,86%)] -translate-x-1/2 border px-3 py-2 text-center" style={{ background: "rgba(10,10,14,0.88)", borderColor: "var(--border)" }} role="status">
+              <div className="text-sm font-bold" style={{ color: "#f2f0ea" }}>{t.formationWarm}</div>
+              <div className="mt-1 h-3 w-full border" style={{ borderColor: "var(--border)", background: "#1c1c22" }}>
+                <div className="h-full" style={{
+                  width: `${Math.max(0, Math.min(100, ((car.tyreTemp - 45) / 75) * 100))}%`,
+                  background: car.tyreTemp >= 92 && car.tyreTemp <= 114 ? "#2fbf71" : car.tyreTemp > 114 ? "#e10600" : "#3671c6",
+                }} />
+              </div>
+              <div className="tnum mt-1 text-sm font-bold" style={{ color: car.tyreTemp >= 92 ? "#2fbf71" : "#7aa7c7" }}>
+                {Math.round(car.tyreTemp)}°C — {car.tyreTemp >= 92 ? t.tyreReady : t.tyreColdStart}
+              </div>
+            </div>
+          )}
+          {/* slipstream / DRS train badge */}
+          {!photoMode && (wk.drsTrain >= 2 || wk.slipstream > 0.35) && speedKmh > 130 && (
+            <div className="absolute left-1/2 top-[22%] -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(10,20,14,0.85)", color: "#2fbf71", borderColor: "#2fbf71" }} role="status">
+              {wk.drsTrain >= 2 ? `${t.drsTrain} ×${wk.drsTrain + 1}` : t.slipstream}
+            </div>
+          )}
+          {/* weather decision prompt */}
+          {!photoMode && weatherPrompt && (
+            <div className="absolute bottom-28 left-1/2 w-[min(460px,94%)] -translate-x-1/2 border p-3 text-center" style={{ background: "rgba(10,14,22,0.94)", borderColor: "#3671c6" }} role="alertdialog" aria-label={t.weatherCall}>
+              <div className="eyebrow" style={{ color: "#7aa7c7" }}>{t.weatherCall}</div>
+              <div className="mt-1 font-bold" style={{ color: "#f2f0ea" }}>{weatherPrompt.toRain ? t.weatherRainSoon : t.weatherDrySoon}</div>
+              <div className="mt-2 flex flex-wrap justify-center gap-2">
+                {(weatherPrompt.toRain ? (["inter", "wet"] as const) : (["soft", "medium"] as const)).map((c) => (
+                  <button key={c} type="button" className="driver-toggle font-bold" style={{ minHeight: 48, padding: "10px 18px" }}
+                    onClick={() => { queuePit(c); setWeatherPrompt(null); }}>
+                    <span className="team-bar mr-1 inline-block" style={{ background: COMPOUND_COLOR[c] }} />
+                    Box: {c === "medium" ? t.medium : t[c]}
+                  </button>
+                ))}
+                <button type="button" className="driver-toggle font-bold" style={{ minHeight: 48, padding: "10px 18px" }}
+                  onClick={() => { setWeatherPrompt(null); pushRadio("Staying out — careful, grip will change.", "ဆက်မောင်းမည် — grip ပြောင်းမည် သတိထား။", 2); }}>
+                  {t.weatherStay}
+                </button>
+              </div>
+            </div>
+          )}
+          {/* pit stop mini-game */}
+          {!photoMode && !podiumShow && pitGame && wk.pitTimer > 0 && (
+            <div className="absolute bottom-24 left-1/2 w-[min(480px,94%)] -translate-x-1/2 border p-3 text-center" style={{ background: "rgba(10,10,14,0.94)", borderColor: "#ffd12e" }} role="dialog" aria-label={t.pitGame}>
+              <div className="font-bold" style={{ color: "#f2f0ea" }}>{t.pitGame}</div>
+              <div className="tnum mt-1 flex items-center justify-center gap-2 text-sm font-bold">
+                {[t.pitJack, "FL", "FR", "RL", "RR", t.pitDrop].map((label, i) => (
+                  <span key={label} style={{
+                    padding: "3px 8px", border: "1px solid var(--border)",
+                    background: i < pitGame.step ? (pitGame.results[i] === "perfect" ? "#2fbf71" : pitGame.results[i] === "good" ? "#ffd12e" : "#e10600") : i === pitGame.step ? "#f2f0ea" : "#23232c",
+                    color: i <= pitGame.step ? "#16161d" : "#9b978c",
+                  }}>{label}</span>
+                ))}
+                <span style={{ color: "#ffd12e" }}>{wk.pitTimer.toFixed(1)}s</span>
+              </div>
+              <div className="relative mt-2 h-6 w-full border" style={{ borderColor: "var(--border)", background: "#2c2c35" }}>
+                <div className="absolute top-0 h-full" style={{ left: "33%", width: "34%", background: "rgba(255,209,46,0.45)" }} />
+                <div className="absolute top-0 h-full" style={{ left: "43%", width: "14%", background: "#2fbf71" }} />
+                <div className="absolute top-0 h-full" style={{ left: `${pitNeedle(pitGame.startedAt) * 100}%`, width: 4, background: "#fff", transform: "translateX(-2px)" }} />
+              </div>
+              <button type="button" className="driver-toggle mt-2 w-full font-bold" style={{ minHeight: 56, fontSize: 19, background: "#e10600", color: "#fff" }}
+                aria-label={t.pitGame} onPointerDown={(e) => { e.preventDefault(); pitTap(); }}>
+                {pitGame.step === 0 ? t.pitJack : pitGame.step >= 5 ? t.pitDrop : `${t.pitGun} ${["FL", "FR", "RL", "RR"][pitGame.step - 1] ?? ""}`} — TAP
+              </button>
+              <div className="mt-1 text-xs" style={{ color: "#9b978c" }}>{t.pitGameNote}</div>
+            </div>
+          )}
+          {/* podium celebration */}
+          {!photoMode && podiumShow && classification.length >= 3 && (
+            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center overflow-hidden" style={{ background: "rgba(6,8,14,0.82)" }} role="dialog" aria-label={t.podiumTitle}>
+              <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+                {Array.from({ length: 70 }, (_, i) => (
+                  <span key={i} className="confetti-piece" style={{
+                    left: `${(i * 13.7) % 100}%`,
+                    background: ["#e10600", "#ffd12e", "#2fbf71", "#3671c6", "#f2f0ea"][i % 5],
+                    animationDelay: `${(i % 14) * 0.22}s`,
+                    animationDuration: `${2.6 + (i % 7) * 0.35}s`,
+                  }} />
+                ))}
+              </div>
+              <div className="serif text-3xl font-bold" style={{ color: "#ffd12e" }}>{t.podiumTitle}</div>
+              <svg viewBox="0 0 60 64" className="mt-0.5 h-10 shrink-0" role="img" aria-label="Trophy">
+                <path d="M14 6 L46 6 L44 26 Q42 38 30 38 Q18 38 16 26 Z" fill="#ffd12e" />
+                <path d="M14 10 Q4 12 8 22 Q11 29 18 27 M46 10 Q56 12 52 22 Q49 29 42 27" fill="none" stroke="#ffd12e" strokeWidth="4" />
+                <rect x="26" y="38" width="8" height="10" fill="#d9a80f" />
+                <rect x="18" y="48" width="24" height="6" fill="#8a6d1f" />
+                <path d="M30 13 L32.5 19 L39 19.5 L34 23.5 L35.5 30 L30 26.5 L24.5 30 L26 23.5 L21 19.5 L27.5 19 Z" fill="#fff3c4" />
+              </svg>
+              <div className="mt-2 flex items-end justify-center gap-3 px-3">
+                {[classification[1], classification[0], classification[2]].map((r, i) => r && (
+                  <div key={r.code} className="flex flex-col items-center">
+                    <div style={{ height: i === 1 ? 86 : 68, width: i === 1 ? 70 : 55 }}>
+                      <DriverFigure
+                        driver={r.code === "YOU" ? (design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" })
+                          : { helmet: r.color, helmetStripe: "#f2f0ea", suit: r.color, gloves: "#16161d", pattern: (["stripe", "split", "band"] as const)[i % 3] as DriverPattern }}
+                        wave={i === 1}
+                      />
+                    </div>
+                    <div className="tnum font-bold" style={{ color: "#f2f0ea" }}>{r.code}</div>
+                    <div className="flex w-24 items-start justify-center border pt-1" style={{
+                      height: i === 1 ? 56 : i === 0 ? 42 : 30,
+                      background: i === 1 ? "#3a3a44" : "#23232c", borderColor: "var(--border)",
+                    }}>
+                      <span className="serif text-2xl font-bold" style={{ color: i === 1 ? "#ffd12e" : "#c8ccd4" }}>{i === 1 ? 1 : i === 0 ? 2 : 3}</span>
+                    </div>
+                    <div className="tnum text-sm" style={{ color: "#9b978c" }}>{r.points} {t.points}</div>
+                  </div>
+                ))}
+              </div>
+              <button type="button" className="driver-toggle mt-3 font-bold" style={{ minHeight: 48, padding: "10px 22px" }} onClick={() => setPodiumShow(false)}>
+                {t.podiumClose}
+              </button>
+            </div>
+          )}
+          {/* grid walk */}
+          {!photoMode && gridWalk && (
+            <div className="absolute inset-0 z-20 flex flex-col" style={{ background: "linear-gradient(180deg,#141c2c 0%,#23232c 58%,#2c2c35 58.2%,#1c1c22 100%)" }} role="dialog" aria-label={t.gridWalk}>
+              <div className="flex flex-wrap items-center gap-3 px-3 py-2">
+                <span className="serif text-xl font-bold" style={{ color: "#f2f0ea" }}>{t.gridWalk}</span>
+                <span className="text-sm" style={{ color: "#9b978c" }}>{t.gridWalkNote}</span>
+                <button type="button" className="driver-toggle ml-auto font-bold" style={{ minHeight: 44 }} onClick={() => setGridWalk(false)}>{t.gridWalkClose} ✕</button>
+              </div>
+              <div className="grid-walk-scroll flex flex-1 items-end gap-1 overflow-x-auto px-4 pb-3" style={{ scrollSnapType: "x proximity" }}>
+                {(wk.gridOrder.length === 20 ? wk.gridOrder : ["YOU", ...AI_ROSTER.map((r) => r[0])]).map((code, i) => {
+                  const ai = aiRef.current.find((a) => a.code === code);
+                  const color = code === "YOU" ? design.body : (ai?.color ?? "#888");
+                  const compound = code === "YOU" ? car.compound : (ai?.compound ?? "soft");
+                  const sel = gridSel === code;
+                  return (
+                    <button key={code} type="button" aria-label={`${t.gridPos} ${i + 1} ${code}`}
+                      aria-pressed={sel}
+                      onClick={() => setGridSel(sel ? null : code)}
+                      className="flex flex-none flex-col items-center"
+                      style={{ width: 196, scrollSnapAlign: "center", background: sel ? "rgba(255,209,46,0.14)" : "transparent", border: sel ? "2px solid #ffd12e" : "2px solid transparent", padding: 6 }}>
+                      <span className="tnum font-bold" style={{ color: "#ffd12e" }}>P{i + 1}</span>
+                      <span className="flex items-end">
+                        <span style={{ width: 44, height: 56, display: "block" }}>
+                          <DriverFigure driver={code === "YOU" ? (design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" })
+                            : { helmet: color, helmetStripe: "#f2f0ea", suit: color, gloves: "#16161d", pattern: (["stripe", "split", "band", "plain"] as const)[i % 4] as DriverPattern }} />
+                        </span>
+                        <svg viewBox="-4.2 -2.1 8.4 4.2" style={{ width: 132, display: "block" }} aria-hidden="true">
+                          <CarShape design={{ ...design, body: color, stripe: code === "YOU" ? design.stripe : "#f2f0ea", number: code === "YOU" ? design.number : "" }} compound={compound} />
+                        </svg>
+                      </span>
+                      <span className="tnum font-bold" style={{ color: "#f2f0ea" }}>
+                        {code} <span className="team-bar mx-1 inline-block" style={{ background: COMPOUND_COLOR[compound] }} />{COMPOUND_LETTER[compound]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {gridSel && (() => {
+                const order = wk.gridOrder.length === 20 ? wk.gridOrder : ["YOU", ...AI_ROSTER.map((r) => r[0])];
+                const pos = order.indexOf(gridSel) + 1;
+                const ai = aiRef.current.find((a) => a.code === gridSel);
+                const compound = gridSel === "YOU" ? car.compound : (ai?.compound ?? "soft");
+                const q = quali.find((r) => r.code === gridSel);
+                return (
+                  <div className="mx-3 mb-3 border p-3" style={{ background: "rgba(10,10,14,0.94)", borderColor: "#ffd12e" }} role="status">
+                    <span className="tnum text-lg font-bold" style={{ color: "#f2f0ea" }}>P{pos} · {gridSel}</span>
+                    <span className="ml-3" style={{ color: "#c8ccd4" }}>
+                      {t.teamLabel}: {gridSel === "YOU" ? design.team : `Team ${gridSel}`}
+                      {" · "}{t.compound}: <span className="team-bar mx-1 inline-block" style={{ background: COMPOUND_COLOR[compound] }} />{compound}
+                      {q?.time != null ? ` · ${t.qualiTime}: ${fmtTime(q.time)}` : ""}
+                      {gridSel === "YOU" ? ` · #${design.number}` : ""}
+                    </span>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+          {/* start sequence: helmet in hand -> walk -> helmet on ->
+              climb in -> wheel attached -> engine start (skippable) */}
+          {!photoMode && startSeq && (
+            <div className="absolute inset-0 z-30 flex flex-col" style={{ background: "linear-gradient(180deg,#101623 0%,#1d2739 55%,#26262e 55.2%,#17171d 100%)" }}
+              role="dialog" aria-label={t.startSeq} data-start-stage={startStage}
+              onPointerDown={skipStartSeq}>
+              <div className="flex items-center gap-3 px-3 py-2">
+                <span className="eyebrow" style={{ color: "#9b978c" }}>{t.startSeq}</span>
+                <span className="flex gap-1" aria-hidden="true">
+                  {[0, 1, 2, 3, 4].map((i) => (
+                    <span key={i} style={{ width: 26, height: 5, background: i <= startStage ? "#e10600" : "#3a3a44", display: "inline-block" }} />
+                  ))}
+                </span>
+                <button type="button" className="driver-toggle ml-auto font-bold" style={{ minHeight: 48, padding: "10px 22px" }}
+                  aria-label={t.startSeqSkip}
+                  onPointerDown={(e) => { e.stopPropagation(); skipStartSeq(); }}>
+                  {t.startSeqSkip} ≫
+                </button>
+              </div>
+              <div className="relative flex-1 overflow-hidden">
+                {/* car waiting on the grid */}
+                <svg viewBox="-4.2 -2.1 8.4 4.2" className="absolute" style={{ width: "min(560px,78%)", right: "4%", bottom: "16%" }} aria-hidden="true">
+                  <CarShape design={design} compound={car.compound} />
+                </svg>
+                {/* driver: walks in holding helmet, puts it on, climbs */}
+                <div className="absolute transition-all duration-1000" style={{
+                  width: startStage >= 2 ? 92 : 118,
+                  left: startStage === 0 ? "6%" : startStage === 1 ? "30%" : "52%",
+                  bottom: startStage >= 2 ? "30%" : "14%",
+                  opacity: startStage >= 3 ? 0.92 : 1,
+                }}>
+                  <DriverFigure
+                    driver={design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" }}
+                    helmetOn={startStage >= 1}
+                    wave={startStage === 4}
+                  />
+                </div>
+                {/* steering wheel attaches at stage 3 */}
+                {startStage >= 3 && (
+                  <svg viewBox="0 0 100 100" className="absolute" style={{ width: 92, left: "63%", bottom: "34%" }} aria-hidden="true">
+                    <circle cx="50" cy="50" r="38" fill="none" stroke="#16161d" strokeWidth="11" />
+                    <rect x="14" y="45" width="72" height="10" fill="#16161d" />
+                    <rect x="34" y="34" width="32" height="26" fill="#0a0c12" stroke="#3a3a44" />
+                    {[0, 1, 2, 3, 4].map((i) => (
+                      <circle key={i} cx={34 + i * 8} cy="28" r="3.2" fill={startStage >= 4 ? (i < 3 ? "#2fbf71" : "#e10600") : "#3a3a44"} />
+                    ))}
+                    <text x="50" y="53" textAnchor="middle" fontSize="17" fontWeight="900" fill="#f2f0ea">N</text>
+                  </svg>
+                )}
+                {startStage >= 4 && (
+                  <div className="tnum absolute font-bold" style={{ right: "8%", bottom: "52%", color: "#2fbf71", fontSize: 21 }}>
+                    ENGINE START ▸▸
+                  </div>
+                )}
+              </div>
+              <div className="px-4 pb-4 text-center text-lg font-bold" style={{ color: "#f2f0ea" }} role="status">
+                {[t.seqWalk, t.seqHelmet, t.seqClimb, t.seqWheel, t.seqEngine][startStage]}
+              </div>
+            </div>
+          )}
           {/* touch controls */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-3 pb-safe" style={{ display: photoMode ? "none" : undefined }}>
             <div className="pointer-events-auto flex gap-2">
@@ -3612,7 +4228,7 @@ export function DriveMode({
             {t.coachVoice} — {coachVoice ? t.on : t.off}
           </button>
           <button type="button" className="text-link" aria-pressed={radioVoice} aria-label={`Engineer radio voice ${radioVoice ? t.on : t.off}`}
-            onClick={() => { const v = !radioVoice; setRadioVoice(v); try { window.localStorage.setItem("f1-radio-voice", v ? "1" : "0"); } catch { /* noop */ } if (!v) { try { window.speechSynthesis?.cancel(); } catch { /* noop */ } } }}>
+            onClick={() => { const v = !radioVoice; setRadioVoice(v); try { window.localStorage.setItem("f1-radio-voice", v ? "1" : "0"); } catch { /* noop */ } if (!v) voiceQueue.cancelAll(); }}>
             {lang === "my" ? "Engineer radio အသံ (မြန်မာ)" : "Engineer radio voice"} — {radioVoice ? t.on : t.off}
           </button>
           {reactionMs !== null && <span className="tnum font-bold" style={{ color: reactionMs < 200 ? "var(--good)" : reactionMs < 320 ? undefined : "#ffd12e" }}>Reaction {reactionMs} ms</span>}
@@ -3693,12 +4309,17 @@ export function DriveMode({
             aria-label={`${t.haptics} ${hapticsOn ? t.on : t.off}`}
             onClick={() => {
               const next = !hapticsOn;
-              setHapticsOn(next);
-              try { window.localStorage.setItem("f1-haptics", next ? "1" : "0"); } catch { /* ignore */ }
-              if (next) { try { navigator.vibrate?.(30); } catch { /* noop */ } }
+              updateFeel({ haptics: next });
+              if (next) { try { navigator.vibrate?.([30, 30, 45]); } catch { /* noop */ } }
             }}
           >
             {t.haptics} — {hapticsOn ? t.on : t.off}
+          </button>
+          <button type="button" className="text-link font-bold" aria-label={t.gridWalk} onClick={() => { setGridWalk(true); setGridSel(null); }}>
+            {t.gridWalk}
+          </button>
+          <button type="button" className="text-link" aria-label={t.startSeq} onClick={() => setStartSeq(true)}>
+            {t.startSeq} ↺
           </button>
         </div>
         {/* Setup tuning (arcade, labelled) */}
@@ -3735,6 +4356,8 @@ export function DriveMode({
               ["brakeCurve", t.brakeCurve, 0.6, 1.8, 0.05],
               ["cameraHeight", t.camHeight, 0.7, 1.6, 0.05],
               ["cameraDistance", t.camDistance, 0.7, 1.5, 0.05],
+              ["cameraShake", t.cameraShake, 0, 1.5, 0.05],
+              ["coachVolume", t.coachVolume, 0, 1, 0.05],
             ] as const).map(([key, label, min, max, step]) => (
               <label key={key} className="flex flex-col">
                 <span className="flex items-baseline justify-between">
@@ -3754,6 +4377,21 @@ export function DriveMode({
                 onClick={() => updateFeel({ fovEffect: !feel.fovEffect })}>
                 {t.fovEffect} — {feel.fovEffect ? t.on : t.off}
               </button>
+              <button type="button" className="text-link text-left" aria-pressed={feel.spatialSound}
+                aria-label={`${t.spatial} ${feel.spatialSound ? t.on : t.off}`}
+                onClick={() => updateFeel({ spatialSound: !feel.spatialSound })}>
+                {t.spatial} — {feel.spatialSound ? t.on : t.off}
+              </button>
+              <button type="button" className="text-link text-left" aria-pressed={feel.helmetView}
+                aria-label={`${t.helmetView} ${feel.helmetView ? t.on : t.off}`}
+                onClick={() => updateFeel({ helmetView: !feel.helmetView })}>
+                {t.helmetView} — {feel.helmetView ? t.on : t.off}
+              </button>
+              <button type="button" className="text-link text-left" aria-pressed={feel.startSequence}
+                aria-label={`${t.startSeq} ${feel.startSequence ? t.on : t.off}`}
+                onClick={() => updateFeel({ startSequence: !feel.startSequence })}>
+                {t.startSeq} — {feel.startSequence ? t.on : t.off}
+              </button>
               <span className="tnum text-sm" title={`${t.tyreTemp}: ${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}`}>
                 <span className="eyebrow mr-2">{t.tyreTemp}</span>
                 <span className="font-bold" style={{ color: car.tyreTemp < 82 ? "#7aa7c7" : car.tyreTemp > 114 ? "var(--accent)" : "var(--good)" }}>
@@ -3763,6 +4401,10 @@ export function DriveMode({
             </div>
           </div>
           <p className="mt-1 text-sm text-[var(--dim)]">{t.curveNote} {t.lineNote}</p>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            {t.immersion}: {t.spatial} · {t.helmetView} · {t.haptics}.{" "}
+            {speechAvailable() ? (myVoice ? t.voiceNoteMy : t.voiceNote) : t.voiceNote}
+          </p>
           {/* Estimated elevation profile */}
           <div className="mt-3">
             <span className="eyebrow">{t.elevation} — {geom.name}</span>
@@ -3792,9 +4434,14 @@ export function DriveMode({
         <p className="mt-1 text-[var(--dim)]">{t.customNote}</p>
         <div className="mt-4 grid gap-6 lg:grid-cols-[1fr_1.2fr]">
           <div className="border" style={{ borderColor: "var(--border)", background: "#101216" }}>
-            <svg viewBox="-4.2 -2.1 8.4 4.2" className="block w-full" role="img" aria-label={`${design.team} car preview`}>
-              <CarShape design={design} />
-            </svg>
+            <div className="flex items-end">
+              <svg viewBox="-4.2 -2.1 8.4 4.2" className="block min-w-0 flex-1" role="img" aria-label={`${design.team} car preview`}>
+                <CarShape design={design} />
+              </svg>
+              <div style={{ width: 92, height: 116 }} className="flex-none pb-1" aria-label={t.driverTitle}>
+                <DriverFigure driver={design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" }} />
+              </div>
+            </div>
             <div className="flex items-baseline justify-between px-3 pb-3">
               <span className="serif text-xl font-bold">{design.team || "—"}</span>
               <span className="tnum text-lg font-bold" style={{ color: "var(--accent)" }}>#{design.number}</span>
@@ -3868,6 +4515,26 @@ export function DriveMode({
             {swatchRow(t.bodyColour, design.body, (c) => updateDesign({ body: c }))}
             {swatchRow(t.stripeColour, design.stripe, (c) => updateDesign({ stripe: c }))}
             {swatchRow(t.wingColour, design.wing, (c) => updateDesign({ wing: c }))}
+            <div className="border-t pt-3" style={{ borderColor: "var(--border)" }}>
+              <span className="eyebrow">{t.driverTitle}</span>
+              <p className="mt-1 text-sm text-[var(--dim)]">{t.driverNote}</p>
+              <div className="mt-2 space-y-3">
+                {swatchRow(t.helmetColour, design.driver?.helmet ?? "#ffd12e", (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), helmet: c } }))}
+                {swatchRow(t.helmetStripe, design.driver?.helmetStripe ?? "#16161d", (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), helmetStripe: c } }))}
+                {swatchRow(t.suitColour, design.driver?.suit ?? design.body, (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), suit: c } }))}
+                {swatchRow(t.gloveColour, design.driver?.gloves ?? "#f2f0ea", (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), gloves: c } }))}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="eyebrow w-36 flex-none">{t.driverPattern}</span>
+                  {([["stripe", t.patStripe], ["split", t.patSplit], ["band", t.patBand], ["plain", t.patPlain]] as [DriverPattern, string][]).map(([pat, label]) => (
+                    <button key={pat} type="button" className="driver-toggle" aria-pressed={(design.driver?.pattern ?? "stripe") === pat}
+                      aria-label={`${t.driverPattern}: ${label}`}
+                      onClick={() => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), pattern: pat } })}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="eyebrow w-36 flex-none">{t.wingStyle}</span>
               {([

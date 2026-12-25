@@ -19,6 +19,9 @@ const M = {
     racingLine: "Racing line assist (Drive)", lineLevel: "Racing line level (Drive)", lineFull: "Full", lineBraking: "Braking only", lineMinimal: "Minimal",
     steerSens: "Steering sensitivity (Drive)", throttleCurve: "Throttle curve (Drive)", brakeCurve: "Brake curve (Drive)",
     fovEffect: "Speed FOV effect (Drive 3D)", camHeight: "Camera height (Drive 3D)", camDistance: "Camera distance (Drive 3D)",
+    haptics: "Haptics / vibration (Drive)", spatial: "Spatial sound — engine behind, tyres sides, rivals placed (headphones, off by default)",
+    helmetView: "Helmet / visor view (cockpit)", cameraShake: "Camera shake (Drive 3D)",
+    coachVolume: "Coach voice volume", startSeq: "Start sequence (driver walk-up, skippable)",
     on: "On", off: "Off",
     shortcuts: "Keyboard shortcuts",
     shortcutsNote: "Shortcuts work when you are not typing in a search box or select.",
@@ -47,6 +50,9 @@ const M = {
     racingLine: "Racing line assist (Drive)", lineLevel: "Racing line level (Drive)", lineFull: "အပြည့် (Full)", lineBraking: "Braking သာ", lineMinimal: "Minimal",
     steerSens: "Steering sensitivity (Drive)", throttleCurve: "Throttle curve (Drive)", brakeCurve: "Brake curve (Drive)",
     fovEffect: "Speed FOV effect (Drive 3D)", camHeight: "Camera အမြင့် (Drive 3D)", camDistance: "Camera အကွာအဝေး (Drive 3D)",
+    haptics: "Haptics / တုန်ခါမှု (Drive)", spatial: "Spatial sound — engine နောက်မှာ၊ tyre ဘေးမှာ၊ rival နေရာအတိုင်း (နားကြပ်၊ default ပိတ်)",
+    helmetView: "Helmet / visor view (cockpit)", cameraShake: "Camera shake (Drive 3D)",
+    coachVolume: "Coach အသံ volume", startSeq: "Start sequence (driver လျှောက်ဝင်၊ ကျော်နိုင်)",
     on: "ဖွင့်", off: "ပိတ်",
     shortcuts: "Keyboard shortcut များ",
     shortcutsNote: "Search box သို့မဟုတ် select တွင် စာရိုက်နေချိန် မဟုတ်လျှင် shortcut များ အလုပ်လုပ်သည်။",
@@ -90,6 +96,7 @@ const CREDITS: [string, string, string][] = [
 ];
 
 const CHANGELOG: [string, string, string][] = [
+  ["2026-12-25", "Immersion pack: real cockpit (steering wheel lower-centre with live dash + shift lights, gloves/arms follow the wheel, mirrors), customisable driver (helmet/suit/gloves), helmet/visor view with rain drops, haptic patterns (kerb/engine/lock-up/collision), spatial sound off by default (engine behind, tyres at sides, wind wide, rivals placed by position), adjustable natural camera shake, coach+engineer voice queue with engine ducking (Myanmar voice if the device has one, else English voice + Myanmar toast), pit-stop tap-timing mini-game, weather forecast tyre call, formation-lap tyre warming, slipstream + DRS trains, damage visuals (drooping wing, smoke, sparks), night floodlight glow/cones + reflections, rain rooster-tail spray, podium celebration, grid walk, and a skippable driver start sequence.", "Immersion pack: cockpit အစစ် (စီယာတိုင် အောက်အလယ်မှာ dash + shift light၊ လက်များ လိုက်လှည့်၊ မှန်များ)၊ driver customise (ဦးထုပ်/suit/လက်အိတ်)၊ helmet/visor + မိုးစက်များ၊ haptic pattern များ၊ spatial sound (default ပိတ်)၊ camera shake ညှိနိုင်၊ coach+engineer voice queue (engine duck)၊ pit mini-game၊ ရာသီဥတု tyre call၊ formation tyre warming၊ slipstream + DRS train၊ damage visual၊ night floodlight + reflection၊ rain spray၊ podium အောင်ပွဲ၊ grid walk၊ start sequence (ကျော်နိုင်)။"],
   ["2026-12-25", "Driving-feel polish (all areas): centre-precision steering curve + speed-sensitive lock, brake bite with dynamic lock-up (buzz + screech + steering dies), throttle traction/wheelspin, kerb/off-track vibration cues; clearcoat paint reflections (image-based lighting), soft shadows, denser clouds, phone AA/perf auto-scale in 0.25 steps; corner-look chase camera, wider speed FOV, cockpit shake; wind rush, spatial rival engines panned by side, lift-off exhaust crackle. New feel defaults: steering 1.05x, throttle curve 0.92, brake curve 0.90, camera 0.96/0.94 (untouched old defaults adopt them).", "Driving-feel polish: steering curve + speed lock, brake bite + lock-up, traction/wheelspin, vibration cue; paint reflection, soft shadow, cloud များ၊ phone AA/perf; corner-look camera, speed FOV, cockpit shake; wind အသံ၊ rival engine spatial အသံ၊ exhaust crackle။ Feel default အသစ်: steering 1.05x, throttle 0.92, brake 0.90, camera 0.96/0.94။"],
   ["2026-12-25", "Drive phone fixes (compact HUD, small toggleable mirror, closer chase camera, minimap clear of pedals), Mint CC0 formula car + Kenney CC0 trackside models with generic liveries, Explore tab (driver comparison, circuit guide, auto recap EN/MM, news headlines, beginner guide), global search, driving coach with optional voice, Settings/credits/changelog/shortcuts/feedback, skeletons + clearer error states.", "Drive ဖုန်း ပြင်ဆင်မှုများ၊ Mint CC0 ကား + Kenney CC0 model များ၊ Explore tab၊ global search၊ driving coach၊ Settings/credits/changelog/shortcut/feedback၊ skeleton + error state ရှင်းလင်းမှု။"],
   ["2026-12-24", "Drive overhaul: Race Weekend vs 19 AI, 3D chase/cockpit, fullscreen, P2P rooms, save codes, 2027 calendar from OpenF1, Vercel track-map fix (service-worker cache root cause).", "Drive အကြီးစား upgrade: Race Weekend၊ 3D၊ fullscreen၊ P2P room၊ save code၊ 2027 calendar၊ Vercel track-map ပြင်ဆင်မှု။"],
@@ -181,6 +188,25 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
             </div>
           ))}
           {toggle(t.fovEffect, settings.fovEffect, (v) => update({ fovEffect: v }))}
+          {toggle(t.haptics, settings.haptics, (v) => update({ haptics: v }))}
+          {toggle(t.spatial, settings.spatialSound, (v) => update({ spatialSound: v }))}
+          {toggle(t.helmetView, settings.helmetView, (v) => update({ helmetView: v }))}
+          {toggle(t.startSeq, settings.startSequence, (v) => update({ startSequence: v }))}
+          {([
+            ["cameraShake", t.cameraShake, 0, 1.5],
+            ["coachVolume", t.coachVolume, 0, 1],
+          ] as const).map(([key, label, min, max]) => (
+            <div key={key} className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
+              <label className="min-w-52 font-bold" htmlFor={`f1-${key}`}>{label}</label>
+              <input
+                id={`f1-${key}`} type="range" min={min} max={max} step={0.05} value={settings[key]}
+                aria-label={label}
+                onChange={(e) => update({ [key]: Number(e.target.value) })}
+                className="scrub w-56"
+              />
+              <span className="tnum font-bold">{settings[key].toFixed(2)}×</span>
+            </div>
+          ))}
         </div>
       </section>
 

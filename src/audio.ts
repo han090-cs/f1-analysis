@@ -59,7 +59,16 @@ export class EngineSound {
   private crowdFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
-  private rivals: { osc: OscillatorNode; gain: GainNode; pan: StereoPannerNode | null }[] = [];
+  private rivals: { osc: OscillatorNode; gain: GainNode; pan: StereoPannerNode | null; panner: PannerNode | null }[] = [];
+  // Spatial mode (off by default): engine behind the listener, tyres
+  // at the sides, wind wide, rivals placed by ahead/side metres.
+  private spatial = false;
+  private enginePanner: PannerNode | null = null;
+  private engineFxBus: GainNode | null = null;
+  private screechGainR: GainNode | null = null;
+  private screechFilterR: BiquadFilterNode | null = null;
+  private windPans: StereoPannerNode[] = [];
+  private duckFactor = 1;
   private prevThrottle = 0;
   private running = false;
   private lastGear = 0;
@@ -75,7 +84,50 @@ export class EngineSound {
     this.volume = Math.max(0, Math.min(1, v));
     if (this.running && this.ctx && this.master) {
       this.level = 0.085 * (0.25 + this.volume * 1.1);
-      this.master.gain.setTargetAtTime(this.level, this.ctx.currentTime, 0.08);
+      this.master.gain.setTargetAtTime(this.level * this.duckFactor, this.ctx.currentTime, 0.08);
+    }
+  }
+
+  /** Duck the engine under coach/engineer speech (factor 0.32). */
+  setDuck(on: boolean): void {
+    this.duckFactor = on ? 0.32 : 1;
+    if (this.ctx && this.master && this.running) {
+      this.master.gain.setTargetAtTime(this.level * this.duckFactor, this.ctx.currentTime, 0.06);
+    }
+  }
+
+  /** Spatial sound on/off. Off = original stereo mix exactly. */
+  setSpatial(on: boolean): void {
+    this.spatial = on;
+    if (this.ctx) this.routeSpatial();
+  }
+  get isSpatial(): boolean { return this.spatial; }
+
+  private routeSpatial(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.presence) return;
+    const t = ctx.currentTime;
+    void t;
+    // Engine tone: presence -> [engine panner behind] -> master.
+    try { this.presence.disconnect(); } catch { /* not connected */ }
+    if (this.spatial && this.enginePanner) this.presence.connect(this.enginePanner);
+    else this.presence.connect(this.master);
+    // Engine hiss/rumble bus follows the same placement.
+    if (this.engineFxBus) {
+      try { this.engineFxBus.disconnect(); } catch { /* noop */ }
+      if (this.spatial && this.enginePanner) this.engineFxBus.connect(this.enginePanner);
+      else this.engineFxBus.connect(this.master);
+    }
+    // Wind: wide in spatial mode, gentle spread otherwise.
+    this.windPans.forEach((pan, i) => {
+      pan.pan.setTargetAtTime((i === 0 ? -1 : 1) * (this.spatial ? 0.82 : 0.28), ctx.currentTime, 0.1);
+    });
+    // Rivals: HRTF panner in spatial mode, plain stereo pan otherwise.
+    for (const v of this.rivals) {
+      try { v.gain.disconnect(); } catch { /* noop */ }
+      if (this.spatial && v.panner) v.gain.connect(v.panner);
+      else if (v.pan) v.gain.connect(v.pan);
+      else v.gain.connect(this.master);
     }
   }
 
@@ -108,6 +160,23 @@ export class EngineSound {
     this.presence.gain.value = 4;
     this.filter.connect(this.presence);
     this.presence.connect(this.master);
+    // Spatial placement: listener faces -z, so the engine (behind the
+    // driver) sits at +z. HRTF when available.
+    if (typeof ctx.createPanner === "function") {
+      this.enginePanner = ctx.createPanner();
+      this.enginePanner.panningModel = "HRTF";
+      this.enginePanner.distanceModel = "inverse";
+      this.enginePanner.refDistance = 1.6;
+      this.enginePanner.maxDistance = 60;
+      this.enginePanner.rolloffFactor = 0.55;
+      this.enginePanner.positionX.value = 0;
+      this.enginePanner.positionY.value = -0.15;
+      this.enginePanner.positionZ.value = 1.9;
+      this.enginePanner.connect(this.master);
+    }
+    this.engineFxBus = ctx.createGain();
+    this.engineFxBus.gain.value = 1;
+    this.engineFxBus.connect(this.master);
 
     // Waveshaper: soft saturation so the stack growls instead of beeping.
     this.shaper = ctx.createWaveShaper();
@@ -175,7 +244,7 @@ export class EngineSound {
       last = last * 0.72 + white * 0.28; // pinkish
       data[i] = last * 1.9;
     }
-    const mkNoise = (type: BiquadFilterType, freq: number, q: number) => {
+    const mkNoise = (type: BiquadFilterType, freq: number, q: number, dest?: AudioNode, panValue?: number) => {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.loop = true;
@@ -187,27 +256,55 @@ export class EngineSound {
       g.gain.value = 0;
       src.connect(f);
       f.connect(g);
-      g.connect(this.master as GainNode);
+      if (panValue !== undefined && typeof ctx.createStereoPanner === "function") {
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = panValue;
+        g.connect(pan);
+        pan.connect(dest ?? (this.master as GainNode));
+      } else {
+        g.connect(dest ?? (this.master as GainNode));
+      }
       src.start();
       return { f, g };
     };
-    const hiss = mkNoise("bandpass", 3200, 0.55);
+    // Exhaust hiss + rumble ride with the engine placement.
+    const hiss = mkNoise("bandpass", 3200, 0.55, this.engineFxBus);
     this.noiseFilter = hiss.f;
     this.noiseGain = hiss.g;
-    const rumble = mkNoise("lowpass", 240, 0.4);
+    const rumble = mkNoise("lowpass", 240, 0.4, this.engineFxBus);
     this.rumbleGain = rumble.g;
-    // Tyre screech: narrow band-passed noise, gain driven by slip.
-    const screech = mkNoise("bandpass", 950, 7);
-    this.screechFilter = screech.f;
-    this.screechGain = screech.g;
+    // Tyre screech: one voice per side (loaded outer tyre louder).
+    const screechL = mkNoise("bandpass", 950, 7, undefined, -0.68);
+    this.screechFilter = screechL.f;
+    this.screechGain = screechL.g;
+    const screechR = mkNoise("bandpass", 1010, 7, undefined, 0.68);
+    this.screechFilterR = screechR.f;
+    this.screechGainR = screechR.g;
     // Crowd: broad low-passed noise swell (grandstands / finish).
     const crowd = mkNoise("lowpass", 720, 0.3);
     this.crowdFilter = crowd.f;
     this.crowdGain = crowd.g;
-    // Wind rush: broad band-passed noise, gain follows road speed.
+    // Wind rush: split wide left/right (width follows spatial mode).
     const wind = mkNoise("bandpass", 640, 0.45);
     this.windFilter = wind.f;
     this.windGain = wind.g;
+    try { wind.g.disconnect(); } catch { /* noop */ }
+    this.windPans = [];
+    if (typeof ctx.createStereoPanner === "function") {
+      for (const side of [-1, 1]) {
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = side * 0.28;
+        const half = ctx.createGain();
+        half.gain.value = 0.72;
+        wind.g.connect(half);
+        half.connect(pan);
+        pan.connect(this.master);
+        this.windPans.push(pan);
+      }
+    } else {
+      wind.g.connect(this.master);
+    }
+    if (this.spatial) this.routeSpatial();
 
     return ctx;
   }
@@ -220,7 +317,7 @@ export class EngineSound {
     this.level = 0.085 * (0.25 + this.volume * 1.1);
     const t = ctx.currentTime;
     this.master?.gain.cancelScheduledValues(t);
-    this.master?.gain.setTargetAtTime(this.level, t, 0.14);
+    this.master?.gain.setTargetAtTime(this.level * this.duckFactor, t, 0.14);
   }
 
   /** Fade out and suspend; nodes are kept for a clean restart. */
@@ -250,6 +347,9 @@ export class EngineSound {
     this.harm2Gain = this.harm3Gain = this.subGain = null;
     this.noiseGain = this.rumbleGain = null;
     this.screechGain = this.crowdGain = null;
+    this.screechGainR = null; this.screechFilterR = null;
+    this.enginePanner = null; this.engineFxBus = null; this.windPans = [];
+    this.duckFactor = 1;
     this.windGain = null;
     this.windFilter = null;
     this.rivals = [];
@@ -263,12 +363,18 @@ export class EngineSound {
    * 0..1, crowd swell 0..1 (near grandstands / start-finish), kerb rumble
    * 0..1. All zero = silent. Only audible while the engine sound is on.
    */
-  setFx(fx: { slip?: number; crowd?: number; kerb?: number; wind?: number }): void {
+  setFx(fx: { slip?: number; slipSide?: number; crowd?: number; kerb?: number; wind?: number }): void {
     if (!this.ctx || !this.running) return;
     const t = this.ctx.currentTime;
     const slip = Math.min(1, Math.max(0, fx.slip ?? 0));
-    this.screechGain?.gain.setTargetAtTime(slip * slip * 0.05, t, 0.05);
+    // slipSide: steer direction -1..1; the loaded OUTER tyre screeches
+    // louder (steer left -> right tyres loaded).
+    const side = Math.max(-1, Math.min(1, fx.slipSide ?? 0));
+    const base = slip * slip * 0.05;
+    this.screechGain?.gain.setTargetAtTime(base * (0.72 - side * 0.38), t, 0.05);
+    this.screechGainR?.gain.setTargetAtTime(base * (0.72 + side * 0.38), t, 0.05);
     this.screechFilter?.frequency.setTargetAtTime(820 + slip * 520, t, 0.06);
+    this.screechFilterR?.frequency.setTargetAtTime(880 + slip * 540, t, 0.06);
     const crowd = Math.min(1, Math.max(0, fx.crowd ?? 0));
     this.crowdGain?.gain.setTargetAtTime(crowd * 0.035, t, 0.35);
     this.crowdFilter?.frequency.setTargetAtTime(560 + crowd * 520, t, 0.4);
@@ -287,7 +393,7 @@ export class EngineSound {
    * rival, panned left/right by relative side, quieter with distance,
    * pitch from the rival's own speed. Empty list = silent.
    */
-  setRivals(list: { dist: number; pan: number; speedKmh: number; pitch?: number }[]): void {
+  setRivals(list: { dist: number; pan: number; ahead?: number; speedKmh: number; pitch?: number }[]): void {
     if (!this.ctx || !this.running || !this.master) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
@@ -305,13 +411,23 @@ export class EngineSound {
       let pan: StereoPannerNode | null = null;
       if (typeof ctx.createStereoPanner === "function") {
         pan = ctx.createStereoPanner();
-        gain.connect(pan);
         pan.connect(this.master);
-      } else {
-        gain.connect(this.master);
       }
+      let panner: PannerNode | null = null;
+      if (typeof ctx.createPanner === "function") {
+        panner = ctx.createPanner();
+        panner.panningModel = "HRTF";
+        panner.distanceModel = "inverse";
+        panner.refDistance = 6;
+        panner.maxDistance = 140;
+        panner.rolloffFactor = 0.8;
+        panner.connect(this.master);
+      }
+      if (this.spatial && panner) gain.connect(panner);
+      else if (pan) gain.connect(pan);
+      else gain.connect(this.master);
       osc.start();
-      this.rivals.push({ osc, gain, pan });
+      this.rivals.push({ osc, gain, pan, panner });
     }
     this.rivals.forEach((voice, i) => {
       const r = list[i];
@@ -322,9 +438,20 @@ export class EngineSound {
       const { rpm } = gearAndRpm(r.speedKmh);
       const fundamental = Math.max(48, (rpm / 60) * 3 / 2) * (r.pitch ?? 1);
       voice.osc.frequency.setTargetAtTime(fundamental * 1.01, t, 0.06);
-      const level = 0.05 / (1 + r.dist * 0.16);
+      // Panner distance model does the falloff in spatial mode; the
+      // stereo mix keeps its manual 1/dist level.
+      const level = this.spatial && voice.panner ? 0.16 : 0.05 / (1 + r.dist * 0.16);
       voice.gain.gain.setTargetAtTime(level, t, 0.07);
       voice.pan?.pan.setTargetAtTime(Math.max(-1, Math.min(1, r.pan)) * 0.85, t, 0.07);
+      if (voice.panner) {
+        // Listener faces -z: ahead = -z, behind = +z, right = +x.
+        // Passing cars sweep side-to-side through the listener.
+        const ahead = Math.max(-70, Math.min(70, r.ahead ?? 0));
+        const sideM = Math.max(-1, Math.min(1, r.pan)) * Math.min(24, Math.max(2.5, r.dist * 0.55));
+        voice.panner.positionX.setTargetAtTime(sideM, t, 0.07);
+        voice.panner.positionY.setTargetAtTime(0, t, 0.07);
+        voice.panner.positionZ.setTargetAtTime(-ahead, t, 0.07);
+      }
     });
   }
 
@@ -395,7 +522,7 @@ export class EngineSound {
     const target = (0.052 + thr * 0.05 + rpmFrac * 0.018) * (replaySpeed < 1 ? 0.8 : 1);
     if (Math.abs(target - this.level) > 0.004) {
       this.level = target;
-      this.master?.gain.setTargetAtTime(target, t, 0.09);
+      this.master?.gain.setTargetAtTime(target * this.duckFactor, t, 0.09);
     }
 
     if (gear !== this.lastGear && this.lastGear !== 0) {
@@ -416,8 +543,8 @@ export class EngineSound {
       } else {
         // Upshift ignition cut: momentary level dip, pitch falls via rpm.
         this.master?.gain.cancelScheduledValues(t);
-        this.master?.gain.setTargetAtTime(this.level * 0.35, t, 0.012);
-        this.master?.gain.setTargetAtTime(this.level, t + 0.05, 0.045);
+        this.master?.gain.setTargetAtTime(this.level * 0.35 * this.duckFactor, t, 0.012);
+        this.master?.gain.setTargetAtTime(this.level * this.duckFactor, t + 0.05, 0.045);
       }
     }
     // Lift-off exhaust crackle: a few short noise pops when the

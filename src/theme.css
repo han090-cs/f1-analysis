@@ -414,3 +414,37 @@ select.u-select { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   .skeleton-bar { animation: none; }
 }
+
+/* Immersion overlays (2026-12-25): visor rain drops, podium confetti */
+.visor-drop {
+  position: absolute;
+  border-radius: 50% 50% 60% 60%;
+  background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.95), rgba(170,205,240,0.55) 55%, rgba(120,160,210,0.25));
+  box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+  animation: visor-drop-slide linear infinite;
+  pointer-events: none;
+}
+@keyframes visor-drop-slide {
+  0% { transform: translateY(0) scale(0.7); opacity: 0; }
+  18% { opacity: 0.95; }
+  70% { transform: translateY(46px) scale(1); opacity: 0.9; }
+  100% { transform: translateY(110px) scale(0.85); opacity: 0; }
+}
+.confetti-piece {
+  position: absolute;
+  top: -14px;
+  width: 8px;
+  height: 13px;
+  opacity: 0.95;
+  animation: confetti-fall linear infinite;
+  pointer-events: none;
+}
+@keyframes confetti-fall {
+  0% { transform: translateY(0) rotate(0deg); opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translateY(105vh) rotate(640deg); opacity: 0.25; }
+}
+.grid-walk-scroll { scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+@media (prefers-reduced-motion: reduce) {
+  .visor-drop, .confetti-piece { animation: none; }
+}
