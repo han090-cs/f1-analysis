@@ -25,7 +25,7 @@ Everything runs on free data only — no account, no API key, no card.
 | Track map replay | ML prediction |
 |---|---|
 | ![Track map replay](docs/screenshots/track-map.png) | ![ML prediction](docs/screenshots/ml-prediction.png) |
-| **OpenF1 telemetry** | **Drive mode (3D chase, Mint CC0 car)** |
+| **OpenF1 telemetry** | **Drive mode (3D chase, procedural F1 car)** |
 | ![OpenF1 telemetry](docs/screenshots/telemetry.png) | ![Drive mode 3D chase](docs/screenshots/drive-3d.png) |
 
 Track-map race replay (2026 Abu Dhabi GP, lap by lap):
@@ -88,7 +88,7 @@ Track-map race replay (2026 Abu Dhabi GP, lap by lap):
   mode (pause, orbit/zoom camera, HUD hidden, save PNG)
   (body colour, livery stripe, wing colour/style, driver number, team
   name, saved on your device). Graphics in both 2D and the Three.js 3D
-  chase-camera view: CC0 open-source GLB models (Mint formula car with
+  chase-camera view: a detailed procedural F1 car plus CC0 Kenney trackside GLB models (
   generic recoloured liveries for player/AI/ghost/remote, Kenney trees, bushes,
   rocks, grandstands, pit buildings, barriers, catch fencing, cones,
   tyre stacks, floodlights, start gantry — rejection-sampled so scenery
@@ -200,7 +200,7 @@ and Weekend — so first load is only the track-map + race shell.
 - Before: single-file `index.html` of 1,843,930 bytes, all parsed up front
 - After: `index.html` 2,954 bytes + first-load JS 432,243 bytes
   (gzip about 140 KB) + CSS 37,506 bytes; the remaining chunks
-  (about 1.9 MB, including the 459 KB Mint car GLB) load only when
+  (about 1.5 MB) load only when
   their tab is opened
 
 Chunk URLs are relative, so the same build works at the GitHub Pages
@@ -275,17 +275,13 @@ as such in the app.
   Telemetry tab, from an estimate elsewhere), not recorded audio. Tyre
   compound in the Jolpica views is not in the free data and is shown as
   unknown rather than guessed (real compounds appear in Telemetry).
-- The 3D Drive car is the [Mint](https://mint.gg/free-3d-models/formula-race-car)
-  "Formula Race Car", **CC0 1.0** (public domain; attribution not required,
-  given here anyway), optimized by `scripts/optimize-race-car.py` (wheels
-  split out of the merged mesh so they spin/steer, textures resized,
-  geometry quantized: 1.71 MB -> 459 KB, 18,402 tris). Trackside models
-  (trees, grandstand, pit buildings, barriers, fences, cones, tyres,
-  floodlights, start gantry) are open-source [Kenney](https://kenney.nl)
-  assets — Racing Kit 2.0 and Nature Kit 2.1, also **CC0 1.0**. All are
-  bundled as GLB files in `src/models/`, lazy-loaded with the 3D chunk.
-  Liveries are generic recolours of the one car model — no team liveries
-  or logos.
+- The 3D Drive car is an original detailed procedural Three.js build
+  (lofted bodywork, halo, wings, wide slicks) with generic liveries —
+  no team liveries or logos. Trackside models (trees, barriers, fences,
+  cones, tyres, floodlights) are open-source [Kenney](https://kenney.nl)
+  assets — Racing Kit 2.0 and Nature Kit 2.1, **CC0 1.0** — bundled as
+  GLB files in `src/models/`, lazy-loaded with the 3D chunk. Pit
+  buildings, grandstands and the start gantry are procedural.
 - Drive mode and Race Weekend are arcade simulations on the real
   circuit shape, not real car physics or telemetry. DRS zones in Drive
   mode are approximated; Race Weekend qualifying/race pace, flags, pit
@@ -336,4 +332,4 @@ The same build also powers the GitHub Pages site above.
 ## Licence
 
 MIT — see [LICENSE](LICENSE). Circuit outline data keeps its own MIT
-licence and attribution above; Mint car and Kenney 3D models are CC0 1.0.
+licence and attribution above; Kenney 3D models are CC0 1.0; the car is an original procedural build.

@@ -560,8 +560,8 @@ export function App() {
 
         <footer className="rule mt-14 pt-3 text-sm text-[var(--dim)]">
           {lang === "my"
-            ? "ဒေတာ: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, F1 နှင့် မသက်ဆိုင်) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outline: bacinger/f1-circuits (MIT) · 3D car: Mint (CC0) · trackside models: Kenney (CC0) · News headlines: BBC Sport / Autosport RSS (link-out) · Highlights: official F1 YouTube link-out သာ · ဒါက unofficial fan project ဖြစ်ပြီး Formula 1၊ FIA သို့မဟုတ် အသင်းများနှင့် မသက်ဆိုင်ပါ။"
-            : "Data: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, not affiliated with F1) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outlines: bacinger/f1-circuits (MIT) · 3D car: Mint (CC0) · trackside models: Kenney (CC0) · News headlines: BBC Sport / Autosport RSS (link-out) · Highlights: official F1 YouTube link-out only · Unofficial fan project — not affiliated with Formula 1, the FIA or any team."}
+            ? "ဒေတာ: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, F1 နှင့် မသက်ဆိုင်) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outline: bacinger/f1-circuits (MIT) · 3D car: procedural build · trackside models: Kenney (CC0) · News headlines: BBC Sport / Autosport RSS (link-out) · Highlights: official F1 YouTube link-out သာ · ဒါက unofficial fan project ဖြစ်ပြီး Formula 1၊ FIA သို့မဟုတ် အသင်းများနှင့် မသက်ဆိုင်ပါ။"
+            : "Data: Jolpica/Ergast (CC BY-NC-SA 4.0) · OpenF1 (unofficial, not affiliated with F1) · Open-Meteo (CC BY 4.0) · RainViewer radar · Circuit outlines: bacinger/f1-circuits (MIT) · 3D car: procedural build · trackside models: Kenney (CC0) · News headlines: BBC Sport / Autosport RSS (link-out) · Highlights: official F1 YouTube link-out only · Unofficial fan project — not affiliated with Formula 1, the FIA or any team."}
           {race?.fetchedAt && (
             <>
               {" · "}
