@@ -2,7 +2,9 @@
 // and performance budget. Settings persist on this device (localStorage)
 // and Drive mode reads the same record.
 import { useState } from "react";
-import { loadSettings, saveSettings, type F1Settings } from "./settings";
+import {
+  effectiveBatterySaver, effectiveFpsCap, loadSettings, saveSettings, type F1Settings,
+} from "./settings";
 import type { Lang } from "./lib";
 
 const M = {
@@ -13,6 +15,9 @@ const M = {
     units: "Speed units", kmh: "km/h", mph: "mph",
     sound: "Engine sound", volume: "Sound volume",
     quality: "Graphics quality (Drive 3D)", qAuto: "Auto", qHigh: "High", qMed: "Med", qLow: "Low",
+    fpsCap: "FPS cap (Drive 3D)", batterySaver: "Battery saver (Drive 3D)",
+    saverAuto: "Auto (on for phones)",
+    heatNote: "Battery saver on = 30 fps auto cap, 1.0x resolution, shadows off/low, fewer particles \u2014 much less phone heat. Explicit FPS 30/60 overrides the auto cap. Rendering pauses while the tab is hidden or the pause menu is open, and sustained low fps steps resolution/shadows/density down automatically.",
     language: "Language",
     mirror: "Rear mirror (Drive)", mirrorAuto: "Auto (off on phones)",
     coach: "Driving coach", coachVoice: "Coach voice",
@@ -44,6 +49,9 @@ const M = {
     units: "အရှိန် unit", kmh: "km/h", mph: "mph",
     sound: "Engine အသံ", volume: "အသံ volume",
     quality: "Graphics quality (Drive 3D)", qAuto: "Auto", qHigh: "အမြင့်", qMed: "အလတ်", qLow: "အနိမ့်",
+    fpsCap: "FPS cap (Drive 3D)", batterySaver: "Battery saver (Drive 3D)",
+    saverAuto: "Auto (ဖုန်းတွင် ဖွင့်)",
+    heatNote: "Battery saver ဖွင့်ရင် FPS 30 auto cap၊ resolution 1.0x၊ shadow ပိတ်/အနိမ့်၊ particle လျှော့ — ဖုန်း အပူ အများကြီး သက်သာသည်။ FPS 30/60 ကိုယ်တိုင် ရွေးရင် auto cap ကို ကျော်သည်။ Tab ဖျောက်ထားချိန် / pause menu ဖွင့်ထားချိန် rendering ရပ်ထားပြီး FPS ဆက်တိုက် ကျရင် resolution/shadow/density ကို အလိုအလျောက် လျှော့ပေးသည်။",
     language: "ဘာသာစကား",
     mirror: "နောက်ကြည့်မှန် (Drive)", mirrorAuto: "Auto (ဖုန်းတွင် ပိတ်)",
     coach: "Driving coach (နည်းပြ)", coachVoice: "Coach အသံ",
@@ -96,6 +104,7 @@ const CREDITS: [string, string, string][] = [
 ];
 
 const CHANGELOG: [string, string, string][] = [
+  ["2026-12-25", "Phone heat fix (Drive 3D): FPS cap 30/60 (auto = 30 on phones), battery saver default on for phones (1.0x resolution, shadows off/low, fewer particles, mirror half-rate), rendering pauses when the tab is hidden or the pause menu is open, AI/audio/HUD updates throttled on phones, and sustained low fps steps resolution/shadows/scenery density down automatically (never steps back up on a phone). Settings in Drive and Settings & more, EN/MM.", "ဖုန်း အပူတက် ပြင်ဆင်မှု (Drive 3D): FPS cap 30/60 (auto = ဖုန်းတွင် 30)၊ battery saver ဖုန်း default ဖွင့် (resolution 1.0x၊ shadow ပိတ်/အနိမ့်၊ particle လျှော့၊ mirror half-rate)၊ tab ဖျောက်/pause menu တွင် rendering ရပ်၊ AI/audio/HUD update ဖုန်းတွင် throttle လုပ်၊ FPS ဆက်တိုက် ကျရင် resolution/shadow/density အလိုအလျောက် လျှော့ (ဖုန်းတွင် ပြန်မတင်)။ Drive နှင့် Settings တွင် EN/MM ရွေးနိုင်သည်။"],
   ["2026-12-25", "Immersion pack: real cockpit (steering wheel lower-centre with live dash + shift lights, gloves/arms follow the wheel, mirrors), customisable driver (helmet/suit/gloves), helmet/visor view with rain drops, haptic patterns (kerb/engine/lock-up/collision), spatial sound off by default (engine behind, tyres at sides, wind wide, rivals placed by position), adjustable natural camera shake, coach+engineer voice queue with engine ducking (Myanmar voice if the device has one, else English voice + Myanmar toast), pit-stop tap-timing mini-game, weather forecast tyre call, formation-lap tyre warming, slipstream + DRS trains, damage visuals (drooping wing, smoke, sparks), night floodlight glow/cones + reflections, rain rooster-tail spray, podium celebration, grid walk, and a skippable driver start sequence.", "Immersion pack: cockpit အစစ် (စီယာတိုင် အောက်အလယ်မှာ dash + shift light၊ လက်များ လိုက်လှည့်၊ မှန်များ)၊ driver customise (ဦးထုပ်/suit/လက်အိတ်)၊ helmet/visor + မိုးစက်များ၊ haptic pattern များ၊ spatial sound (default ပိတ်)၊ camera shake ညှိနိုင်၊ coach+engineer voice queue (engine duck)၊ pit mini-game၊ ရာသီဥတု tyre call၊ formation tyre warming၊ slipstream + DRS train၊ damage visual၊ night floodlight + reflection၊ rain spray၊ podium အောင်ပွဲ၊ grid walk၊ start sequence (ကျော်နိုင်)။"],
   ["2026-12-25", "Driving-feel polish (all areas): centre-precision steering curve + speed-sensitive lock, brake bite with dynamic lock-up (buzz + screech + steering dies), throttle traction/wheelspin, kerb/off-track vibration cues; clearcoat paint reflections (image-based lighting), soft shadows, denser clouds, phone AA/perf auto-scale in 0.25 steps; corner-look chase camera, wider speed FOV, cockpit shake; wind rush, spatial rival engines panned by side, lift-off exhaust crackle. New feel defaults: steering 1.05x, throttle curve 0.92, brake curve 0.90, camera 0.96/0.94 (untouched old defaults adopt them).", "Driving-feel polish: steering curve + speed lock, brake bite + lock-up, traction/wheelspin, vibration cue; paint reflection, soft shadow, cloud များ၊ phone AA/perf; corner-look camera, speed FOV, cockpit shake; wind အသံ၊ rival engine spatial အသံ၊ exhaust crackle။ Feel default အသစ်: steering 1.05x, throttle 0.92, brake 0.90, camera 0.96/0.94။"],
   ["2026-12-25", "Drive phone fixes (compact HUD, small toggleable mirror, closer chase camera, minimap clear of pedals), Mint CC0 formula car + Kenney CC0 trackside models with generic liveries, Explore tab (driver comparison, circuit guide, auto recap EN/MM, news headlines, beginner guide), global search, driving coach with optional voice, Settings/credits/changelog/shortcuts/feedback, skeletons + clearer error states.", "Drive ဖုန်း ပြင်ဆင်မှုများ၊ Mint CC0 ကား + Kenney CC0 model များ၊ Explore tab၊ global search၊ driving coach၊ Settings/credits/changelog/shortcut/feedback၊ skeleton + error state ရှင်းလင်းမှု။"],
@@ -158,6 +167,25 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
             <span className="tnum font-bold">{Math.round(settings.volume * 100)}%</span>
           </div>
           {choice(t.quality, settings.quality, [["auto", t.qAuto], ["high", t.qHigh], ["medium", t.qMed], ["low", t.qLow]], (v) => update({ quality: v }))}
+          <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
+            <span className="min-w-52 font-bold">{t.fpsCap}</span>
+            {(["auto", 30, 60] as const).map((f) => (
+              <button key={String(f)} type="button" className="driver-toggle tnum" aria-pressed={settings.fpsCap === f}
+                aria-label={`${t.fpsCap} ${f === "auto" ? `${t.qAuto} (${effectiveFpsCap(settings)})` : f}`}
+                onClick={() => update({ fpsCap: f })}>
+                {f === "auto" ? `${t.qAuto} (${effectiveFpsCap(settings)})` : f}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
+            <span className="min-w-52 font-bold">{t.batterySaver}</span>
+            <button type="button" className="driver-toggle" aria-pressed={settings.batterySaver === null} onClick={() => update({ batterySaver: null })}>
+              {t.saverAuto} · {effectiveBatterySaver(settings) ? t.on : t.off}
+            </button>
+            <button type="button" className="driver-toggle" aria-pressed={settings.batterySaver === true} aria-label={`${t.batterySaver} ${t.on}`} onClick={() => update({ batterySaver: true })}>{t.on}</button>
+            <button type="button" className="driver-toggle" aria-pressed={settings.batterySaver === false} aria-label={`${t.batterySaver} ${t.off}`} onClick={() => update({ batterySaver: false })}>{t.off}</button>
+          </div>
+          <p className="border-t py-3 text-sm text-[var(--dim)]" style={{ borderColor: "var(--border)" }}>{t.heatNote}</p>
           {choice(t.language, lang, [["en", "English"], ["my", "မြန်မာ"]], (v) => setLang(v))}
           <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
             <span className="min-w-52 font-bold">{t.mirror}</span>

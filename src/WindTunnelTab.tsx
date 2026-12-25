@@ -1,8 +1,10 @@
 // Indoor Lab suite — separate indoor test facilities (NOT the circuit):
 // Wind Tunnel / Dyno / Suspension Rig / Brake Dyno / Tyre Rig /
-// Simulator Room. Every number is a simplified teaching estimate,
-// not real team data, not CFD. No external assets: canvas + SVG only.
-import { useEffect, useMemo, useRef, useState } from "react";
+// Garage / Weather Radar / Simulator Room, all rendered as one polished
+// generic brick-built lab (matte bricks, plates, tiles, studs — no brand
+// marks). Every number is a simplified teaching estimate, not real team
+// data, not CFD. No external assets: canvas + SVG only.
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { Lang } from "./lib";
 
 interface EraAero { id: string; label: string; downforce: number; dragCdA: number; massKg: number; classic: boolean; wingH: number }
@@ -35,7 +37,12 @@ function Slider({ label, value, min, max, step = 1, unit, onChange }: {
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="border p-3" style={{ borderColor: "var(--border)" }}>
+    <div className="border p-3" style={{
+      borderColor: "var(--border)", borderRadius: 6,
+      backgroundImage: "radial-gradient(circle at 50% 42%, rgba(255,255,255,0.07) 0 4px, transparent 7px)",
+      backgroundSize: "30px 30px",
+      boxShadow: "inset 0 1px 0 rgba(255,255,255,0.08)",
+    }}>
       <div className="eyebrow">{label}</div>
       <div className="tnum mt-1 text-xl font-bold">{value}</div>
       {sub ? <div className="mt-0.5 text-xs text-[var(--dim)]">{sub}</div> : null}
@@ -53,6 +60,608 @@ function EraButtons({ eraId, setEraId }: { eraId: string; setEraId: (id: string)
     </div>
   );
 }
+
+
+/* ===================== Brick-built lab rendering =====================
+   One shared, generic brick system for every lab room: a fixed module
+   grid, matte plastic shading (soft top light, dark seam, no gloss),
+   studs on exposed top faces, smooth printed tiles for labels, and a
+   stepped-plate car with a block-built driver. No brand marks — just
+   bricks, plates and tiles at one consistent scale. */
+
+type Ctx2D = CanvasRenderingContext2D;
+
+const BR = {
+  ink: "#14161b",
+  seam: "rgba(10,12,16,0.55)",
+  wall: "#39414f",
+  wallDark: "#2e3541",
+  plate: "#232933",
+  plateTop: "#2b323d",
+  grey: "#8b939f",
+  lightGrey: "#c8cdd5",
+  white: "#ece9e0",
+  black: "#1b1c20",
+  tyre: "#17181c",
+  red: "#c81e0a",
+  yellow: "#f0b400",
+  blue: "#1d5fb8",
+  teal: "#0e9594",
+  green: "#1e8a4c",
+  orange: "#e86a10",
+  glass: "rgba(150,205,235,0.16)",
+  glassEdge: "rgba(190,228,248,0.75)",
+  smoke: "rgba(238,244,250,0.85)",
+} as const;
+
+/** Lighten (amt>0) or darken (amt<0) a #rrggbb colour, matte-plastic style. */
+function shade(hex: string, amt: number): string {
+  const m = hex.match(/\d+/g);
+  const rgb = hex.startsWith("#")
+    ? [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)]
+    : m ? m.slice(0, 3).map(Number) : [128, 128, 128];
+  const [r, g, b] = rgb.map((v) => clamp(v + amt, 0, 255));
+  return `rgb(${r},${g},${b})`;
+}
+
+function rrPath(ctx: Ctx2D, x: number, y: number, w: number, h: number, r: number) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.arcTo(x + w, y, x + w, y + rad, rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.arcTo(x + w, y + h, x + w - rad, y + h, rad);
+  ctx.lineTo(x + rad, y + h);
+  ctx.arcTo(x, y + h, x, y + h - rad, rad);
+  ctx.lineTo(x, y + rad);
+  ctx.arcTo(x, y, x + rad, y, rad);
+  ctx.closePath();
+}
+
+/** A single stud seen from the side/front: short cylinder, lit top face. */
+function stud(ctx: Ctx2D, cx: number, topY: number, r: number, color: string) {
+  const hgt = r * 0.72;
+  ctx.fillStyle = shade(color, -34);
+  ctx.beginPath();
+  ctx.ellipse(cx, topY + hgt, r, r * 0.42, 0, 0, Math.PI);
+  ctx.fill();
+  ctx.fillRect(cx - r, topY, r * 2, hgt);
+  ctx.fillStyle = shade(color, 26);
+  ctx.beginPath();
+  ctx.ellipse(cx, topY, r, r * 0.42, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.35)";
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(cx, topY, r * 0.78, r * 0.32, 0, Math.PI * 1.05, Math.PI * 1.75);
+  ctx.stroke();
+}
+
+interface BrickOpts {
+  /** Studs along the exposed top face (side view). 0 = smooth tile. */
+  studs?: number;
+  /** Vertical seam divisions, to read as several bricks in a row. */
+  seams?: number;
+  radius?: number;
+  shadow?: boolean;
+}
+
+/** One matte brick / plate / tile with bevel light and a dark seam. */
+function brick(ctx: Ctx2D, x: number, y: number, w: number, h: number, color: string, opts: BrickOpts = {}) {
+  w = Math.max(2, w);
+  h = Math.max(2, h);
+  const r = Math.max(0, Math.min(opts.radius ?? 4, h * 0.22, w * 0.4));
+  if (opts.shadow !== false) {
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    rrPath(ctx, x + 2, y + 3, w, h, r);
+    ctx.fill();
+  }
+  // Flat matte fill (no per-brick gradient: this runs every frame).
+  ctx.fillStyle = color;
+  rrPath(ctx, x, y, w, h, r);
+  ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.10)";
+  rrPath(ctx, x, y, w, Math.max(3, h * 0.32), r);
+  ctx.fill();
+  ctx.fillStyle = "rgba(0,0,0,0.14)";
+  rrPath(ctx, x, y + h * 0.72, w, h * 0.28, r);
+  ctx.fill();
+  ctx.strokeStyle = BR.seam;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  // Top bevel light + bottom shade line: the matte-plastic read.
+  ctx.strokeStyle = "rgba(255,255,255,0.38)";
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(x + r, y + 1.4);
+  ctx.lineTo(x + w - r, y + 1.4);
+  ctx.stroke();
+  ctx.strokeStyle = "rgba(0,0,0,0.35)";
+  ctx.beginPath();
+  ctx.moveTo(x + r, y + h - 1.4);
+  ctx.lineTo(x + w - r, y + h - 1.4);
+  ctx.stroke();
+  const seams = opts.seams ?? 0;
+  if (seams > 0) {
+    ctx.strokeStyle = BR.seam;
+    ctx.lineWidth = 1.6;
+    for (let i = 1; i <= seams; i++) {
+      const sx = x + (w * i) / (seams + 1);
+      ctx.beginPath();
+      ctx.moveTo(sx, y + 2);
+      ctx.lineTo(sx, y + h - 2);
+      ctx.stroke();
+    }
+  }
+  const n = opts.studs ?? 0;
+  if (n > 0) {
+    const sr = Math.min(9, (w / n) * 0.3, h * 0.42 + 3);
+    for (let i = 0; i < n; i++) {
+      stud(ctx, x + ((i + 0.5) * w) / n, y - sr * 0.72, sr, color);
+    }
+  }
+}
+
+/** Smooth printed label tile (no studs), text centred. */
+function labelTile(ctx: Ctx2D, x: number, y: number, w: number, h: number, text: string, bg: string = BR.white, fg: string = "#1c1e24") {
+  brick(ctx, x, y, w, h, bg, { radius: 3 });
+  ctx.fillStyle = fg;
+  ctx.font = `700 ${Math.min(h * 0.58, 19)}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x + w / 2, y + h / 2 + 1);
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+}
+
+/** Front-facing brick wall: staggered courses, subtle shade variation. */
+function brickWall(ctx: Ctx2D, x: number, y: number, w: number, h: number, base: string = BR.wall, courseH = 30, brickW = 92) {
+  ctx.fillStyle = shade(base, -30);
+  ctx.fillRect(x, y, w, h);
+  let row = 0;
+  for (let cy = y; cy < y + h; cy += courseH, row++) {
+    const off = row % 2 ? -brickW / 2 : 0;
+    for (let cx = x + off; cx < x + w; cx += brickW) {
+      const bx = Math.max(cx, x);
+      const bw = Math.min(cx + brickW, x + w) - bx;
+      if (bw < 8) continue;
+      const vary = ((row * 7 + Math.round(cx / brickW) * 13) % 5 - 2) * 4;
+      brick(ctx, bx + 1.5, cy + 1.5, bw - 3, Math.min(courseH, y + h - cy) - 3, base, { shadow: false, radius: 2 });
+      if (vary !== 0) {
+        ctx.fillStyle = vary > 0 ? `rgba(255,255,255,${vary / 220})` : `rgba(0,0,0,${-vary / 160})`;
+        rrPath(ctx, bx + 1.5, cy + 1.5, bw - 3, Math.min(courseH, y + h - cy) - 3, 2);
+        ctx.fill();
+      }
+    }
+  }
+}
+
+/** Studded baseplate floor strip with a front edge, seen slightly from above. */
+function baseplate(ctx: Ctx2D, x: number, y: number, w: number, h: number, color: string = BR.plate) {
+  ctx.fillStyle = shade(color, -22);
+  ctx.fillRect(x, y + h * 0.55, w, h * 0.45);
+  ctx.fillStyle = shade(color, 8);
+  ctx.fillRect(x, y, w, h * 0.58);
+  ctx.strokeStyle = BR.seam;
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(x, y, w, h);
+  const step = 46;
+  for (let rowI = 0; rowI < 2; rowI++) {
+    const sy = y + h * (0.2 + rowI * 0.26);
+    for (let sx = x + step / 2 + (rowI ? step / 2 : 0); sx < x + w - 8; sx += step) {
+      stud(ctx, sx, sy - 5, 8.5, color);
+    }
+  }
+}
+
+/** Ceiling beam of plates with warm translucent light tiles. */
+function ceilingLights(ctx: Ctx2D, W: number, y: number, count: number, warm = true) {
+  brick(ctx, 0, y - 16, W, 18, BR.wallDark, { seams: Math.floor(W / 110), radius: 0, shadow: false });
+  for (let i = 0; i < count; i++) {
+    const lx = W * ((i + 0.5) / count);
+    const lw = Math.min(120, W / count - 36);
+    // Light cone first, then the tile itself.
+    const g = ctx.createLinearGradient(lx, y, lx, y + 300);
+    g.addColorStop(0, warm ? "rgba(255,238,196,0.13)" : "rgba(210,232,255,0.12)");
+    g.addColorStop(1, "rgba(255,238,196,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(lx - lw / 2, y + 4);
+    ctx.lineTo(lx + lw / 2, y + 4);
+    ctx.lineTo(lx + lw * 0.95, y + 300);
+    ctx.lineTo(lx - lw * 0.95, y + 300);
+    ctx.closePath();
+    ctx.fill();
+    brick(ctx, lx - lw / 2, y, lw, 9, warm ? "#f5e3b0" : "#d7e9f7", { radius: 3, shadow: false });
+  }
+}
+
+/** Shared room shell: brick wall, ceiling lights, baseplate floor.
+ *  Static, so it is rendered once to an offscreen plate and blitted —
+ *  redrawing ~200 wall bricks per frame would saturate a phone. */
+const roomCache = new Map<string, HTMLCanvasElement>();
+function brickRoom(ctx: Ctx2D, W: number, H: number, opts: { wall?: string; floorY?: number; lights?: number } = {}) {
+  const floorY = opts.floorY ?? H * 0.86;
+  const key = `${W}x${H}|${opts.wall ?? ""}|${Math.round(floorY)}|${opts.lights ?? 5}`;
+  let plate = roomCache.get(key);
+  if (!plate) {
+    plate = document.createElement("canvas");
+    plate.width = W;
+    plate.height = H;
+    const c = plate.getContext("2d");
+    if (c) {
+      c.fillStyle = BR.ink;
+      c.fillRect(0, 0, W, H);
+      brickWall(c, 0, 0, W, floorY, opts.wall ?? BR.wall);
+      const g = c.createRadialGradient(W / 2, H * 0.48, 60, W / 2, H * 0.48, W * 0.62);
+      g.addColorStop(0, "rgba(255,244,214,0.10)");
+      g.addColorStop(1, "rgba(0,0,0,0.28)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, W, floorY);
+      ceilingLights(c, W, 22, opts.lights ?? 5);
+      baseplate(c, 0, floorY, W, H - floorY);
+    }
+    if (roomCache.size > 12) roomCache.clear();
+    roomCache.set(key, plate);
+  }
+  ctx.drawImage(plate, 0, 0);
+  return floorY;
+}
+
+/** Transparent brick-framed glass panel (control room / test section). */
+function glassPanel(ctx: Ctx2D, x: number, y: number, w: number, h: number, frame: string = BR.lightGrey) {
+  ctx.fillStyle = BR.glass;
+  ctx.fillRect(x, y, w, h);
+  // One soft diagonal sheen, kept faint so contents stay readable.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+  ctx.fillStyle = "rgba(255,255,255,0.07)";
+  ctx.beginPath();
+  ctx.moveTo(x + w * 0.12, y + h);
+  ctx.lineTo(x + w * 0.42, y);
+  ctx.lineTo(x + w * 0.58, y);
+  ctx.lineTo(x + w * 0.28, y + h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  const t = 10;
+  brick(ctx, x - t, y - t, w + t * 2, t, frame, { seams: Math.max(1, Math.floor(w / 90)), radius: 2 });
+  brick(ctx, x - t, y + h, w + t * 2, t, frame, { seams: Math.max(1, Math.floor(w / 90)), radius: 2 });
+  brick(ctx, x - t, y, t, h, frame, { radius: 2 });
+  brick(ctx, x + w, y, t, h, frame, { radius: 2 });
+  ctx.strokeStyle = BR.glassEdge;
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(x, y, w, h);
+}
+
+/** Brick tyre: tread blocks round the edge, plate rim, hub stud. */
+function brickWheel(ctx: Ctx2D, x: number, y: number, r: number, spin: number, hub: string = BR.red, squashX = 1) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(squashX, 1);
+  // Tread blocks.
+  ctx.fillStyle = shade(BR.tyre, 14);
+  const blocks = 18;
+  for (let i = 0; i < blocks; i++) {
+    const a = spin + (i / blocks) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    rrPath(ctx, -r * 0.13, -r * 1.02, r * 0.26, r * 0.16, 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = BR.tyre;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.96, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.14)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.8, 0, Math.PI * 2);
+  ctx.stroke();
+  // Compound ring tile.
+  ctx.strokeStyle = hub;
+  ctx.lineWidth = r * 0.07;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.63, 0, Math.PI * 2);
+  ctx.stroke();
+  // Rim plate + spoke bricks.
+  ctx.fillStyle = shade(BR.lightGrey, -18);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = BR.seam;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.fillStyle = BR.grey;
+  for (let i = 0; i < 5; i++) {
+    const a = spin * 1.0 + (i / 5) * Math.PI * 2;
+    ctx.save();
+    ctx.rotate(a);
+    rrPath(ctx, r * 0.1, -r * 0.09, r * 0.36, r * 0.18, 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = shade(hub, 10);
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,255,255,0.4)";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.17, Math.PI * 1.1, Math.PI * 1.7);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Seated block-built driver: brick torso, block arms, cylindrical helmet. */
+function brickDriver(ctx: Ctx2D, x: number, y: number, s: number, suit: string = BR.blue, helmet: string = BR.yellow) {
+  // s = overall seated height in px. Origin at the seat base centre.
+  // Leg block reaching forward.
+  brick(ctx, x - s * 0.08, y - s * 0.3, s * 0.52, s * 0.24, shade(suit, -26), { radius: 3 });
+  // Torso: trapezoid brick with a printed stripe tile.
+  ctx.fillStyle = suit;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.3, y - s * 0.24);
+  ctx.lineTo(x - s * 0.24, y - s * 0.7);
+  ctx.lineTo(x + s * 0.22, y - s * 0.7);
+  ctx.lineTo(x + s * 0.3, y - s * 0.24);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = BR.seam;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.fillStyle = BR.white;
+  ctx.fillRect(x - s * 0.26, y - s * 0.52, s * 0.54, s * 0.11);
+  ctx.strokeStyle = "rgba(255,255,255,0.4)";
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.23, y - s * 0.69);
+  ctx.lineTo(x + s * 0.21, y - s * 0.69);
+  ctx.stroke();
+  // Arm blocks angled forward to the wheel.
+  ctx.strokeStyle = shade(suit, -14);
+  ctx.lineCap = "round";
+  ctx.lineWidth = s * 0.17;
+  ctx.beginPath();
+  ctx.moveTo(x + s * 0.16, y - s * 0.68);
+  ctx.lineTo(x + s * 0.58, y - s * 0.44);
+  ctx.stroke();
+  ctx.fillStyle = "#e8b98a";
+  ctx.beginPath();
+  ctx.arc(x + s * 0.6, y - s * 0.43, s * 0.09, 0, Math.PI * 2);
+  ctx.fill();
+  // Helmet: cylinder with visor tile and centre stripe.
+  const hr = s * 0.25;
+  const hx = x - s * 0.02;
+  const hy = y - s * 0.78;
+  ctx.fillStyle = shade(helmet, -20);
+  ctx.fillRect(hx - hr, hy, hr * 2, hr * 0.5);
+  ctx.fillStyle = helmet;
+  ctx.beginPath();
+  ctx.arc(hx, hy, hr, Math.PI, 0);
+  ctx.fill();
+  ctx.fillRect(hx - hr, hy - 1, hr * 2, hr * 0.52);
+  ctx.strokeStyle = BR.seam;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(hx, hy, hr, Math.PI, 0);
+  ctx.stroke();
+  ctx.fillStyle = BR.red;
+  ctx.fillRect(hx - hr * 0.16, hy - hr, hr * 0.32, hr * 0.72);
+  ctx.fillStyle = "#20242e";
+  rrPath(ctx, hx + hr * 0.08, hy - hr * 0.34, hr * 0.92, hr * 0.4, 3);
+  ctx.fill();
+  ctx.fillStyle = "rgba(190,228,248,0.55)";
+  ctx.fillRect(hx + hr * 0.2, hy - hr * 0.28, hr * 0.5, hr * 0.1);
+}
+
+interface BrickCarOpts {
+  cx: number;
+  baseY: number; // ground line (tyre contact)
+  carW: number; // nose-to-tail length; every part scales from this
+  era: EraAero;
+  body: string;
+  pattern?: string;
+  wing?: number; // 0..10 slider
+  drs?: boolean;
+  spin?: number; // wheel rotation
+  flip?: 1 | -1;
+  squash?: number; // turntable foreshortening
+  driver?: boolean;
+  shadow?: boolean;
+}
+
+/**
+ * The brick F1 car, side elevation, built from stepped plates and bricks.
+ * Local space: x from -0.5 (tail) to +0.5 (nose) of carW, y up from ground.
+ * Era shapes keep their identity: classic = long bonnet, no wings;
+ * modern = stepped nose, halo, airbox fin, front + rear wing plates.
+ */
+function drawBrickCar(ctx: Ctx2D, o: BrickCarOpts) {
+  const L = o.carW;
+  const e = o.era;
+  const body = o.body;
+  const dark = shade(body, -52);
+  const wr = L * 0.098;
+  const fx = L * 0.355;
+  const rx = -L * 0.355;
+  ctx.save();
+  ctx.translate(o.cx, o.baseY);
+  ctx.scale((o.flip ?? 1) * (o.squash ?? 1), 1);
+  if (o.shadow !== false) {
+    ctx.fillStyle = "rgba(0,0,0,0.4)";
+    ctx.beginPath();
+    ctx.ellipse(0, 4, L * 0.52, L * 0.026, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const B = (x: number, yTop: number, w: number, h: number, color: string, opts: BrickOpts = {}) =>
+    brick(ctx, x, -yTop - h, w, h, color, opts);
+  // Floor plate + diffuser steps.
+  B(-L * 0.47, L * 0.028, L * 0.9, L * 0.026, BR.black, { seams: 6, radius: 2 });
+  for (let i = 0; i < 3; i++) {
+    B(-L * (0.47 + i * 0.012), L * (0.045 + i * 0.022), L * 0.055, L * 0.018, BR.grey, { radius: 2 });
+  }
+  if (e.classic) {
+    // Long stepped bonnet, driver at the back, exposed exhausts.
+    B(-L * 0.44, L * 0.065, L * 0.88, L * 0.085, body, { seams: 7 });
+    B(-L * 0.42, L * 0.15, L * 0.36, L * 0.065, body, { seams: 3, studs: 3 });
+    B(-L * 0.04, L * 0.145, L * 0.44, L * 0.055, shade(body, 8), { seams: 4, studs: 4 });
+    B(L * 0.39, L * 0.13, L * 0.07, L * 0.085, dark, { radius: 3 }); // grille tile
+    ctx.fillStyle = BR.lightGrey;
+    for (let i = 0; i < 3; i++) ctx.fillRect(L * 0.408, -L * (0.105 + i * 0.03), L * 0.034, 3);
+    ctx.strokeStyle = BR.grey;
+    ctx.lineCap = "round";
+    ctx.lineWidth = L * 0.014;
+    for (let i = 0; i < 2; i++) {
+      ctx.beginPath();
+      ctx.moveTo(-L * 0.42, -L * (0.085 + i * 0.024));
+      ctx.lineTo(L * 0.2, -L * (0.085 + i * 0.024));
+      ctx.stroke();
+    }
+    B(-L * 0.34, L * 0.205, L * 0.24, L * 0.045, BR.black, { radius: 4 }); // cockpit rim
+    if (o.driver !== false) brickDriver(ctx, -L * 0.23, -L * 0.19, L * 0.15, BR.white, BR.yellow);
+    B(-L * 0.43, L * 0.21, L * 0.065, L * 0.1, dark, { studs: 1 }); // tail / headrest
+    ctx.fillStyle = BR.white;
+    ctx.beginPath();
+    ctx.arc(L * 0.14, -L * 0.115, L * 0.042, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = BR.seam;
+    ctx.stroke();
+    ctx.fillStyle = "#1c1e24";
+    ctx.font = `800 ${L * 0.052}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("1", L * 0.14, -L * 0.112);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+  } else {
+    // Sidepod bricks (two low courses) + engine cover step.
+    B(-L * 0.42, L * 0.045, L * 0.6, L * 0.085, body, { seams: 5 });
+    B(-L * 0.4, L * 0.13, L * 0.48, L * 0.065, shade(body, 10), { seams: 4, studs: 4 });
+    B(-L * 0.38, L * 0.195, L * 0.32, L * 0.055, body, { seams: 3 });
+    B(L * 0.0, L * 0.08, L * 0.12, L * 0.07, BR.black, { radius: 4 }); // sidepod intake
+    ctx.fillStyle = "rgba(255,255,255,0.16)";
+    ctx.fillRect(L * 0.015, -L * 0.14, L * 0.09, 3);
+    // Stepped nose plates tapering down to the front wing.
+    B(L * 0.06, L * 0.155, L * 0.2, L * 0.05, body, { seams: 2, studs: 2 });
+    B(L * 0.24, L * 0.125, L * 0.18, L * 0.04, shade(body, 10), { seams: 2, studs: 2 });
+    B(L * 0.4, L * 0.1, L * 0.1, L * 0.032, body, { studs: 1 });
+    // Cockpit opening + driver + halo of small curved bricks.
+    B(-L * 0.15, L * 0.23, L * 0.24, L * 0.04, BR.black, { radius: 5 });
+    if (o.driver !== false) brickDriver(ctx, -L * 0.04, -L * 0.175, L * 0.16, BR.blue, BR.yellow);
+    ctx.strokeStyle = "#26282f";
+    ctx.lineCap = "round";
+    ctx.lineWidth = L * 0.02;
+    ctx.beginPath();
+    ctx.arc(-L * 0.015, -L * 0.235, L * 0.088, Math.PI * 1.02, Math.PI * 1.98);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,255,255,0.3)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(-L * 0.015, -L * 0.235, L * 0.088, Math.PI * 1.15, Math.PI * 1.6);
+    ctx.stroke();
+    ctx.strokeStyle = "#26282f";
+    ctx.lineWidth = L * 0.017;
+    ctx.beginPath();
+    ctx.moveTo(L * 0.065, -L * 0.28);
+    ctx.lineTo(L * 0.08, -L * 0.21);
+    ctx.stroke();
+    // Airbox brick + shark fin plate to the rear wing.
+    B(-L * 0.23, L * 0.265, L * 0.1, L * 0.075, body, { studs: 1 });
+    B(-L * 0.205, L * 0.32, L * 0.055, L * 0.038, BR.black, { radius: 3 });
+    const rwTop = L * (0.26 + e.wingH * 0.12);
+    ctx.fillStyle = shade(body, -14);
+    ctx.beginPath();
+    ctx.moveTo(-L * 0.19, -L * 0.325);
+    ctx.lineTo(-L * 0.44, -(rwTop - L * 0.03));
+    ctx.lineTo(-L * 0.44, -L * 0.21);
+    ctx.lineTo(-L * 0.19, -L * 0.24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = BR.seam;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    // Mirror tile on a stalk.
+    ctx.strokeStyle = BR.black;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(L * 0.08, -L * 0.23);
+    ctx.lineTo(L * 0.115, -L * 0.265);
+    ctx.stroke();
+    B(L * 0.105, L * 0.265, L * 0.042, L * 0.026, BR.black, { radius: 2 });
+    // Front wing: stacked plates + endplate brick.
+    B(L * 0.35, L * 0.02, L * 0.18, L * 0.024, BR.black, { seams: 2, radius: 2 });
+    B(L * 0.38, L * 0.047, L * 0.15, L * 0.02, shade(body, -6), { seams: 2, radius: 2 });
+    B(L * 0.505, L * 0.015, L * 0.02, L * 0.075, body, { radius: 2 });
+    // Rear wing: pylon, endplate, main plane + DRS flap (angle = slider).
+    B(-L * 0.43, L * 0.17, L * 0.032, rwTop - L * 0.17, BR.black, { radius: 2 });
+    B(-L * 0.5, rwTop - L * 0.09, L * 0.022, L * 0.11, body, { radius: 2 });
+    const wingA = o.drs ? -0.04 : -(0.14 + (o.wing ?? 5) * 0.038);
+    ctx.save();
+    ctx.translate(-L * 0.455, -rwTop);
+    ctx.rotate(wingA);
+    brick(ctx, -L * 0.065, -L * 0.015, L * 0.13, L * 0.03, BR.black, { seams: 1, radius: 2 });
+    ctx.restore();
+    ctx.save();
+    ctx.translate(-L * 0.45, -rwTop + L * 0.04);
+    ctx.rotate(o.drs ? 0.32 : wingA * 0.8);
+    brick(ctx, -L * 0.055, -L * 0.012, L * 0.11, L * 0.024, shade(body, 6), { radius: 2 });
+    ctx.restore();
+    // Pattern overlays on the sidepod course.
+    if (o.pattern === "stripe") {
+      ctx.fillStyle = BR.white;
+      ctx.fillRect(-L * 0.4, -L * 0.18, L * 0.46, L * 0.026);
+      ctx.fillStyle = BR.black;
+      ctx.fillRect(-L * 0.4, -L * 0.15, L * 0.46, L * 0.012);
+    } else if (o.pattern === "twotone") {
+      B(-L * 0.42, L * 0.045, L * 0.6, L * 0.042, BR.black, { seams: 5, radius: 2 });
+    } else if (o.pattern === "carbon") {
+      ctx.fillStyle = "rgba(12,12,16,0.88)";
+      for (let i = 0; i < 4; i++) {
+        ctx.save();
+        ctx.translate(-L * 0.32 + i * L * 0.13, -L * 0.165);
+        ctx.rotate(-0.45);
+        ctx.fillRect(-L * 0.035, -L * 0.011, L * 0.07, L * 0.022);
+        ctx.restore();
+      }
+    }
+    labelTile(ctx, L * 0.285, -L * 0.2, L * 0.058, L * 0.048, "1");
+  }
+  // Wheel-arch trims, then the brick tyres themselves.
+  ctx.strokeStyle = shade(body, -40);
+  ctx.lineWidth = L * 0.018;
+  for (const wx of [fx, rx]) {
+    ctx.beginPath();
+    ctx.arc(wx, -wr, wr * 1.13, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+  }
+  brickWheel(ctx, fx, -wr, wr, o.spin ?? 0, body);
+  brickWheel(ctx, rx, -wr * 1.03, wr * 1.03, o.spin ?? 0, body);
+  ctx.restore();
+  return { fx: o.cx + (o.flip ?? 1) * fx * (o.squash ?? 1), rx: o.cx + (o.flip ?? 1) * rx * (o.squash ?? 1), wr };
+}
+
+/** CSS stud pattern for panel backgrounds around SVG rooms. */
+const brickPanelStyle: CSSProperties = {
+  borderColor: "var(--border)",
+  backgroundColor: "#20262f",
+  backgroundImage:
+    "radial-gradient(circle at 50% 42%, rgba(255,255,255,0.13) 0 5px, rgba(0,0,0,0.35) 6px 8px, transparent 9px)",
+  backgroundSize: "34px 34px",
+  borderRadius: 8,
+  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.14), 0 10px 24px rgba(0,0,0,0.35)",
+};
+
+const brickCanvasWrap: CSSProperties = {
+  borderColor: "var(--border)",
+  background: "#14171d",
+  borderRadius: 8,
+  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12), 0 12px 28px rgba(0,0,0,0.4)",
+};
+
 
 /* ============================ Wind Tunnel ============================ */
 
@@ -91,128 +700,290 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
     let raf = 0;
     let t = 0;
     interface P { x: number; y: number; lane: number }
-    const parts: P[] = Array.from({ length: 260 }, () => ({ x: Math.random(), y: Math.random(), lane: Math.random() }));
+    const parts: P[] = Array.from({ length: 220 }, () => ({
+      x: 0.14 + Math.random() * 0.62,
+      y: 0.33 + Math.floor(Math.random() * 7) * 0.062 + (Math.random() - 0.5) * 0.014,
+      lane: Math.random(),
+    }));
     const draw = () => {
       const st = stateRef.current;
       const e = ERAS.find((x) => x.id === st.eraId) ?? (ERAS[8] as EraAero);
       const W = canvas.width;
       const H = canvas.height;
       t += 0.016;
-      // Indoor lab: dark walls, ceiling lights, tunnel section.
-      ctx.fillStyle = "#14171d"; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = "#1d2129"; ctx.fillRect(0, H * 0.08, W, H * 0.78);
-      ctx.strokeStyle = "#39404d"; ctx.lineWidth = 3;
-      ctx.strokeRect(W * 0.04, H * 0.08, W * 0.92, H * 0.78);
+      const speedF = st.speedKmh / 250;
+      /* ---- Brick test section -------------------------------------------
+         Fan on the right blows left, into the car's nose; smoke rake sits
+         upstream of the nose, wake trails behind the tail on the left.
+         Everything is built on the shared brick module: wall courses,
+         pillar stacks, plate ceiling, studded baseplate. */
+      const floorY = brickRoom(ctx, W, H, { floorY: H * 0.88, lights: 6 });
+      const roadY = H * 0.815; // rolling-road belt top = tyre contact line
+      const carCx = W * 0.42;
+      const carW = W * 0.48;
+      const ridePx = (st.rideMm - 20) * 0.3;
+      const carBase = roadY - ridePx;
+
+      // Control room: glass box high on the back wall, brick figures at
+      // a desk with monitor tiles, watching the test section.
+      const ctrlX = W * 0.032, ctrlY = H * 0.11, ctrlW = W * 0.152, ctrlH = H * 0.205;
+      ctx.fillStyle = "#222a35";
+      ctx.fillRect(ctrlX, ctrlY, ctrlW, ctrlH);
+      brickWall(ctx, ctrlX, ctrlY, ctrlW, ctrlH, "#2c333f", 24, 62);
+      // Monitors with tiny graph tiles.
+      for (let i = 0; i < 2; i++) {
+        const mx = ctrlX + 12 + i * (ctrlW / 2.05);
+        brick(ctx, mx, ctrlY + 14, ctrlW / 2.35, ctrlH * 0.34, BR.black, { radius: 3 });
+        ctx.strokeStyle = i === 1 ? "#ffb03a" : "#57d98a";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        for (let k = 0; k <= 8; k++) {
+          const gx = mx + 6 + (k / 8) * (ctrlW / 2.35 - 12);
+          const gy = ctrlY + 16 + ctrlH * 0.26 - Math.abs(Math.sin(k * 1.3 + t * 2 + i)) * ctrlH * 0.16;
+          if (k === 0) ctx.moveTo(gx, gy); else ctx.lineTo(gx, gy);
+        }
+        ctx.stroke();
+      }
+      // Desk plate + two seated brick engineers.
+      brick(ctx, ctrlX + 12, ctrlY + ctrlH * 0.66, ctrlW - 24, 10, BR.lightGrey, { seams: 3 });
+      brickDriver(ctx, ctrlX + ctrlW * 0.28, ctrlY + ctrlH * 0.99, ctrlH * 0.5, BR.teal, BR.white);
+      brickDriver(ctx, ctrlX + ctrlW * 0.7, ctrlY + ctrlH * 0.99, ctrlH * 0.5, BR.orange, BR.blue);
+      glassPanel(ctx, ctrlX, ctrlY, ctrlW, ctrlH, BR.lightGrey);
+      labelTile(ctx, ctrlX - 4, ctrlY + ctrlH + 14, ctrlW + 8, 26, "CONTROL");
+
+      // Exhaust duct on the left wall: stepped brick vent with slats.
+      const ductX = W * 0.032, ductY = H * 0.47, ductW = W * 0.088, ductH = H * 0.3;
+      brick(ctx, ductX, ductY, ductW, ductH, BR.wallDark, { seams: 1 });
       for (let i = 0; i < 6; i++) {
-        ctx.fillStyle = "rgba(255,240,200,0.85)";
-        ctx.fillRect(W * (0.1 + i * 0.15), H * 0.1, W * 0.07, 5);
-        ctx.fillStyle = "rgba(255,240,200,0.05)";
-        ctx.beginPath(); ctx.moveTo(W * (0.1 + i * 0.15), H * 0.11); ctx.lineTo(W * (0.17 + i * 0.15), H * 0.11);
-        ctx.lineTo(W * (0.2 + i * 0.15), H * 0.86); ctx.lineTo(W * (0.07 + i * 0.15), H * 0.86); ctx.fill();
+        brick(ctx, ductX + 10, ductY + 12 + i * (ductH - 20) / 6, ductW - 20, 9, BR.grey, { radius: 2, shadow: false });
       }
-      // Fan at the left (intake) with rotating blades.
-      const fanX = W * 0.085, fanY = H * 0.47, fanR = H * 0.3;
-      ctx.strokeStyle = "#525b6b"; ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.arc(fanX, fanY, fanR, 0, Math.PI * 2); ctx.stroke();
-      ctx.save(); ctx.translate(fanX, fanY); ctx.rotate(t * (2 + st.speedKmh / 28));
-      ctx.fillStyle = "#6b7688";
-      for (let i = 0; i < 7; i++) {
-        ctx.rotate((Math.PI * 2) / 7);
-        ctx.beginPath(); ctx.ellipse(fanR * 0.52, 0, fanR * 0.46, fanR * 0.16, 0.5, 0, Math.PI * 2); ctx.fill();
-      }
-      ctx.restore();
-      ctx.fillStyle = "#39404d"; ctx.beginPath(); ctx.arc(fanX, fanY, fanR * 0.16, 0, Math.PI * 2); ctx.fill();
-      // Rolling road belt under the car.
-      const roadY = H * 0.8;
-      ctx.fillStyle = "#262b34"; ctx.fillRect(W * 0.2, roadY, W * 0.72, H * 0.055);
-      ctx.strokeStyle = "#454e5e"; ctx.lineWidth = 2;
-      const beltOff = (t * st.speedKmh * 1.4) % 46;
-      for (let x = W * 0.2 - beltOff; x < W * 0.92; x += 46) {
-        ctx.beginPath(); ctx.moveTo(x, roadY); ctx.lineTo(x - 12, roadY + H * 0.055); ctx.stroke();
-      }
-      ctx.fillStyle = "#9b978c"; ctx.font = `600 ${Math.max(11, H * 0.032)}px sans-serif`;
-      ctx.fillText(my ? "Rolling road (လှိမ့်လမ်း)" : "Rolling road", W * 0.21, roadY + H * 0.1);
-      ctx.fillText(my ? "ပန်ကာ (Fan)" : "Fan", fanX - 18, fanY + fanR + 22);
-      // Test rig strut from ceiling.
-      const carCx = W * 0.56, carW = W * 0.44, carBase = roadY - 4;
-      ctx.strokeStyle = "#525b6b"; ctx.lineWidth = 6;
-      ctx.beginPath(); ctx.moveTo(carCx - carW * 0.05, H * 0.09); ctx.lineTo(carCx - carW * 0.05, carBase - H * 0.3); ctx.stroke();
-      // Car side profile.
-      const ridePx = (st.rideMm - 20) * 0.35;
-      const y0 = carBase - ridePx;
-      const body = "#e10600", dark = "#16161d", stripe = "#f2f0ea";
-      const wheel = (x: number, r: number) => {
-        ctx.fillStyle = "#0c0c10"; ctx.beginPath(); ctx.arc(x, y0 - r, r, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = "#3a3a44"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y0 - r, r * 0.55, 0, Math.PI * 2); ctx.stroke();
-        ctx.save(); ctx.translate(x, y0 - r); ctx.rotate(t * st.speedKmh / 9);
-        ctx.strokeStyle = "#8a8f9c"; ctx.lineWidth = 3;
-        for (let i = 0; i < 5; i++) { ctx.rotate((Math.PI * 2) / 5); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(r * 0.52, 0); ctx.stroke(); }
-        ctx.restore();
+      labelTile(ctx, ductX + 2, ductY + ductH + 10, ductW - 4, 24, "EXHAUST");
+
+      // Test-section frame: brick pillars + top beam around the car,
+      // glass sheen over the opening so it reads as a glazed section.
+      const secX = W * 0.2, secY = H * 0.145, secW = W * 0.54, secH = roadY - secY + 6;
+      ctx.fillStyle = "rgba(16,20,27,0.34)";
+      ctx.fillRect(secX, secY, secW, secH);
+      const pillar = (px: number) => {
+        for (let py = secY; py < secY + secH - 8; py += 34) {
+          brick(ctx, px, py, 30, 31, (Math.round(py / 34) % 2) ? BR.lightGrey : shade(BR.lightGrey, -16), { radius: 3 });
+        }
+        brick(ctx, px - 4, secY - 14, 38, 14, BR.red, { studs: 1 });
       };
-      const wr = H * 0.085;
-      const fx = carCx + carW * 0.36, rx = carCx - carW * 0.36;
-      ctx.fillStyle = body;
+      pillar(secX - 15);
+      pillar(secX + secW - 15);
+      brick(ctx, secX - 15, secY - 30, secW + 30, 18, BR.lightGrey, { seams: 7, studs: 8 });
+      // Airflow direction tiles on the beam.
+      labelTile(ctx, secX + secW * 0.6, secY + 12, secW * 0.3, 26, `◀  ${st.speedKmh} km/h  ◀`, BR.black, BR.white);
+
+      // Rolling road: black belt plate on brick plinth, moving tile seams,
+      // end rollers with hub studs, hazard-tile skirt.
+      const beltX = W * 0.16, beltW = W * 0.62, beltH = H * 0.052;
+      brick(ctx, beltX - 14, roadY + beltH, beltW + 28, floorY - roadY - beltH, BR.plate, { seams: 8, radius: 2 });
+      for (let i = 0; i < 12; i++) {
+        brick(ctx, beltX - 10 + i * (beltW + 20) / 12, roadY + beltH + 6, (beltW + 20) / 12 - 4, 12,
+          i % 2 ? BR.yellow : BR.black, { radius: 2, shadow: false });
+      }
+      ctx.fillStyle = "#191b1f";
+      rrPath(ctx, beltX, roadY, beltW, beltH, 6);
+      ctx.fill();
+      ctx.strokeStyle = BR.seam;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.save();
+      rrPath(ctx, beltX, roadY, beltW, beltH, 6);
+      ctx.clip();
+      const beltOff = (t * st.speedKmh * 1.15) % 54;
+      ctx.strokeStyle = "rgba(220,228,238,0.4)";
+      ctx.lineWidth = 3;
+      for (let x = beltX - beltOff; x < beltX + beltW + 54; x += 54) {
+        ctx.beginPath();
+        ctx.moveTo(x, roadY + 3);
+        ctx.lineTo(x - 13, roadY + beltH - 3);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "rgba(255,255,255,0.08)";
+      ctx.fillRect(beltX, roadY, beltW, 5);
+      ctx.restore();
+      for (const rxp of [beltX + 4, beltX + beltW - 4]) {
+        ctx.fillStyle = BR.grey;
+        ctx.beginPath();
+        ctx.arc(rxp, roadY + beltH / 2, beltH * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+        stud(ctx, rxp, roadY + beltH / 2 - 6, 6, BR.lightGrey);
+      }
+      labelTile(ctx, beltX + beltW * 0.36, floorY + 24, beltW * 0.28, 26, "ROLLING ROAD");
+
+      // Strut mount: ceiling carriage brick, vertical strut, load-cell
+      // block, angled brace down to the car's spine.
+      const strutX = carCx - carW * 0.1;
+      brick(ctx, strutX - 44, secY - 56, 88, 24, BR.grey, { seams: 2, studs: 3 });
+      brick(ctx, strutX - 8, secY - 32, 16, carBase - carW * 0.375 - secY + 32, BR.grey, { radius: 3 });
+      brick(ctx, strutX - 22, carBase - carW * 0.395, 44, 26, BR.yellow, { seams: 1, radius: 3 });
+      ctx.strokeStyle = shade(BR.lightGrey, -10);
+      ctx.lineWidth = 8;
+      ctx.lineCap = "round";
       ctx.beginPath();
-      if (e.classic) {
-        // Front-engine / cigar: long bonnet, driver at the back.
-        ctx.moveTo(rx - carW * 0.1, y0 - wr * 0.7);
-        ctx.quadraticCurveTo(carCx - carW * 0.12, y0 - H * 0.3, carCx + carW * 0.05, y0 - H * 0.24);
-        ctx.quadraticCurveTo(carCx + carW * 0.34, y0 - H * 0.2, fx + carW * 0.13, y0 - wr * 0.8);
-        ctx.lineTo(fx + carW * 0.13, y0 - wr * 0.35);
-        ctx.lineTo(rx - carW * 0.1, y0 - wr * 0.35);
-      } else {
-        ctx.moveTo(rx - carW * 0.08, y0 - H * 0.16);
-        ctx.quadraticCurveTo(carCx - carW * 0.18, y0 - H * 0.3, carCx - carW * 0.02, y0 - H * 0.3);
-        ctx.quadraticCurveTo(carCx + carW * 0.16, y0 - H * 0.22, carCx + carW * 0.3, y0 - H * 0.13);
-        ctx.quadraticCurveTo(fx + carW * 0.14, y0 - H * 0.09, fx + carW * 0.15, y0 - wr * 0.45);
-        ctx.lineTo(rx - carW * 0.08, y0 - wr * 0.4);
+      ctx.moveTo(strutX, carBase - carW * 0.38);
+      ctx.lineTo(carCx - carW * 0.2, carBase - carW * 0.3);
+      ctx.stroke();
+      labelTile(ctx, strutX + 34, secY + 8, 92, 24, "STRUT", BR.white);
+
+      // Fan: brick ring housing (arc segments), plate blades, hub stud,
+      // grille bars, plinth. Blows left into the nose.
+      const fanX = W * 0.862, fanY = H * 0.47, fanR = H * 0.262;
+      brick(ctx, fanX - fanR * 0.72, fanY + fanR * 0.82, fanR * 1.44, floorY - fanY - fanR * 0.82, BR.plate, { seams: 3 });
+      ctx.fillStyle = "#151920";
+      ctx.beginPath();
+      ctx.arc(fanX, fanY, fanR, 0, Math.PI * 2);
+      ctx.fill();
+      // Blades: rounded plates, matte blue-grey, motion-blur ghost behind.
+      const fanSpin = -t * (2.2 + st.speedKmh / 22);
+      for (const ghost of [0.16, 0]) {
+        ctx.save();
+        ctx.translate(fanX, fanY);
+        ctx.rotate(fanSpin + ghost);
+        ctx.fillStyle = ghost ? "rgba(120,140,165,0.35)" : "#7d8aa0";
+        for (let i = 0; i < 7; i++) {
+          ctx.rotate((Math.PI * 2) / 7);
+          ctx.save();
+          ctx.translate(fanR * 0.55, 0);
+          ctx.rotate(0.55);
+          rrPath(ctx, -fanR * 0.42, -fanR * 0.17, fanR * 0.84, fanR * 0.34, fanR * 0.14);
+          ctx.fill();
+          ctx.strokeStyle = BR.seam;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
       }
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = stripe; ctx.fillRect(carCx - carW * 0.3, y0 - H * 0.185, carW * 0.62, 5);
-      // Cockpit + helmet.
-      ctx.fillStyle = dark;
-      ctx.beginPath(); ctx.ellipse(carCx - carW * (e.classic ? 0.16 : 0.04), y0 - H * 0.285, carW * 0.07, H * 0.045, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#ffd12e";
-      ctx.beginPath(); ctx.arc(carCx - carW * (e.classic ? 0.16 : 0.04), y0 - H * 0.31, H * 0.038, 0, Math.PI * 2); ctx.fill();
-      if (!e.classic) {
-        // Front + rear wings (rear wing angle follows wing slider, DRS opens).
-        ctx.fillStyle = dark;
-        ctx.fillRect(fx + carW * 0.02, y0 - H * 0.075, carW * 0.15, 7);
-        const rwY = y0 - H * (0.16 + e.wingH * 0.17);
-        ctx.fillRect(rx - carW * 0.1, rwY, 6, y0 - H * 0.14 - rwY);
-        ctx.save(); ctx.translate(rx - carW * 0.07, rwY); ctx.rotate(st.drs ? -0.05 : -(0.18 + st.wing * 0.045));
-        ctx.fillRect(-carW * 0.055, -4, carW * 0.11, 8); ctx.restore();
-        // Airbox.
-        ctx.fillStyle = body;
-        ctx.beginPath(); ctx.ellipse(carCx - carW * 0.13, y0 - H * 0.335, carW * 0.045, H * 0.04, -0.4, 0, Math.PI * 2); ctx.fill();
+      // Housing ring built from arc brick segments with seams + studs.
+      for (let i = 0; i < 16; i++) {
+        const a0 = (i / 16) * Math.PI * 2;
+        const a1 = ((i + 0.92) / 16) * Math.PI * 2;
+        ctx.strokeStyle = i % 2 ? BR.lightGrey : shade(BR.lightGrey, -22);
+        ctx.lineWidth = fanR * 0.17;
+        ctx.beginPath();
+        ctx.arc(fanX, fanY, fanR * 1.02, a0, a1);
+        ctx.stroke();
       }
-      wheel(fx, wr); wheel(rx, wr * 1.04);
-      // Pressure view: red = high pressure (front), blue = suction (top/floor).
+      ctx.strokeStyle = BR.seam;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(fanX, fanY, fanR * 1.11, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(fanX, fanY, fanR * 0.94, 0, Math.PI * 2); ctx.stroke();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+        stud(ctx, fanX + Math.cos(a) * fanR * 1.02, fanY + Math.sin(a) * fanR * 1.02 - 7, 7.5, BR.lightGrey);
+      }
+      // Grille bars + hub.
+      ctx.strokeStyle = "rgba(200,210,222,0.5)";
+      ctx.lineWidth = 3;
+      for (let i = -2; i <= 2; i++) {
+        const gx = fanX + i * fanR * 0.36;
+        const half = Math.sqrt(Math.max(0, fanR * fanR - Math.pow(i * fanR * 0.36, 2))) * 0.92;
+        ctx.beginPath(); ctx.moveTo(gx, fanY - half); ctx.lineTo(gx, fanY + half); ctx.stroke();
+      }
+      ctx.fillStyle = BR.red;
+      ctx.beginPath(); ctx.arc(fanX, fanY, fanR * 0.17, 0, Math.PI * 2); ctx.fill();
+      stud(ctx, fanX, fanY - 8, 9, BR.red);
+      labelTile(ctx, fanX - 52, floorY + 24, 104, 26, "FAN");
+
+      // Smoke rake upstream of the nose: vertical brick mast, nozzle tiles.
+      const rakeX = carCx + carW * 0.6;
+      brick(ctx, rakeX - 7, H * 0.3, 14, roadY - H * 0.3, BR.grey, { radius: 3 });
+      brick(ctx, rakeX - 26, roadY - 4, 52, 14, BR.plate, { studs: 2 });
+      const rakeRows = 7;
+      for (let i = 0; i < rakeRows; i++) {
+        const ry = H * 0.33 + i * (roadY - H * 0.4) / (rakeRows - 1);
+        brick(ctx, rakeX - 20, ry - 5, 22, 10, BR.yellow, { radius: 2 });
+      }
+      labelTile(ctx, rakeX - 58, H * 0.245, 116, 24, "SMOKE RAKE");
+
+      // The brick car + driver, consistent scale, wheels on the belt.
+      drawBrickCar(ctx, {
+        cx: carCx, baseY: carBase, carW, era: e, body: BR.red,
+        pattern: "stripe", wing: st.wing, drs: st.drs,
+        spin: -t * st.speedKmh / 26,
+      });
+
+      // Pressure view: soft colour washes over the brickwork.
       if (st.pressure) {
         const blob = (x: number, y: number, r: number, c: string) => {
           const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-          g.addColorStop(0, c); g.addColorStop(1, "rgba(0,0,0,0)");
-          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+          g.addColorStop(0, c);
+          g.addColorStop(1, "rgba(0,0,0,0)");
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
         };
-        blob(fx + carW * 0.13, y0 - H * 0.1, H * 0.16, "rgba(255,60,40,0.55)");
-        blob(carCx, y0 - H * 0.34, H * 0.2, "rgba(60,120,255,0.5)");
-        blob(carCx, y0 - 6, carW * 0.34, "rgba(60,120,255,0.42)");
-        blob(rx - carW * 0.12, y0 - H * 0.2, H * 0.15, "rgba(255,170,40,0.4)");
+        blob(carCx + carW * 0.46, carBase - carW * 0.1, carW * 0.17, "rgba(255,60,40,0.5)");
+        blob(carCx, carBase - carW * 0.4, carW * 0.2, "rgba(70,130,255,0.45)");
+        blob(carCx, carBase - 4, carW * 0.36, "rgba(70,130,255,0.38)");
+        blob(carCx - carW * 0.5, carBase - carW * 0.24, carW * 0.16, "rgba(255,170,40,0.38)");
       }
-      // Smoke streamlines: deflect over the body, wake behind.
-      const flow = 0.0016 + st.speedKmh / 90000;
+
+      /* Smoke streamlines: seeded at the rake rows, flowing right-to-left,
+         lifting over nose/cockpit/wing, squeezing under the floor, then
+         breaking into a turbulent wake behind the tail. Drawn as dotted
+         puffs so they read as smoke, not wire. */
+      const flow = (0.0011 + st.speedKmh / 65000) * (0.6 + speedF * 0.4);
       for (const p of parts) {
-        p.x += flow * (0.7 + p.lane * 0.6);
-        if (p.x > 1) { p.x = 0.14; p.y = 0.12 + Math.random() * 0.68; }
+        p.x -= flow * (0.75 + p.lane * 0.55);
+        if (p.x < 0.13) {
+          p.x = rakeX / W - 0.015;
+          const row = Math.floor(Math.random() * rakeRows);
+          p.y = (H * 0.33 + row * (roadY - H * 0.4) / (rakeRows - 1)) / H + (Math.random() - 0.5) * 0.012;
+        }
         const px = p.x * W;
         let py = p.y * H;
-        const overCar = Math.exp(-Math.pow((px - carCx) / (carW * 0.42), 2));
-        if (py > H * 0.42 && py < roadY) py -= overCar * H * 0.13 * (e.classic ? 0.55 : 1);
-        if (px > carCx + carW * 0.2 && py > H * 0.35 && py < roadY) py += Math.sin(t * 9 + p.lane * 20) * 3 * overCar;
-        const speedTint = st.pressure ? (overCar > 0.45 ? "rgba(110,170,255,0.85)" : "rgba(220,230,245,0.55)") : "rgba(225,235,248,0.6)";
-        ctx.strokeStyle = speedTint; ctx.lineWidth = 1.6;
-        ctx.beginPath(); ctx.moveTo(px - 16 - st.speedKmh / 22, py); ctx.lineTo(px, py); ctx.stroke();
+        const rel = (px - carCx) / carW; // +0.5 nose .. -0.5 tail
+        const over = Math.exp(-Math.pow((px - carCx) / (carW * 0.4), 2));
+        if (py > H * 0.3 && py < roadY - 6) {
+          // Deflect up over the body; strongest near the cockpit/wing.
+          const lift = e.classic ? 0.1 : 0.155;
+          py -= over * H * lift * clamp((roadY - py) / (H * 0.42), 0, 1);
+          // Underfloor stream hugs the belt and speeds through.
+          if (py > roadY - H * 0.09) py = roadY - H * 0.045 - over * 4;
+          // Mid rows lift over the sidepod instead of through it.
+          else if (rel > -0.5 && rel < 0.5 && py > carBase - carW * 0.21) {
+            py = carBase - carW * 0.23 - p.lane * 12;
+          }
+        }
+        // Wake turbulence behind the tail (left of the car).
+        if (rel < -0.42 && py > H * 0.3 && py < roadY) {
+          const wake = clamp((-rel - 0.42) * 2.4, 0, 1);
+          py += Math.sin(t * 7 + p.lane * 26 + px * 0.02) * 9 * wake;
+        }
+        const tint = st.pressure
+          ? (over > 0.45 ? "rgba(120,180,255,0.85)" : "rgba(225,235,248,0.45)")
+          : "rgba(238,245,252,0.62)";
+        ctx.strokeStyle = tint;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
+        const streak = 16 + speedF * 20 + p.lane * 12;
+        ctx.beginPath();
+        ctx.moveTo(px + streak, py);
+        ctx.lineTo(px, py);
+        ctx.stroke();
       }
+
+      // Glass sheen over the whole test section, in front of the smoke.
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(secX, secY, secW, secH);
+      ctx.clip();
+      ctx.fillStyle = "rgba(200,232,250,0.05)";
+      ctx.beginPath();
+      ctx.moveTo(secX + secW * 0.55, secY + secH);
+      ctx.lineTo(secX + secW * 0.82, secY);
+      ctx.lineTo(secX + secW * 0.94, secY);
+      ctx.lineTo(secX + secW * 0.67, secY + secH);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = BR.glassEdge;
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(secX, secY, secW, secH);
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -235,7 +1006,7 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
           : "Not the circuit — a separate indoor test facility: fan blowing, rolling road turning, smoke streamlines over the car. Numbers are a simplified estimate (not CFD): downforce grows with speed squared."}
       </p>
       <EraButtons eraId={eraId} setEraId={setEraId} />
-      <div className="mt-3 overflow-hidden border" style={{ borderColor: "var(--border)", background: "#14171d" }}>
+      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={520} className="block w-full" role="img"
           aria-label={my ? `${era.label} ကား wind tunnel ထဲမှာ` : `${era.label} car in the wind tunnel`} />
       </div>
@@ -432,8 +1203,21 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
       </p>
       <EraButtons eraId={eraId} setEraId={setEraId} />
       <div className="mt-3 grid gap-4 lg:grid-cols-[240px_1fr]">
-        <div className="border p-3 text-center" style={{ borderColor: "var(--border)", background: "#14171d" }}>
+        <div className="border p-3 text-center" style={brickPanelStyle}>
           <svg viewBox="0 0 200 170" className="mx-auto block w-full max-w-[220px]" role="img" aria-label="RPM tachometer">
+            <defs>
+              <pattern id="dynoStuds" width="34" height="34" patternUnits="userSpaceOnUse">
+                <circle cx="17" cy="15" r="6" fill="rgba(255,255,255,0.10)" />
+                <circle cx="17" cy="17" r="6" fill="none" stroke="rgba(0,0,0,0.35)" strokeWidth="1.5" />
+              </pattern>
+            </defs>
+            <rect x="2" y="2" width="196" height="166" rx="8" fill="url(#dynoStuds)" />
+            {["#c81e0a", "#f0b400", "#1d5fb8", "#0e9594"].map((c, i) => (
+              <g key={c}>
+                <rect x={14 + i * 45} y="8" width="40" height="13" rx="3" fill={c} stroke="rgba(0,0,0,0.5)" />
+                <ellipse cx={34 + i * 45} cy="8" rx="7" ry="3" fill={c} stroke="rgba(0,0,0,0.4)" />
+              </g>
+            ))}
             <path d="M 25 145 A 82 82 0 1 1 175 145" fill="none" stroke="#39404d" strokeWidth="10" />
             <path d="M 148 62 A 82 82 0 0 1 175 145" fill="none" stroke="#e10600" strokeWidth="10" />
             <g transform={`rotate(${needleA} 100 105)`}>
@@ -450,9 +1234,16 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
           </div>
           <div className="mt-1 text-xs text-[var(--dim)]">{my ? spec.nameMy : spec.name}</div>
         </div>
-        <div className="overflow-hidden border" style={{ borderColor: "var(--border)", background: "#14171d" }}>
+        <div className="overflow-hidden border" style={brickPanelStyle}>
           <svg viewBox={`0 0 ${CW} ${CH}`} className="block w-full" role="img"
             aria-label={my ? "Power နဲ့ torque curve" : "Power and torque curves"}>
+            <defs>
+              <pattern id="dynoChartStuds" width="46" height="46" patternUnits="userSpaceOnUse">
+                <circle cx="23" cy="21" r="7" fill="rgba(255,255,255,0.05)" />
+                <circle cx="23" cy="23" r="7" fill="none" stroke="rgba(0,0,0,0.3)" strokeWidth="1.5" />
+              </pattern>
+            </defs>
+            <rect x="0" y="0" width={CW} height={CH} fill="url(#dynoChartStuds)" />
             {[0.25, 0.5, 0.75, 1].map((f) => (
               <line key={f} x1={PL} x2={CW - PR} y1={CH - PB - f * (CH - PT - PB)} y2={CH - PB - f * (CH - PT - PB)} stroke="#2c2c35" strokeWidth="1" />
             ))}
@@ -575,69 +1366,71 @@ function SuspensionRoom({ my }: { my: boolean }) {
 
       const W = canvas.width, H = canvas.height;
       const pxPerM = 1100; // exaggerated so mm movement is visible
-      ctx.fillStyle = "#14171d"; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = "#1d2129"; ctx.fillRect(0, H * 0.06, W, H * 0.88);
-      ctx.strokeStyle = "#39404d"; ctx.lineWidth = 3; ctx.strokeRect(W * 0.03, H * 0.06, W * 0.94, H * 0.88);
-      for (let i = 0; i < 5; i++) {
-        ctx.fillStyle = "rgba(255,240,200,0.85)";
-        ctx.fillRect(W * (0.12 + i * 0.18), H * 0.08, W * 0.08, 5);
-      }
+      const floorY = brickRoom(ctx, W, H, { floorY: H * 0.92, lights: 5 });
       const cx = W * 0.5;
-      const platformBaseY = H * 0.84;
+      const platformBaseY = H * 0.8;
       const platformY = platformBaseY - yp * pxPerM;
       const wheelR = H * 0.16;
       const wheelY = platformY - wheelR + (yp - zu) * pxPerM * 0.35;
       const chassisBaseY = platformBaseY - wheelR * 2 - 90 - p.rideMm * 0.7;
       const chassisY = chassisBaseY - zs * pxPerM;
-      // Hydraulic actuator under the platform.
-      ctx.fillStyle = "#39404d"; ctx.fillRect(cx - 26, platformY + 10, 52, H * 0.94 - platformY);
-      ctx.fillStyle = "#525b6b"; ctx.fillRect(cx - 90, platformY, 180, 12);
-      ctx.fillStyle = "#9b978c"; ctx.font = `600 ${Math.max(11, H * 0.03)}px sans-serif`;
-      ctx.fillText(my ? "Hydraulic actuator (လှုပ်ပေးစက်)" : "Hydraulic actuator", cx + 100, platformY + 12);
-      // Chassis / body corner.
-      ctx.fillStyle = "#e10600";
+      // Hydraulic actuator: brick plinth, ram cylinder, platform plate.
+      brick(ctx, cx - 170, floorY - 26, 340, 26, BR.plate, { seams: 6, studs: 7 });
+      brick(ctx, cx - 34, platformY + 14, 68, floorY - platformY - 40, BR.wallDark, { seams: 1 });
+      ctx.fillStyle = BR.lightGrey;
+      ctx.fillRect(cx - 15, platformY + 12, 30, Math.max(10, floorY - platformY - 66));
+      brick(ctx, cx - 170, platformY, 340, 15, BR.grey, { seams: 7, radius: 3 });
+      labelTile(ctx, cx + 190, platformY - 4, 210, 26, "HYDRAULIC ACTUATOR");
+      // Chassis corner built from red bricks (sidepod courses + wing hint).
+      brick(ctx, cx - W * 0.27, chassisY + 2, W * 0.56, 42, BR.red, { seams: 6 });
+      brick(ctx, cx - W * 0.24, chassisY - 34, W * 0.44, 38, shade(BR.red, 12), { seams: 5, studs: 5 });
+      brick(ctx, cx - W * 0.15, chassisY - 66, W * 0.26, 34, BR.red, { seams: 3, studs: 3 });
+      ctx.fillStyle = BR.white;
+      ctx.fillRect(cx - W * 0.24, chassisY + 18, W * 0.48, 6);
+      brick(ctx, cx - W * 0.305, chassisY - 62, 10, 66, BR.black, { radius: 2 });
+      brick(ctx, cx - W * 0.34, chassisY - 70, W * 0.09, 11, BR.black, { radius: 2 });
+      labelTile(ctx, cx - W * 0.27, chassisY - 104, 150, 24, "CHASSIS");
+      // Spring (coil) between brick spring seats.
+      const springX = cx - 104;
+      const topY = chassisY + 42, botY = wheelY - 8;
+      brick(ctx, springX - 30, topY - 12, 60, 13, BR.black, { radius: 2 });
+      brick(ctx, springX - 30, botY, 60, 13, BR.black, { radius: 2 });
+      ctx.strokeStyle = BR.yellow;
+      ctx.lineWidth = 6;
+      ctx.lineJoin = "round";
       ctx.beginPath();
-      ctx.moveTo(cx - W * 0.34, chassisY + 34);
-      ctx.quadraticCurveTo(cx - W * 0.1, chassisY - 26, cx + W * 0.12, chassisY - 18);
-      ctx.quadraticCurveTo(cx + W * 0.3, chassisY - 6, cx + W * 0.36, chassisY + 22);
-      ctx.lineTo(cx + W * 0.36, chassisY + 40);
-      ctx.lineTo(cx - W * 0.34, chassisY + 40);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "#f2f0ea"; ctx.fillRect(cx - W * 0.3, chassisY + 16, W * 0.6, 5);
-      ctx.fillStyle = "#16161d"; ctx.fillRect(cx - W * 0.36, chassisY - 34, 8, 44); // rear wing hint
-      ctx.fillRect(cx - W * 0.4, chassisY - 40, W * 0.09, 8);
-      // Spring (zigzag) chassis -> upright.
-      const springX = cx - 44;
-      const topY = chassisY + 40, botY = wheelY - 6;
-      ctx.strokeStyle = "#ffd12e"; ctx.lineWidth = 4; ctx.beginPath();
       const coils = 7;
       ctx.moveTo(springX, topY);
       for (let i = 1; i < coils * 2; i++) {
-        ctx.lineTo(springX + (i % 2 === 0 ? -13 : 13), topY + ((botY - topY) * i) / (coils * 2));
+        ctx.lineTo(springX + (i % 2 === 0 ? -17 : 17), topY + ((botY - topY) * i) / (coils * 2));
       }
-      ctx.lineTo(springX, botY); ctx.stroke();
-      // Damper (cylinder + rod) beside the spring.
-      const dampX = cx + 44;
-      ctx.fillStyle = "#2e7fe1"; ctx.fillRect(dampX - 11, (topY + botY) / 2, 22, botY - (topY + botY) / 2);
-      ctx.strokeStyle = "#c9ccd4"; ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.moveTo(dampX, topY); ctx.lineTo(dampX, (topY + botY) / 2 + 8); ctx.stroke();
-      ctx.fillStyle = "#9b978c";
-      ctx.fillText(my ? "Spring (စပရင်)" : "Spring", springX - 96, (topY + botY) / 2);
-      ctx.fillText("Damper", dampX + 20, (topY + botY) / 2);
-      // Suspension arms.
-      ctx.strokeStyle = "#8a8f9c"; ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.moveTo(cx - 70, chassisY + 44); ctx.lineTo(cx, wheelY); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx + 70, chassisY + 44); ctx.lineTo(cx, wheelY); ctx.stroke();
-      // Wheel.
-      ctx.fillStyle = "#0c0c10"; ctx.beginPath(); ctx.arc(cx, wheelY, wheelR, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "#3a3a44"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(cx, wheelY, wheelR * 0.58, 0, Math.PI * 2); ctx.stroke();
-      ctx.fillStyle = "#e10600"; ctx.beginPath(); ctx.arc(cx, wheelY, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "#8a8f9c"; ctx.lineWidth = 4;
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2 + 0.4;
-        ctx.beginPath(); ctx.moveTo(cx, wheelY);
-        ctx.lineTo(cx + Math.cos(a) * wheelR * 0.55, wheelY + Math.sin(a) * wheelR * 0.55); ctx.stroke();
-      }
+      ctx.lineTo(springX, botY);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,255,255,0.35)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(springX - 15, topY + 4);
+      ctx.lineTo(springX - 15, botY - 4);
+      ctx.stroke();
+      // Damper: blue brick cylinder + chrome rod + adjuster dial tile.
+      const dampX = cx + 104;
+      brick(ctx, dampX - 30, topY - 12, 60, 13, BR.black, { radius: 2 });
+      brick(ctx, dampX - 17, (topY + botY) / 2, 34, botY - (topY + botY) / 2, BR.blue, { seams: 1, radius: 4 });
+      ctx.strokeStyle = BR.lightGrey;
+      ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(dampX, topY); ctx.lineTo(dampX, (topY + botY) / 2 + 10); ctx.stroke();
+      stud(ctx, dampX, (topY + botY) / 2 + 16, 8, BR.yellow);
+      labelTile(ctx, springX - 150, (topY + botY) / 2 - 13, 104, 26, "SPRING");
+      labelTile(ctx, dampX + 46, (topY + botY) / 2 - 13, 112, 26, "DAMPER");
+      // Suspension arms (wishbone bricks) to the upright.
+      ctx.strokeStyle = "#3a3f49";
+      ctx.lineWidth = 10;
+      ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(cx - 84, chassisY + 46); ctx.lineTo(cx, wheelY - 8); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx + 84, chassisY + 46); ctx.lineTo(cx, wheelY - 8); ctx.stroke();
+      brick(ctx, cx - 16, wheelY - 34, 32, 68, BR.grey, { radius: 3 });
+      // Brick tyre on the platform.
+      brickWheel(ctx, cx, wheelY, wheelR, 0.4, BR.red);
       // Bump-stop warning flash.
       if (maxTravel > p.rideMm * 0.95) {
         ctx.fillStyle = "rgba(225,6,0,0.9)"; ctx.font = `700 ${Math.max(13, H * 0.038)}px sans-serif`;
@@ -645,7 +1438,8 @@ function SuspensionRoom({ my }: { my: boolean }) {
       }
       // Displacement graph.
       const GW = graph.width, GH = graph.height;
-      gtx.fillStyle = "#14171d"; gtx.fillRect(0, 0, GW, GH);
+      gtx.fillStyle = "#20262f"; gtx.fillRect(0, 0, GW, GH);
+      for (let gx = 23; gx < GW; gx += 46) for (let gy = 23; gy < GH; gy += 46) stud(gtx, gx, gy - 6, 7, "#232a34");
       gtx.strokeStyle = "#39404d"; gtx.lineWidth = 1;
       gtx.beginPath(); gtx.moveTo(0, GH / 2); gtx.lineTo(GW, GH / 2); gtx.stroke();
       const scale = GH / 2 / 45; // ±45 mm
@@ -676,11 +1470,11 @@ function SuspensionRoom({ my }: { my: boolean }) {
           ? "Suspension rig က ကားရဲ့ ထောင့်တစ်ထောင့် (ဘီးတစ်လုံး) ကို hydraulic actuator ပေါ်တင်ပြီး လှုပ်ခါစမ်းတဲ့ စက်ပါ။ Spring မာလား ပျော့လား၊ damper ထိန်းနိုင်လား ကြည့်ရတယ်။ Quarter-car simplified model သာ ဖြစ်ပါတယ်။"
           : "A suspension rig mounts one corner of the car on a hydraulic actuator and shakes it, to test spring stiffness and damper control. Simplified quarter-car model."}
       </p>
-      <div className="mt-3 overflow-hidden border" style={{ borderColor: "var(--border)", background: "#14171d" }}>
+      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={500} className="block w-full" role="img"
           aria-label={my ? "Suspension rig ပေါ်က ကားထောင့်" : "Car corner on a suspension rig"} />
       </div>
-      <div className="mt-3 overflow-hidden border" style={{ borderColor: "var(--border)", background: "#14171d" }}>
+      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={graphRef} width={1100} height={190} className="block w-full" role="img"
           aria-label={my ? "Displacement graph" : "Displacement graph"} />
       </div>
@@ -808,69 +1602,91 @@ function BrakeRoom({ my }: { my: boolean }) {
       }
 
       const W = canvas.width, H = canvas.height;
-      ctx.fillStyle = "#14171d"; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = "#1d2129"; ctx.fillRect(0, H * 0.06, W, H * 0.88);
-      ctx.strokeStyle = "#39404d"; ctx.lineWidth = 3; ctx.strokeRect(W * 0.03, H * 0.06, W * 0.94, H * 0.88);
-      for (let i = 0; i < 5; i++) {
-        ctx.fillStyle = "rgba(255,240,200,0.85)";
-        ctx.fillRect(W * (0.12 + i * 0.18), H * 0.08, W * 0.08, 5);
+      const floorY = brickRoom(ctx, W, H, { floorY: H * 0.9, lights: 5 });
+      const cx = W * 0.42, cy = H * 0.52, R = H * 0.33;
+      // Test stand: brick plinth + upright holding the hub.
+      brick(ctx, cx - R * 0.85, floorY - 28, R * 1.7, 28, BR.plate, { seams: 4, studs: 5 });
+      brick(ctx, cx - 24, cy, 48, floorY - cy - 28, BR.wallDark, { seams: 1 });
+      // Cooling duct built from stepped bricks + airflow arrows.
+      const ductW = 30 + p.duct * 0.95;
+      for (let i = 0; i < 4; i++) {
+        const dx = W * 0.05 + i * W * 0.055;
+        const dh = ductW * (1 - i * 0.16);
+        brick(ctx, dx, cy - dh / 2, W * 0.058, dh, i % 2 ? BR.grey : shade(BR.grey, -18), { radius: 3 });
       }
-      const cx = W * 0.42, cy = H * 0.52, R = H * 0.34;
-      // Cooling duct + airflow arrows (bigger duct = bigger arrows).
-      const ductW = 26 + p.duct * 0.9;
-      ctx.fillStyle = "#39404d";
-      ctx.beginPath();
-      ctx.moveTo(W * 0.06, cy - ductW); ctx.lineTo(cx - R * 0.55, cy - 26);
-      ctx.lineTo(cx - R * 0.55, cy + 26); ctx.lineTo(W * 0.06, cy + ductW);
-      ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = "rgba(110,170,255,0.85)"; ctx.lineWidth = 3;
-      const arrowFlow = (nowMs / 9) % 60;
+      ctx.fillStyle = BR.black;
+      ctx.fillRect(W * 0.05 + 4 * W * 0.055 - 6, cy - ductW * 0.19, 12, ductW * 0.38);
+      ctx.strokeStyle = "rgba(120,190,255,0.9)";
+      ctx.lineWidth = 4;
+      ctx.lineCap = "round";
+      const arrowFlow = (nowMs / 8) % 64;
       for (let i = 0; i < 3; i++) {
-        const ax = W * 0.1 + ((arrowFlow + i * 60) % 180) * (0.4 + p.duct / 130);
-        if (ax > cx - R * 0.6) continue;
-        ctx.beginPath(); ctx.moveTo(ax, cy); ctx.lineTo(ax + 26, cy);
-        ctx.moveTo(ax + 26, cy); ctx.lineTo(ax + 16, cy - 7);
-        ctx.moveTo(ax + 26, cy); ctx.lineTo(ax + 16, cy + 7); ctx.stroke();
+        const ax = W * 0.07 + ((arrowFlow + i * 64) % 200) * (0.35 + p.duct / 120);
+        if (ax > cx - R * 0.72) continue;
+        ctx.beginPath(); ctx.moveTo(ax, cy); ctx.lineTo(ax + 28, cy);
+        ctx.moveTo(ax + 28, cy); ctx.lineTo(ax + 17, cy - 8);
+        ctx.moveTo(ax + 28, cy); ctx.lineTo(ax + 17, cy + 8); ctx.stroke();
       }
-      ctx.fillStyle = "#9b978c"; ctx.font = `600 ${Math.max(11, H * 0.03)}px sans-serif`;
-      ctx.fillText(my ? "Cooling duct (လေအေးပေးပေါက်)" : "Cooling duct", W * 0.06, cy - ductW - 14);
-      // Tyre + disc. Disc colour = temperature.
-      ctx.fillStyle = "#0c0c10"; ctx.beginPath(); ctx.arc(cx, cy, R * 1.22, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "#2c2c35"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(cx, cy, R * 1.22, 0, Math.PI * 2); ctx.stroke();
+      labelTile(ctx, W * 0.045, cy - ductW / 2 - 44, 196, 26, my ? "COOLING DUCT" : "COOLING DUCT");
+      // Brick tyre ring behind the disc, tread blocks round the edge.
+      brickWheel(ctx, cx, cy, R * 1.24, sim.spin * 0.6, BR.red);
+      // Disc: round plate, drilled stud holes, colour = temperature.
       const heat = clamp((sim.temp - 250) / 800, 0, 1);
-      const discCol = heat < 0.35 ? "#3d4149" : heat < 0.65 ? "#8a2a18" : heat < 0.85 ? "#d64a12" : "#ffb03a";
+      const discCol = heat < 0.35 ? "#454b56" : heat < 0.65 ? "#8a2a18" : heat < 0.85 ? "#d64a12" : "#ffb03a";
       if (heat > 0.3) {
-        const g = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 1.5);
-        g.addColorStop(0, `rgba(255,${Math.round(90 + heat * 90)},30,${0.35 * heat})`);
+        const g = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 1.55);
+        g.addColorStop(0, `rgba(255,${Math.round(90 + heat * 90)},30,${0.34 * heat})`);
         g.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R * 1.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(cx, cy, R * 1.55, 0, Math.PI * 2); ctx.fill();
       }
-      ctx.fillStyle = discCol; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
-      ctx.save(); ctx.translate(cx, cy); ctx.rotate(sim.spin);
-      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      ctx.fillStyle = discCol;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = BR.seam;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,255,255,0.22)";
+      ctx.beginPath(); ctx.arc(cx, cy, R * 0.97, Math.PI * 1.05, Math.PI * 1.6); ctx.stroke();
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(sim.spin);
+      ctx.fillStyle = "rgba(0,0,0,0.5)";
       for (let ring = 0; ring < 3; ring++) {
-        const rr = R * (0.45 + ring * 0.22);
+        const rr2 = R * (0.48 + ring * 0.2);
         const n = 14 + ring * 6;
         for (let i = 0; i < n; i++) {
           const a = (i / n) * Math.PI * 2 + ring * 0.4;
-          ctx.beginPath(); ctx.arc(Math.cos(a) * rr, Math.sin(a) * rr, 4.5, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(Math.cos(a) * rr2, Math.sin(a) * rr2, 5, 0, Math.PI * 2); ctx.fill();
         }
       }
-      ctx.strokeStyle = "rgba(242,240,234,0.5)"; ctx.lineWidth = 4;
+      // Bell plate + spoke bricks.
+      ctx.fillStyle = shade(BR.lightGrey, -26);
+      ctx.beginPath(); ctx.arc(0, 0, R * 0.4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = BR.grey;
       for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * R * 0.4, Math.sin(a) * R * 0.4); ctx.stroke();
+        ctx.save();
+        ctx.rotate((i / 5) * Math.PI * 2);
+        rrPath(ctx, R * 0.1, -R * 0.07, R * 0.28, R * 0.14, 3);
+        ctx.fill();
+        ctx.restore();
       }
       ctx.restore();
-      ctx.fillStyle = "#525b6b"; ctx.beginPath(); ctx.arc(cx, cy, R * 0.16, 0, Math.PI * 2); ctx.fill();
-      // Caliper.
-      ctx.fillStyle = sim.phase === "braking" ? "#e10600" : "#7a1a12";
+      stud(ctx, cx, cy - 11, 13, BR.red);
+      // Caliper: red brick block clamped over the disc edge, with studs.
+      const calCol = sim.phase === "braking" ? BR.red : shade(BR.red, -46);
+      ctx.fillStyle = calCol;
       ctx.beginPath();
-      ctx.arc(cx, cy, R * 1.06, -0.55, 0.55);
-      ctx.arc(cx, cy, R * 0.62, 0.55, -0.55, true);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "#f2f0ea"; ctx.font = `700 ${Math.max(11, H * 0.032)}px sans-serif`;
-      ctx.fillText("CALIPER", cx + R * 0.66, cy + 5);
+      ctx.arc(cx, cy, R * 1.08, -0.58, 0.58);
+      ctx.arc(cx, cy, R * 0.6, 0.58, -0.58, true);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = BR.seam;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      for (const a of [-0.38, 0, 0.38]) {
+        stud(ctx, cx + Math.cos(a) * R * 0.85, cy + Math.sin(a) * R * 0.85 - 7, 8, calCol);
+      }
+      labelTile(ctx, cx + R * 0.52, cy - 14, 118, 28, "CALIPER");
       // Sparks while braking hot.
       if (sim.phase === "braking" && sim.temp > 620) {
         ctx.strokeStyle = "rgba(255,190,60,0.9)"; ctx.lineWidth = 2;
@@ -880,18 +1696,14 @@ function BrakeRoom({ my }: { my: boolean }) {
           ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + 18 + Math.random() * 30, sy + (Math.random() - 0.5) * 16); ctx.stroke();
         }
       }
-      // Speed + phase readout in-canvas.
-      ctx.fillStyle = "#f2f0ea"; ctx.font = `700 ${Math.max(16, H * 0.055)}px sans-serif`;
-      ctx.fillText(`${Math.round(sim.speed)} km/h`, W * 0.78, H * 0.3);
-      ctx.font = `600 ${Math.max(12, H * 0.034)}px sans-serif`;
-      ctx.fillStyle = sim.phase === "braking" ? "#e10600" : "#9b978c";
-      ctx.fillText(
-        sim.phase === "braking" ? (my ? "● ဘရိတ်နင်းနေသည်" : "● BRAKING")
-          : sim.phase === "cooling" ? (my ? "အအေးခံနေသည်…" : "Cooling…")
-            : (my ? "အဆင်သင့်" : "Ready"),
-        W * 0.78, H * 0.38);
-      ctx.fillStyle = "#9b978c";
-      ctx.fillText(my ? `ရပ်ခဲ့တာ ${sim.stops} ကြိမ်` : `Stops: ${sim.stops}`, W * 0.78, H * 0.46);
+      // Speed + phase readout as printed tiles on the wall.
+      labelTile(ctx, W * 0.76, H * 0.2, 190, 44, `${Math.round(sim.speed)} km/h`, BR.black, BR.white);
+      labelTile(ctx, W * 0.76, H * 0.2 + 56, 190, 34,
+        sim.phase === "braking" ? (my ? "● BRAKING" : "● BRAKING")
+          : sim.phase === "cooling" ? (my ? "COOLING…" : "COOLING…")
+            : (my ? "READY" : "READY"),
+        sim.phase === "braking" ? BR.red : BR.white, sim.phase === "braking" ? BR.white : "#1c1e24");
+      labelTile(ctx, W * 0.76, H * 0.2 + 102, 190, 30, my ? `STOPS: ${sim.stops}` : `STOPS: ${sim.stops}`);
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -912,7 +1724,7 @@ function BrakeRoom({ my }: { my: boolean }) {
           ? "Brake dyno က ဘရိတ် disc ကို အကြိမ်ကြိမ် ရပ်ခိုင်းပြီး အပူချိန်နဲ့ fade (ပူလွန်းရင် အားလျော့တာ) စမ်းတဲ့ ခုံပါ။ F1 carbon brake က 400–820°C မှာ အကောင်းဆုံးပါ။ Slow-motion နဲ့ ပြထားပြီး ဂဏန်းတွေက simplified estimate ပါ။"
           : "A brake dyno stops the disc again and again to test temperature and fade (power loss when overheated). F1 carbon brakes work best at 400–820°C. Shown in slow motion; numbers are simplified estimates."}
       </p>
-      <div className="mt-3 overflow-hidden border" style={{ borderColor: "var(--border)", background: "#14171d" }}>
+      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={500} className="block w-full" role="img"
           aria-label={my ? "Brake dyno ပေါ်က disc" : "Brake disc on the dyno"} />
       </div>
@@ -1029,8 +1841,8 @@ function TyreRoom({ my }: { my: boolean }) {
         ))}
       </div>
       <div className="mt-3 grid gap-4 lg:grid-cols-[260px_1fr]">
-        <div className="border p-3 text-center" style={{ borderColor: "var(--border)", background: "#14171d" }}>
-          <svg viewBox="0 0 240 240" className="mx-auto block w-full max-w-[240px]" role="img"
+        <div className="border p-3 text-center" style={brickPanelStyle}>
+          <svg viewBox="0 0 240 248" className="mx-auto block w-full max-w-[240px]" role="img"
             aria-label={my ? `${c.label} တာယာ` : `${c.label} tyre`}>
             <defs>
               <radialGradient id="tyreHeat" cx="50%" cy="50%" r="50%">
@@ -1039,7 +1851,11 @@ function TyreRoom({ my }: { my: boolean }) {
               </radialGradient>
             </defs>
             <g transform={`translate(120 118) scale(1 ${squash}) translate(-120 -118)`}>
-              <circle cx="120" cy="118" r="96" fill="#0c0c10" stroke="#2c2c35" strokeWidth="3" />
+              {Array.from({ length: 24 }, (_, i) => (
+                <rect key={i} x="108" y="12" width="24" height="15" rx="3" fill="#24262c" stroke="rgba(0,0,0,0.6)"
+                  transform={`rotate(${i * 15} 120 118)`} />
+              ))}
+              <circle cx="120" cy="118" r="96" fill="#17181c" stroke="#2c2c35" strokeWidth="3" />
               <circle cx="120" cy="118" r="96" fill="url(#tyreHeat)" />
               <circle cx="120" cy="118" r="80" fill="none" stroke={c.color} strokeWidth="7" />
               <circle cx="120" cy="118" r="52" fill="#1d2129" stroke="#39404d" strokeWidth="3" />
@@ -1049,6 +1865,12 @@ function TyreRoom({ my }: { my: boolean }) {
               })}
               <circle cx="120" cy="118" r="10" fill="#e10600" />
             </g>
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <g key={i}>
+                <rect x={12 + i * 36} y="214" width="33" height="12" rx="2" fill="#2b323d" stroke="rgba(0,0,0,0.55)" />
+                <ellipse cx={28 + i * 36} cy="214" rx="7" ry="3" fill="#39414f" stroke="rgba(0,0,0,0.4)" />
+              </g>
+            ))}
             <rect x={120 - patchW / 2} y="222" width={patchW} height="7" fill="#ffd12e" />
             <text x="120" y="240" textAnchor="middle" fill="#9b978c" fontSize="11">
               {my ? "Contact patch (မြေထိတဲ့နေရာ)" : "Contact patch"}
@@ -1059,9 +1881,16 @@ function TyreRoom({ my }: { my: boolean }) {
             {" · "}{tempC}°C · {psi.toFixed(1)} psi
           </div>
         </div>
-        <div className="overflow-hidden border" style={{ borderColor: "var(--border)", background: "#14171d" }}>
+        <div className="overflow-hidden border" style={brickPanelStyle}>
           <svg viewBox={`0 0 ${CW} ${CH}`} className="block w-full" role="img"
             aria-label={my ? "အပူချိန်အလိုက် grip graph" : "Grip versus temperature graph"}>
+            <defs>
+              <pattern id="tyreChartStuds" width="46" height="46" patternUnits="userSpaceOnUse">
+                <circle cx="23" cy="21" r="7" fill="rgba(255,255,255,0.05)" />
+                <circle cx="23" cy="23" r="7" fill="none" stroke="rgba(0,0,0,0.3)" strokeWidth="1.5" />
+              </pattern>
+            </defs>
+            <rect x="0" y="0" width={CW} height={CH} fill="url(#tyreChartStuds)" />
             <rect x={winL} y={PT} width={Math.max(winR - winL, 0)} height={CH - PT - PB} fill="rgba(46,168,79,0.16)" />
             {[0.5, 1.0, 1.5].map((g) => (
               <g key={g}>
@@ -1159,120 +1988,49 @@ function GarageRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEr
       last = nowMs;
       if (st.spinning) t += dt;
       const W = canvas.width, H = canvas.height;
-      // Showroom: wall panels, spotlights, glossy floor.
-      ctx.fillStyle = "#101218"; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = "#181c24"; ctx.fillRect(0, 0, W, H * 0.72);
-      ctx.strokeStyle = "#262c38"; ctx.lineWidth = 2;
-      for (let i = 1; i < 8; i++) { ctx.beginPath(); ctx.moveTo((W / 8) * i, 0); ctx.lineTo((W / 8) * i, H * 0.72); ctx.stroke(); }
-      for (let i = 0; i < 4; i++) {
-        const sx = W * (0.16 + i * 0.23);
-        ctx.fillStyle = "rgba(255,240,200,0.9)"; ctx.fillRect(sx - 22, 10, 44, 6);
-        const g = ctx.createLinearGradient(sx, 16, sx, H * 0.78);
-        g.addColorStop(0, "rgba(255,240,200,0.16)"); g.addColorStop(1, "rgba(255,240,200,0)");
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.moveTo(sx - 20, 16); ctx.lineTo(sx + 20, 16);
-        ctx.lineTo(sx + W * 0.13, H * 0.78); ctx.lineTo(sx - W * 0.13, H * 0.78); ctx.closePath(); ctx.fill();
+      // Brick showroom: wall courses, light tiles, studded baseplate.
+      const floorY = brickRoom(ctx, W, H, { wall: "#333b48", floorY: H * 0.88, lights: 4 });
+      // Back-wall display tiles in team colours.
+      const tileCols = [BR.red, BR.blue, BR.yellow, BR.teal, BR.orange, BR.green];
+      for (let i = 0; i < 6; i++) {
+        brick(ctx, W * 0.07 + i * W * 0.145, H * 0.14, W * 0.11, 20, tileCols[i] as string, { seams: 2, studs: 3 });
       }
-      ctx.fillStyle = "#14171d"; ctx.fillRect(0, H * 0.72, W, H * 0.28);
-      // Turntable disc + rim lights.
-      const cx = W * 0.5, floorY = H * 0.8;
-      ctx.fillStyle = "#222833";
-      ctx.beginPath(); ctx.ellipse(cx, floorY, W * 0.36, H * 0.085, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "#39404d"; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.ellipse(cx, floorY, W * 0.36, H * 0.085, 0, 0, Math.PI * 2); ctx.stroke();
-      for (let i = 0; i < 24; i++) {
-        const a = (i / 24) * Math.PI * 2 + t * 0.5;
-        ctx.fillStyle = i % 2 ? "rgba(225,6,0,0.85)" : "rgba(255,209,46,0.85)";
-        ctx.beginPath();
-        ctx.ellipse(cx + Math.cos(a) * W * 0.345, floorY + Math.sin(a) * H * 0.078, 5, 3, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      // Car on the turntable: horizontal squash simulates the side profile
-      // rotating toward/away from the viewer; direction flips each half turn.
-      const turn = Math.cos(t * 0.55);
-      const squash = 0.32 + 0.68 * Math.abs(turn);
-      const flip = turn < 0 ? -1 : 1;
-      const carW = W * 0.56 * squash;
-      const carBase = floorY - H * 0.02;
-      const wr = H * 0.105;
-      const y0 = carBase;
-      const X = (rel: number) => cx + flip * rel * carW; // rel: -0.5 rear .. +0.5 front
-      // Reflection on the glossy floor.
-      ctx.fillStyle = "rgba(255,255,255,0.05)";
-      ctx.beginPath(); ctx.ellipse(cx, floorY + H * 0.05, carW * 0.52, H * 0.045, 0, 0, Math.PI * 2); ctx.fill();
-      const wheel = (rel: number, r: number) => {
-        const x = X(rel);
-        ctx.fillStyle = "#0c0c10"; ctx.beginPath(); ctx.ellipse(x, y0 - r, r * (0.45 + 0.55 * squash), r, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = "#3a3a44"; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.ellipse(x, y0 - r, r * 0.55 * (0.45 + 0.55 * squash), r * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y0 - r, 5, 0, Math.PI * 2); ctx.fill();
-      };
-      // Body.
-      ctx.fillStyle = col;
+      // Turntable: round studded plate on a brick plinth, rim light tiles.
+      const cx = W * 0.5, tableY = H * 0.815;
+      brick(ctx, cx - W * 0.3, tableY + 16, W * 0.6, floorY - tableY - 16, BR.plate, { seams: 7 });
+      ctx.fillStyle = shade(BR.plate, 16);
       ctx.beginPath();
-      if (e.classic) {
-        ctx.moveTo(X(-0.46), y0 - wr * 0.7);
-        ctx.quadraticCurveTo(X(-0.2), y0 - H * 0.34, X(0.02), y0 - H * 0.27);
-        ctx.quadraticCurveTo(X(0.3), y0 - H * 0.23, X(0.48), y0 - wr * 0.85);
-        ctx.lineTo(X(0.48), y0 - wr * 0.35);
-        ctx.lineTo(X(-0.46), y0 - wr * 0.35);
-      } else {
-        ctx.moveTo(X(-0.44), y0 - H * 0.17);
-        ctx.quadraticCurveTo(X(-0.22), y0 - H * 0.34, X(-0.02), y0 - H * 0.34);
-        ctx.quadraticCurveTo(X(0.16), y0 - H * 0.25, X(0.3), y0 - H * 0.15);
-        ctx.quadraticCurveTo(X(0.44), y0 - H * 0.1, X(0.49), y0 - wr * 0.45);
-        ctx.lineTo(X(-0.44), y0 - wr * 0.4);
-      }
-      ctx.closePath(); ctx.fill();
-      // Pattern overlays.
-      if (st.patternId === "stripe") {
-        ctx.fillStyle = "#f2f0ea";
-        ctx.fillRect(Math.min(X(-0.36), X(0.4)), y0 - H * 0.21, Math.abs(X(0.4) - X(-0.36)), 7);
-        ctx.fillStyle = "#16161d";
-        ctx.fillRect(Math.min(X(-0.36), X(0.4)), y0 - H * 0.21 + 9, Math.abs(X(0.4) - X(-0.36)), 4);
-      } else if (st.patternId === "twotone") {
-        ctx.fillStyle = "#16161d";
-        ctx.beginPath();
-        ctx.moveTo(X(-0.44), y0 - H * 0.13);
-        ctx.lineTo(X(0.49), y0 - H * 0.1);
-        ctx.lineTo(X(0.49), y0 - wr * 0.4);
-        ctx.lineTo(X(-0.44), y0 - wr * 0.4);
-        ctx.closePath(); ctx.fill();
-      } else if (st.patternId === "carbon") {
-        ctx.fillStyle = "rgba(10,10,14,0.85)";
-        for (let i = 0; i < 5; i++) {
-          ctx.save();
-          ctx.translate(X(-0.3 + i * 0.16), y0 - H * 0.17);
-          ctx.rotate(flip * -0.5);
-          ctx.fillRect(-carW * 0.035, -6, carW * 0.07, 12);
-          ctx.restore();
+      ctx.ellipse(cx, tableY, W * 0.37, H * 0.075, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = BR.seam;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      for (let ring = 0; ring < 3; ring++) {
+        const rr2 = W * (0.13 + ring * 0.1);
+        const n = 10 + ring * 8;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + t * 0.55 + ring * 0.3;
+          stud(ctx, cx + Math.cos(a) * rr2, tableY + Math.sin(a) * H * 0.075 * (rr2 / (W * 0.37)) - 5, 6.5, BR.plate);
         }
       }
-      // Cockpit, helmet, halo hint, wings.
-      ctx.fillStyle = "#16161d";
-      ctx.beginPath(); ctx.ellipse(X(e.classic ? -0.16 : -0.04), y0 - H * 0.325, carW * 0.07, H * 0.05, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#ffd12e";
-      ctx.beginPath(); ctx.arc(X(e.classic ? -0.16 : -0.04), y0 - H * 0.355, H * 0.042, 0, Math.PI * 2); ctx.fill();
-      if (!e.classic) {
-        ctx.strokeStyle = "#16161d"; ctx.lineWidth = 6;
-        ctx.beginPath(); ctx.arc(X(-0.03), y0 - H * 0.32, carW * 0.09, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
-        ctx.fillStyle = "#16161d";
-        ctx.fillRect(Math.min(X(0.34), X(0.5)), y0 - H * 0.08, Math.abs(X(0.5) - X(0.34)), 8);
-        const rwY = y0 - H * (0.18 + e.wingH * 0.19);
-        ctx.fillRect(X(-0.44) - 3, rwY, 6, y0 - H * 0.15 - rwY);
-        ctx.fillStyle = col;
-        ctx.fillRect(Math.min(X(-0.5), X(-0.38)), rwY - 5, Math.abs(X(-0.38) - X(-0.5)), 10);
-        ctx.fillStyle = col;
-        ctx.beginPath(); ctx.ellipse(X(-0.15), y0 - H * 0.38, carW * 0.045, H * 0.045, flip * -0.4, 0, Math.PI * 2); ctx.fill();
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2 + t * 0.55;
+        ctx.fillStyle = i % 2 ? BR.red : BR.yellow;
+        ctx.beginPath();
+        ctx.ellipse(cx + Math.cos(a) * W * 0.355, tableY + Math.sin(a) * H * 0.07, 6, 3.4, 0, 0, Math.PI * 2);
+        ctx.fill();
       }
-      wheel(0.36, wr); wheel(-0.36, wr * 1.05);
-      // Name plate.
-      ctx.fillStyle = "rgba(16,18,24,0.85)";
-      ctx.fillRect(cx - 150, H * 0.9, 300, 34);
-      ctx.strokeStyle = "#39404d"; ctx.lineWidth = 2; ctx.strokeRect(cx - 150, H * 0.9, 300, 34);
-      ctx.fillStyle = "#f2f0ea"; ctx.font = `700 ${Math.max(13, H * 0.034)}px sans-serif`; ctx.textAlign = "center";
-      ctx.fillText(e.label.toUpperCase(), cx, H * 0.9 + 23);
-      ctx.textAlign = "left";
+      // Car rotates: foreshorten + flip each half turn, same brick car and
+      // driver as the wind tunnel, at showroom scale.
+      const turn = Math.cos(t * 0.55);
+      const squash = 0.5 + 0.5 * Math.abs(turn);
+      const flip = (turn < 0 ? -1 : 1) as 1 | -1;
+      drawBrickCar(ctx, {
+        cx, baseY: tableY - H * 0.012, carW: W * 0.63, era: e, body: col,
+        pattern: st.patternId, wing: 5, spin: 0.3, flip, squash,
+      });
+      // Name plate tile on the plinth.
+      labelTile(ctx, cx - 170, H * 0.905, 340, 36, e.label.toUpperCase(), BR.black, BR.white);
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -1299,7 +2057,7 @@ function GarageRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEr
           : "The garage showroom puts the car on a turntable — change era, colour and pattern to preview it. Specs are simplified estimates."}
       </p>
       <EraButtons eraId={eraId} setEraId={setEraId} />
-      <div className="mt-3 overflow-hidden border" style={{ borderColor: "var(--border)", background: "#101218" }}>
+      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={520} className="block w-full" role="img"
           aria-label={my ? `${era.label} ကား showroom turntable ပေါ်မှာ` : `${era.label} car on the showroom turntable`} />
       </div>
@@ -1406,9 +2164,15 @@ function WeatherRoom({ my }: { my: boolean }) {
     const draw = (nowMs: number) => {
       const p = paramsRef.current;
       const W = canvas.width, H = canvas.height;
-      const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.46;
-      ctx.fillStyle = "#0d141c"; ctx.fillRect(0, 0, W, H);
+      const cx = W / 2, cy = H * 0.47, R = Math.min(W, H) * 0.4;
+      // Brick console: wall, screen bezel of bricks, studded baseplate.
+      brickWall(ctx, 0, 0, W, H * 0.9, "#333b48", 28, 84);
+      brick(ctx, cx - R - 26, cy - R - 26, R * 2 + 52, R * 2 + 52, BR.black, { seams: 5, radius: 8 });
+      baseplate(ctx, 0, H * 0.9, W, H * 0.1);
+      labelTile(ctx, cx - 110, H * 0.925, 220, 28, my ? "WEATHER RADAR" : "WEATHER RADAR", BR.black, BR.white);
       ctx.fillStyle = "#12202e"; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
       ctx.strokeStyle = "#2b4258"; ctx.lineWidth = 2;
       [0.33, 0.66, 1].forEach((f) => { ctx.beginPath(); ctx.arc(cx, cy, R * f, 0, Math.PI * 2); ctx.stroke(); });
       ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
@@ -1445,6 +2209,11 @@ function WeatherRoom({ my }: { my: boolean }) {
       ctx.strokeStyle = "rgba(120,255,170,0.8)"; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.cos(sweepA) * R, cy + Math.sin(sweepA) * R); ctx.stroke();
+      ctx.restore();
+      // Bezel studs + corner light tiles.
+      for (const [sx, sy] of [[cx - R - 14, cy - R - 14], [cx + R + 14, cy - R - 14], [cx - R - 14, cy + R + 14], [cx + R + 14, cy + R + 14]] as const) {
+        stud(ctx, sx, sy - 6, 8, BR.grey);
+      }
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -1480,12 +2249,12 @@ function WeatherRoom({ my }: { my: boolean }) {
           : "The weather radar watches rain cells heading for the circuit and calls the tyre compound. Set the rain intensity, scrub the timeline to see the next hour. Simplified estimate."}
       </p>
       <div className="mt-3 grid gap-4 lg:grid-cols-[340px_1fr]">
-        <div className="overflow-hidden border" style={{ borderColor: "var(--border)", background: "#0d141c" }}>
+        <div className="overflow-hidden border" style={brickCanvasWrap}>
           <canvas ref={canvasRef} width={560} height={520} className="block w-full" role="img"
             aria-label={my ? "မိုး radar" : "Rain radar"} />
         </div>
         <div>
-          <div className="overflow-hidden border" style={{ borderColor: "var(--border)", background: "#14171d" }}>
+          <div className="overflow-hidden border" style={brickPanelStyle}>
             <svg viewBox={`0 0 ${CW} ${CH}`} className="block w-full" role="img"
               aria-label={my ? "နောက် ၆၀ မိနစ် မိုးခန့်မှန်း" : "Rain forecast next 60 minutes"}>
               <rect x={PL} y={yFor(7.5)} width={CW - PL - PR} height={Math.max(yFor(2) - yFor(7.5), 0)} fill="rgba(255,190,40,0.10)" />
@@ -1542,29 +2311,29 @@ function SimulatorRoom({ my }: { my: boolean }) {
     const draw = (nowMs: number) => {
       const t = nowMs / 1000;
       const W = canvas.width, H = canvas.height;
-      ctx.fillStyle = "#101218"; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = "#181c24"; ctx.fillRect(0, 0, W, H * 0.78);
-      ctx.fillStyle = "#14171d"; ctx.fillRect(0, H * 0.78, W, H * 0.22);
-      // LED strip + poster.
-      ctx.fillStyle = `hsl(${(t * 40) % 360} 80% 55%)`;
-      ctx.fillRect(W * 0.04, H * 0.06, W * 0.92, 5);
-      ctx.fillStyle = "#1d2129"; ctx.strokeStyle = "#39404d"; ctx.lineWidth = 2;
-      ctx.fillRect(W * 0.05, H * 0.14, W * 0.13, H * 0.3); ctx.strokeRect(W * 0.05, H * 0.14, W * 0.13, H * 0.3);
-      ctx.fillStyle = "#e10600"; ctx.font = `700 ${Math.max(12, H * 0.04)}px sans-serif`;
-      ctx.fillText("SIM", W * 0.075, H * 0.24);
-      ctx.fillStyle = "#9b978c"; ctx.font = `600 ${Math.max(10, H * 0.028)}px sans-serif`;
-      ctx.fillText(my ? "လေ့ကျင့်ခန်း" : "PRACTICE", W * 0.065, H * 0.3);
-      // Triple screens with a moving track view.
+      const floorY = brickRoom(ctx, W, H, { wall: "#323a47", floorY: H * 0.88, lights: 4 });
+      // Colour light tiles along the ceiling beam + printed poster tile.
+      const stripCols = [BR.red, BR.orange, BR.yellow, BR.green, BR.teal, BR.blue];
+      for (let i = 0; i < 12; i++) {
+        const on = Math.floor(t * 3 + i) % 12 < 8;
+        brick(ctx, W * 0.05 + i * W * 0.076, H * 0.055, W * 0.062, 12,
+          on ? (stripCols[i % 6] as string) : BR.wallDark, { radius: 3, shadow: false });
+      }
+      brick(ctx, W * 0.045, H * 0.15, W * 0.115, H * 0.3, BR.white, { seams: 1, studs: 2 });
+      labelTile(ctx, W * 0.058, H * 0.19, W * 0.09, 34, "SIM", BR.red, BR.white);
+      labelTile(ctx, W * 0.058, H * 0.19 + 44, W * 0.09, 26, my ? "PRACTICE" : "PRACTICE", BR.black, BR.white);
+      // Mini brick car printed on the poster.
+      drawBrickCar(ctx, { cx: W * 0.102, baseY: H * 0.415, carW: W * 0.1, era: ERAS[8] as EraAero, body: BR.red, pattern: "stripe", shadow: false });
+      // Triple screens in brick bezels, moving track view inside.
       const screen = (x: number, y: number, w: number, h: number, skew: number) => {
         ctx.save();
         ctx.translate(x, y);
         ctx.transform(1, skew, 0, 1, 0, 0);
-        ctx.fillStyle = "#05070c"; ctx.fillRect(-4, -4, w + 8, h + 8);
+        brick(ctx, -10, -10, w + 20, h + 20, BR.black, { seams: 3, radius: 6 });
         const sky = ctx.createLinearGradient(0, 0, 0, h * 0.55);
         sky.addColorStop(0, "#7db6e8"); sky.addColorStop(1, "#cfe6f7");
         ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h * 0.55);
         ctx.fillStyle = "#3f7a3a"; ctx.fillRect(0, h * 0.55, w, h * 0.45);
-        // Road trapezoid + moving centre dashes.
         ctx.fillStyle = "#2c2c35";
         ctx.beginPath();
         ctx.moveTo(w * 0.42, h * 0.55); ctx.lineTo(w * 0.58, h * 0.55);
@@ -1576,61 +2345,52 @@ function SimulatorRoom({ my }: { my: boolean }) {
           const ww = 2 + k * 10;
           ctx.fillRect(w / 2 - ww / 2, yy, ww, 3 + k * 12);
         }
-        // Kerbs.
-        ctx.fillStyle = "#e10600";
-        ctx.fillRect(w * 0.06, h * 0.9, w * 0.1, h * 0.06);
-        ctx.fillRect(w * 0.84, h * 0.9, w * 0.1, h * 0.06);
+        // Kerb tiles.
+        for (let i = 0; i < 3; i++) {
+          ctx.fillStyle = i % 2 ? BR.white : BR.red;
+          ctx.fillRect(w * 0.05 + i * w * 0.04, h * 0.9, w * 0.038, h * 0.06);
+          ctx.fillRect(w * 0.83 + i * w * 0.04, h * 0.9, w * 0.038, h * 0.06);
+        }
         ctx.restore();
       };
       const sw = W * 0.27, sh = H * 0.4, sy = H * 0.13;
       screen(W * 0.2, sy + H * 0.03, sw * 0.82, sh * 0.9, 0.06);
       screen(W * 0.72, sy + H * 0.03, sw * 0.82, sh * 0.9, -0.06);
       screen(W * 0.365, sy, sw, sh, 0);
-      // Rig frame + seat + driver + wheel.
-      const cx = W * 0.5, floorY = H * 0.86;
-      ctx.strokeStyle = "#39404d"; ctx.lineWidth = 7;
-      ctx.beginPath(); ctx.moveTo(cx - W * 0.17, floorY); ctx.lineTo(cx + W * 0.17, floorY); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx - W * 0.13, floorY); ctx.lineTo(cx - W * 0.05, H * 0.58); ctx.stroke();
-      // Bucket seat.
-      ctx.fillStyle = "#23232b";
-      ctx.beginPath();
-      ctx.moveTo(cx - W * 0.085, floorY);
-      ctx.quadraticCurveTo(cx - W * 0.1, H * 0.6, cx - W * 0.055, H * 0.52);
-      ctx.lineTo(cx - W * 0.02, H * 0.52);
-      ctx.quadraticCurveTo(cx - W * 0.045, H * 0.68, cx - W * 0.01, H * 0.74);
-      ctx.lineTo(cx + W * 0.05, H * 0.74);
-      ctx.lineTo(cx + W * 0.05, floorY);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = "#e10600"; ctx.fillRect(cx - W * 0.062, H * 0.54, 6, H * 0.16);
-      // Driver: helmet + torso + arms to the wheel.
-      const wheelX = cx + W * 0.075, wheelY = H * 0.6;
+      // Rig: brick base frame on the baseplate, bucket seat of bricks,
+      // the same block-built driver, turning wheel with dash tiles.
+      const cx = W * 0.5;
+      brick(ctx, cx - W * 0.19, floorY - 22, W * 0.38, 22, BR.plate, { seams: 6, studs: 7 });
+      brick(ctx, cx - W * 0.15, H * 0.72, 18, floorY - H * 0.72 - 22, BR.grey, { radius: 3 });
+      brick(ctx, cx + W * 0.12, H * 0.66, 18, floorY - H * 0.66 - 22, BR.grey, { radius: 3 });
+      // Bucket seat: stacked black bricks with red stripe tile.
+      brick(ctx, cx - W * 0.095, H * 0.52, W * 0.055, H * 0.3, BR.black, { seams: 1, radius: 5 });
+      brick(ctx, cx - W * 0.095, H * 0.74, W * 0.15, H * 0.07, BR.black, { seams: 2, radius: 5 });
+      ctx.fillStyle = BR.red;
+      ctx.fillRect(cx - W * 0.082, H * 0.55, 7, H * 0.2);
+      brickDriver(ctx, cx - W * 0.02, H * 0.8, H * 0.27, BR.blue, BR.yellow);
+      const wheelX = cx + W * 0.078, wheelY = H * 0.665;
       const steer = Math.sin(t * 1.7) * 0.55;
-      ctx.strokeStyle = "#1d4ed8"; ctx.lineWidth = 13; ctx.lineCap = "round";
-      ctx.beginPath(); ctx.moveTo(cx - W * 0.03, H * 0.62); ctx.lineTo(wheelX - 14, wheelY - 6); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx - W * 0.03, H * 0.68); ctx.lineTo(wheelX - 12, wheelY + 16); ctx.stroke();
-      ctx.fillStyle = "#1d4ed8";
-      ctx.beginPath(); ctx.ellipse(cx - W * 0.035, H * 0.66, W * 0.032, H * 0.09, 0.25, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#ffd12e";
-      ctx.beginPath(); ctx.arc(cx - W * 0.045, H * 0.53, H * 0.045, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#16161d"; ctx.fillRect(cx - W * 0.045, H * 0.515, W * 0.035, 9); // visor
-      // Wheel (turning) + dash lights.
+      ctx.strokeStyle = BR.grey;
+      ctx.lineWidth = 10;
+      ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(cx + W * 0.13, H * 0.68); ctx.lineTo(wheelX, wheelY); ctx.stroke();
       ctx.save(); ctx.translate(wheelX, wheelY); ctx.rotate(steer);
-      ctx.strokeStyle = "#16161d"; ctx.lineWidth = 9;
-      ctx.beginPath(); ctx.arc(0, 0, H * 0.075, 0, Math.PI * 2); ctx.stroke();
-      ctx.lineWidth = 6;
-      ctx.beginPath(); ctx.moveTo(-H * 0.075, 0); ctx.lineTo(H * 0.075, 0); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, H * 0.075); ctx.stroke();
-      ctx.fillStyle = "#23232b"; ctx.fillRect(-16, -13, 32, 26);
+      ctx.strokeStyle = BR.black; ctx.lineWidth = 11;
+      ctx.beginPath(); ctx.arc(0, 0, H * 0.078, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(-H * 0.078, 0); ctx.lineTo(H * 0.078, 0); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, H * 0.078); ctx.stroke();
+      brick(ctx, -20, -16, 40, 32, BR.plate, { radius: 4, shadow: false });
       for (let i = 0; i < 5; i++) {
-        ctx.fillStyle = i < 3 ? "#2ea84f" : i === 3 ? "#ffd12e" : "#e10600";
-        ctx.beginPath(); ctx.arc(-12 + i * 6, -7, 2.4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = i < 3 ? "#2ea84f" : i === 3 ? BR.yellow : BR.red;
+        ctx.beginPath(); ctx.arc(-14 + i * 7, -8, 2.8, 0, Math.PI * 2); ctx.fill();
       }
       ctx.restore();
-      // Pedal box.
-      ctx.fillStyle = "#39404d"; ctx.fillRect(cx + W * 0.1, floorY - H * 0.07, W * 0.05, H * 0.07);
-      ctx.fillStyle = "#9b978c"; ctx.font = `600 ${Math.max(11, H * 0.03)}px sans-serif`;
-      ctx.fillText(my ? "Triple screen + rig" : "Triple screen + rig", W * 0.05, H * 0.94);
-      ctx.fillText(my ? "ထိုင်ခုံ (seat)" : "Seat", cx - W * 0.16, H * 0.7);
+      // Pedal box brick + labels.
+      brick(ctx, cx + W * 0.115, floorY - H * 0.09, W * 0.055, H * 0.09 - 22, BR.wallDark, { seams: 1, studs: 2 });
+      labelTile(ctx, W * 0.045, H * 0.92, 230, 28, my ? "TRIPLE SCREEN + RIG" : "TRIPLE SCREEN + RIG");
+      labelTile(ctx, cx - W * 0.24, H * 0.66, 92, 26, my ? "SEAT" : "SEAT");
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -1686,7 +2446,7 @@ function SimulatorRoom({ my }: { my: boolean }) {
           ? "Simulator room မှာ driver တွေက triple screen rig နဲ့ track ကို ကြိုလေ့ကျင့်ကြတယ်။ အောက်က reaction test က start မီးငြိမ်းတာနဲ့ ချက်ချင်း ထွက်နိုင်အောင် လေ့ကျင့်တာပါ — F1 driver တွေက ~200 ms ဝန်းကျင်မှာ တုံ့ပြန်နိုင်ကြတယ်။"
           : "In the simulator room drivers rehearse the track on a triple-screen rig. The reaction test below trains your start: tap the instant the lights go out — F1 drivers react in around 200 ms."}
       </p>
-      <div className="mt-3 overflow-hidden border" style={{ borderColor: "var(--border)", background: "#101218" }}>
+      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={520} className="block w-full" role="img"
           aria-label={my ? "Simulator rig အခန်း" : "Simulator rig room"} />
       </div>
@@ -1768,10 +2528,18 @@ export function WindTunnelTab({ lang }: { lang: Lang }) {
   return (
     <section className="rule pt-5">
       <h3 className="serif text-2xl font-bold">{my ? "အတွင်းပိုင်း စမ်းသပ်ခန်း (Indoor Lab)" : "Indoor Lab"}</h3>
+      <div aria-hidden="true" className="mt-2 flex max-w-md gap-1">
+        {["#c81e0a", "#f0b400", "#1d5fb8", "#0e9594", "#e86a10", "#c8cdd5"].map((c) => (
+          <span key={c} className="relative h-3.5 flex-1" style={{ background: c, borderRadius: 3, boxShadow: "inset 0 1px 0 rgba(255,255,255,0.45), inset 0 -2px 0 rgba(0,0,0,0.3)" }}>
+            <span className="absolute left-1/2 top-0 h-1.5 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full"
+              style={{ background: c, boxShadow: "inset 0 1px 0 rgba(255,255,255,0.5), 0 1px 1px rgba(0,0,0,0.4)" }} />
+          </span>
+        ))}
+      </div>
       <p className="mt-1 max-w-3xl text-[var(--dim)]">
         {my
-          ? "ပြိုင်ပွဲကွင်း မဟုတ်ပါ — အဆောက်အအုံထဲက စမ်းသပ်ခန်း ၈ ခန်း။ အခန်းရွေးပြီး စမ်းကြည့်ပါ။ ဂဏန်းအားလုံး simplified estimate သာ ဖြစ်ပြီး အဖွဲ့အစစ်ရဲ့ data မဟုတ်ပါ။"
-          : "Not the circuit — eight indoor test rooms. Pick a room and experiment. All numbers are simplified estimates, not real team data."}
+          ? "ပြိုင်ပွဲကွင်း မဟုတ်ပါ — brick နဲ့ တည်ဆောက်ထားတဲ့ အဆောက်အအုံထဲက စမ်းသပ်ခန်း ၈ ခန်း၊ ကားနဲ့ driver ကလည်း brick ပုံစံပါ။ အခန်းရွေးပြီး စမ်းကြည့်ပါ။ ဂဏန်းအားလုံး simplified estimate သာ ဖြစ်ပြီး အဖွဲ့အစစ်ရဲ့ data မဟုတ်ပါ။"
+          : "Not the circuit — eight indoor test rooms built from bricks, car and driver included. Pick a room and experiment. All numbers are simplified estimates, not real team data."}
       </p>
       <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label={my ? "စမ်းသပ်ခန်းများ" : "Lab rooms"}>
         {ROOMS.map((r) => (

@@ -13,11 +13,6 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import coneUrl from "./models/cone.glb";
 import tyreUrl from "./models/tyre.glb";
-import treePineUrl from "./models/tree-pine.glb";
-import treeOakUrl from "./models/tree-oak.glb";
-import treeDefaultUrl from "./models/tree-default.glb";
-import bushUrl from "./models/bush.glb";
-import rockUrl from "./models/rock.glb";
 import barrierRedUrl from "./models/barrier-red.glb";
 import barrierWhiteUrl from "./models/barrier-white.glb";
 import fenceUrl from "./models/fence.glb";
@@ -123,6 +118,12 @@ interface Props {
   showGhost: boolean;
   timeOfDay?: TimeOfDay;
   quality?: Quality;
+  /** resolved frame-rate cap (30/60, never uncapped) */
+  fpsCap?: 30 | 60;
+  /** resolved battery saver: 1.0x ratio, shadows off/low, fewer particles */
+  batterySaver?: boolean;
+  /** pause menu open: stop rendering (photo mode still renders) */
+  paused?: boolean;
   brakingRef?: { current: boolean };
   throttleRef?: { current: boolean };
   cameraMode?: "chase" | "cockpit" | "nose" | "tv" | "pod";
@@ -191,6 +192,7 @@ type Section = { x: number; w: number; y0: number; y1: number };
 function loft(sections: Section[], mat: THREE.Material, parent: THREE.Object3D, ghost: boolean) {
   const SEG = 14;
   const pos: number[] = [];
+  const uvs: number[] = [];
   const idx: number[] = [];
   sections.forEach((s) => {
     const cy = (s.y0 + s.y1) / 2;
@@ -202,6 +204,7 @@ function loft(sections: Section[], mat: THREE.Material, parent: THREE.Object3D, 
       const zz = Math.sign(c) * Math.pow(Math.abs(c), 0.72) * s.w;
       const yy = cy + Math.sign(sn) * Math.pow(Math.abs(sn), 0.8) * hh;
       pos.push(s.x, yy, zz);
+      uvs.push(s.x * 0.45, (i / SEG) * 2);
     }
   });
   for (let s = 0; s < sections.length - 1; s++) {
@@ -215,6 +218,7 @@ function loft(sections: Section[], mat: THREE.Material, parent: THREE.Object3D, 
   const cap = (s: Section, flip: boolean) => {
     const centre = pos.length / 3;
     pos.push(s.x, (s.y0 + s.y1) / 2, 0);
+    uvs.push(s.x * 0.45, 0.5);
     const base = sections.indexOf(s) * SEG;
     for (let i = 0; i < SEG; i++) {
       const j = (i + 1) % SEG;
@@ -226,6 +230,7 @@ function loft(sections: Section[], mat: THREE.Material, parent: THREE.Object3D, 
   cap(sections[sections.length - 1] as Section, false);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(idx);
   geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, mat);
@@ -439,6 +444,39 @@ function roundelTexture(label: string, bg: string, fg: string): THREE.CanvasText
   });
 }
 
+/** Generic brick-built surface: near-white base (tinted by material
+ *  colour) with offset brick seams + a soft top highlight per brick.
+ *  Matte plastic read comes from roughness + these seams + real
+ *  stud geometry on horizontal surfaces. No logos/branding. */
+function brickTexture(): THREE.CanvasTexture {
+  const tex = carCanvas("brick-seams", 256, 256, (ctx) => {
+    ctx.fillStyle = "#f5f5f5";
+    ctx.fillRect(0, 0, 256, 256);
+    const bh = 64, bw = 128;
+    for (let r = 0; r < 4; r++) {
+      const off = r % 2 ? -bw / 2 : 0;
+      for (let c = -1; c < 3; c++) {
+        const x = off + c * bw, y = r * bh;
+        const grad = ctx.createLinearGradient(0, y, 0, y + bh);
+        grad.addColorStop(0, "rgba(255,255,255,0.20)");
+        grad.addColorStop(0.18, "rgba(255,255,255,0)");
+        grad.addColorStop(0.86, "rgba(0,0,0,0)");
+        grad.addColorStop(1, "rgba(0,0,0,0.13)");
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, y, bw, bh);
+        ctx.strokeStyle = "rgba(0,0,0,0.20)";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x + 1.5, y + 1.5, bw - 3, bh - 3);
+        ctx.strokeStyle = "rgba(255,255,255,0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(x + 3, y + 4); ctx.lineTo(x + bw - 3, y + 4); ctx.stroke();
+      }
+    }
+  });
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 const AI_DRIVER_PATTERNS: DriverPattern[] = ["stripe", "split", "band", "plain"];
 /** Deterministic generic driver colours per AI code (no likeness). */
 function aiDriverOf(code: string, color: string): DriverDesign {
@@ -468,9 +506,10 @@ function buildCar(
     let m = matCache.get(key);
     if (!m) {
       m = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(color), roughness: rough, metalness: 0.16,
-        clearcoat: ghost ? 0 : 1, clearcoatRoughness: 0.08,
-        envMapIntensity: ghost ? 0.35 : 1.25,
+        color: new THREE.Color(color), map: brickTexture(), bumpMap: brickTexture(), bumpScale: 0.6,
+        roughness: Math.max(0.38, rough), metalness: 0,
+        clearcoat: ghost ? 0 : 0.35, clearcoatRoughness: 0.35,
+        envMapIntensity: ghost ? 0.3 : 0.55,
         transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost,
       });
       matCache.set(key, m);
@@ -482,8 +521,9 @@ function buildCar(
     let m = matCache.get(key);
     if (!m) {
       m = new THREE.MeshStandardMaterial({
-        color: new THREE.Color(color), roughness: rough, metalness: 0.12,
-        envMapIntensity: ghost ? 0.35 : 1,
+        color: new THREE.Color(color), map: brickTexture(), bumpMap: brickTexture(), bumpScale: 0.6,
+        roughness: Math.min(0.92, rough + 0.18), metalness: 0,
+        envMapIntensity: ghost ? 0.3 : 0.45,
         transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost,
       });
       matCache.set(key, m);
@@ -586,16 +626,16 @@ function buildCar(
     floorMesh.position.y = 0.115;
     if (E.floor === "diffuser" || E.floor === "ground") {
       // Diffuser: upswept panel, vertical strakes, side walls.
-      const top = box(0.66, 0.035, 1.15, E.tailX + 0.28, 0.4, 0, carbon);
+      const top = box(0.58, 0.035, 0.98, E.tailX + 0.3, 0.38, 0, carbon);
       top.rotation.z = 0.34;
-      const strakes = E.floor === "ground" ? 7 : 5;
+      const strakes = E.floor === "ground" ? 5 : 4;
       for (let i = 0; i < strakes; i++) {
         const z = (i / (strakes - 1) - 0.5) * 1.05;
-        const fin = box(0.6, 0.3, 0.022, E.tailX + 0.26, 0.25, z, carbon, proc, false);
+        const fin = box(0.52, 0.2, 0.022, E.tailX + 0.28, 0.24, z * 0.88, carbon, proc, false);
         fin.rotation.z = 0.34;
       }
       for (const side of [-1, 1]) {
-        const wall = box(0.62, 0.34, 0.03, E.tailX + 0.26, 0.27, side * 0.58, carbon);
+        const wall = box(0.54, 0.24, 0.03, E.tailX + 0.28, 0.26, side * 0.5, carbon);
         wall.rotation.z = 0.34;
       }
     }
@@ -889,11 +929,23 @@ function buildCar(
     driverBody.add(mesh);
     return mesh;
   };
-  // Suit torso + shoulders (exposed more in classic eras).
-  dBall(0.24, hx - 0.08, E.helmetY - 0.3, 0, suitMat, 1.25, 0.95, 1.15);
+  // Brick-figure torso: tapered block + block shoulders (generic
+  // toy figure, no likeness/branding).
+  {
+    const torso = new THREE.Mesh(cachedGeo("brick-torso", () => new THREE.CylinderGeometry(0.19, 0.26, 0.42, 4)), suitMat);
+    torso.position.set(hx - 0.08, E.helmetY - 0.32, 0);
+    torso.rotation.y = Math.PI / 4;
+    torso.scale.set(1.15, 1, 1.35);
+    torso.castShadow = !ghost;
+    driverBody.add(torso);
+  }
   const forearms: CarRig["forearms"] = [];
   for (const side of [-1, 1]) {
-    dBall(0.11, hx - 0.02, E.helmetY - 0.2, side * 0.24, suitMat, 1, 0.85, 1);
+    const shoulder = new THREE.Mesh(unitBox, suitMat);
+    shoulder.scale.set(0.2, 0.16, 0.16);
+    shoulder.position.set(hx - 0.02, E.helmetY - 0.2, side * 0.25);
+    shoulder.castShadow = !ghost;
+    driverBody.add(shoulder);
     // Upper arm: shoulder -> elbow (static); forearm elbow -> glove is
     // re-aimed every frame so hands stay glued to the turning wheel.
     const elbow: [number, number, number] = [hx + 0.16, E.helmetY - 0.3, side * 0.27];
@@ -917,8 +969,15 @@ function buildCar(
     }
   }
   // Helmet: shell + design pattern + visor/tear-off (or open face).
-  const helmet = dBall(0.185, hx, E.helmetY, 0, helmetMat, 1.12, 0.95, 0.92);
+  const helmet = dBall(0.19, hx, E.helmetY, 0, helmetMat, 1.12, 0.98, 0.95);
   helmet.castShadow = !ghost;
+  // Brick stud on the helmet crown.
+  {
+    const stud = new THREE.Mesh(cachedGeo("helmet-stud", () => new THREE.CylinderGeometry(0.062, 0.062, 0.045, 14)), helmetStripeMat);
+    stud.position.set(hx - 0.02, E.helmetY + 0.19, 0);
+    stud.castShadow = !ghost;
+    driverBody.add(stud);
+  }
   if (driver.pattern === "stripe" || driver.pattern === "band") {
     const band = new THREE.Mesh(
       cachedGeo("helmet-band", () => new THREE.TorusGeometry(0.185, driver.pattern === "band" ? 0.07 : 0.042, 8, 22, Math.PI)),
@@ -948,14 +1007,14 @@ function buildCar(
   // Rim, spokes, hub dash (live canvas), shift lights, buttons and
   // gloves all ride the group — the cockpit view frames it lower
   // centre (see camera code) so it is never cropped on phones.
-  const wheelR = E.openFace ? 0.2 : 0.185;
+  const wheelR = E.openFace ? 0.21 : 0.205;
   const wheelCentre = new THREE.Vector3(hx + 0.42, E.helmetY - 0.1, 0);
   const steering = new THREE.Group();
   steering.position.copy(wheelCentre);
   steering.rotation.z = -0.1; // slight column tilt toward the driver
   proc.add(steering);
   const rim = new THREE.Mesh(
-    cachedGeo(`steer-${wheelR}`, () => new THREE.TorusGeometry(wheelR, E.openFace ? 0.017 : 0.026, 10, 28)),
+    cachedGeo(`steer-${wheelR}`, () => new THREE.TorusGeometry(wheelR, E.openFace ? 0.017 : 0.024, 10, 28)),
     E.openFace ? flat("#5a3a22", 0.6) : carbon,
   );
   rim.rotation.y = Math.PI / 2;
@@ -1022,7 +1081,7 @@ function buildCar(
     // Glove gripping the rim at 9-and-3 (child of the wheel group:
     // local +z is sideways, so gloves orbit as the wheel turns).
     const glove = new THREE.Mesh(unitSphere, E.openFace ? flat("#7a5a3a", 0.75) : gloveMat);
-    glove.scale.set(0.042, 0.056, 0.044);
+    glove.scale.set(0.05, 0.06, 0.05);
     glove.position.set(-0.015, 0.035, side * wheelR * 0.94);
     glove.castShadow = !ghost;
     steering.add(glove);
@@ -1035,25 +1094,19 @@ function buildCar(
   // Halo with aero fairing blades (2018+ eras only).
   if (E.halo) {
     const pts = [
-      new THREE.Vector3(-0.52, 0.86, -0.3), new THREE.Vector3(-0.28, 1.02, -0.42),
-      new THREE.Vector3(0.22, 1.06, -0.44), new THREE.Vector3(0.62, 1.0, -0.3),
-      new THREE.Vector3(0.78, 0.92, 0), new THREE.Vector3(0.62, 1.0, 0.3),
-      new THREE.Vector3(0.22, 1.06, 0.44), new THREE.Vector3(-0.28, 1.02, 0.42),
-      new THREE.Vector3(-0.52, 0.86, 0.3),
+      new THREE.Vector3(-0.52, 0.84, -0.32), new THREE.Vector3(-0.28, 0.99, -0.46),
+      new THREE.Vector3(0.22, 1.03, -0.48), new THREE.Vector3(0.62, 0.97, -0.32),
+      new THREE.Vector3(0.78, 0.9, 0), new THREE.Vector3(0.62, 0.97, 0.32),
+      new THREE.Vector3(0.22, 1.03, 0.48), new THREE.Vector3(-0.28, 0.99, 0.46),
+      new THREE.Vector3(-0.52, 0.84, 0.32),
     ];
     const halo = new THREE.Mesh(
-      cachedGeo("halo", () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 42, 0.04, 10)),
+      cachedGeo("halo", () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 42, 0.024, 10)),
       carbonGloss,
     );
     halo.castShadow = !ghost;
     proc.add(halo);
-    for (const side of [-1, 1]) {
-      extrude("halo-fairing", [
-        [-0.5, 0.9], [-0.26, 1.07], [0.24, 1.11], [0.6, 1.04],
-        [0.58, 0.98], [0.22, 1.02], [-0.28, 0.98], [-0.48, 0.86],
-      ], 0.03, bodyMat, side * 0.452 - 0.015);
-    }
-    const pillar = box(0.3, 0.3, 0.05, 0.86, 0.78, 0, bodyMat);
+    const pillar = box(0.38, 0.15, 0.035, 0.86, 0.78, 0, bodyMat);
     pillar.rotation.z = -0.62;
   }
   // Mirrors on stalks.
@@ -1515,6 +1568,53 @@ function buildCar(
       }
     }
   }
+  // ---- Brick studs on horizontal surfaces (one instanced draw) ----
+  // Rows on the floor plate edges, sidepod tops, nose, front/rear
+  // wing planes: the generic brick-built read from chase/cockpit.
+  if (!ghost) {
+    const studs: [number, number, number, string][] = [];
+    const row = (x0: number, x1: number, y: number, z: number, col: string, step = 0.24) => {
+      for (let x = x0; x <= x1 + 0.001; x += step) studs.push([x, y, z, col]);
+    };
+    if (E.floor !== "none") {
+      for (const side of [-1, 1]) row(E.tailX + 0.55, E.frontX + 0.1, 0.155, side * (E.halfW - 0.24), wing);
+    }
+    if (E.sidepod !== "none") {
+      const podZ = E.sidepod === "wide" ? 0.56 : E.sidepod === "rad" ? 0.52 : 0.5;
+      for (const side of [-1, 1]) {
+        row(-1.15, 0.35, 0.755, side * podZ, body);
+        row(-1.15, 0.35, 0.755, side * (podZ + 0.17), stripe);
+      }
+    }
+    if (E.fw !== "none") {
+      const fwX = E.noseTip - 0.18;
+      for (let z = -E.fwW / 2 + 0.16; z <= E.fwW / 2 - 0.15; z += 0.24) studs.push([fwX, 0.135, z, wing]);
+    }
+    if (E.rw !== "none" && E.rw !== "lip") {
+      for (let z = -E.rwW / 2 + 0.13; z <= E.rwW / 2 - 0.12; z += 0.24) studs.push([E.tailX + 0.02, E.rwY + 0.1, z, stripe]);
+    }
+    const noseTop = E.style === "classic50" ? 0.8 : E.style === "cigar60" ? 0.72 : 0.66;
+    for (let i = 0; i < 5; i++) {
+      const x = 1.05 + i * 0.26;
+      studs.push([x, noseTop - i * 0.055, 0, stripe]);
+    }
+    const studMesh = new THREE.InstancedMesh(
+      cachedGeo("brick-stud", () => new THREE.CylinderGeometry(0.052, 0.052, 0.038, 12)),
+      new THREE.MeshStandardMaterial({ roughness: 0.5, metalness: 0 }),
+      studs.length,
+    );
+    const sd = new THREE.Object3D();
+    studs.forEach(([x, y, z, col], i) => {
+      sd.position.set(x, y, z);
+      sd.rotation.set(0, 0, 0);
+      sd.scale.set(1, 1, 1);
+      sd.updateMatrix();
+      studMesh.setMatrixAt(i, sd.matrix);
+      studMesh.setColorAt(i, new THREE.Color(col));
+    });
+    studMesh.castShadow = true;
+    proc.add(studMesh);
+  }
   // Contact shadow blob grounds the car on phone quality scaling.
   if (!ghost) {
     const blobTex = carCanvas("blob", 128, 64, (ctx) => {
@@ -1781,7 +1881,7 @@ function orientCar(group: THREE.Group, heading: number, pitch: number, roll: num
 const SKY: Record<TimeOfDay, { bg: string; fog: [number, number]; hemi: number; sun: number; sunColor: string; exposure: number }> = {
   // Fog starts far enough out that the hill ring + tree line read as
   // hazed distance instead of a hard horizon cut.
-  day: { bg: "#9fc3e2", fog: [420, 2100], hemi: 1.28, sun: 2.35, sunColor: "#fff2dd", exposure: 1.03 },
+  day: { bg: "#7fb2dd", fog: [420, 2100], hemi: 1.12, sun: 2.6, sunColor: "#fff2dd", exposure: 1.08 },
   sunset: { bg: "#3a2b3d", fog: [300, 1550], hemi: 0.58, sun: 1.65, sunColor: "#ff9a4d", exposure: 1.06 },
   night: { bg: "#070a12", fog: [240, 1250], hemi: 0.32, sun: 0.4, sunColor: "#bcd2ff", exposure: 1.1 },
 };
@@ -2225,19 +2325,39 @@ export function Drive3D(props: Props) {
     if (!host) return;
     const qualityRaw = stateRef.current.quality ?? "auto";
     // Phone detection (Xiaomi 14 verdict 2026-12-25: driving + map not
-    // good on real phone): coarse pointer + small short side. Auto on
-    // phone uses MEDIUM scene density/shadows and starts at 1.25x
-    // pixel ratio — starting at 1.75x on a ~2.7 DPR phone GPU caused
-    // fill-rate stutter before the old 2s/38fps scaler reacted.
+    // good on real phone): coarse pointer + small short side.
     const isPhone = window.matchMedia?.("(pointer: coarse)").matches === true
       && Math.min(window.screen.width, window.screen.height) <= 820;
+    // Thermal/battery (2026-12-25, Ko Han: phone heats after a short
+    // session): the old loop rendered at panel rate — 120 fps on a
+    // Xiaomi 14 — and the auto-scaler then RAISED pixel ratio to
+    // 1.5x because fps looked great. Now: fps is capped (30 phone /
+    // battery saver, 60 elsewhere), phone pixel ratio starts at
+    // 1.0x, battery saver (default ON on phones) drops shadows and
+    // particles, and the scaler only steps DOWN under sustained low
+    // fps (never up on a phone / in battery saver).
+    const batterySaver = stateRef.current.batterySaver ?? isPhone;
     const quality0 = qualityRaw === "auto" && isPhone ? "medium" : qualityRaw;
-    let pixelRatioCap = quality0 === "low" ? 1 : quality0 === "medium" ? 1.25 : quality0 === "high" ? 2 : 1.6;
-    const pixelRatioCeil = isPhone ? 1.5 : 1.85;
-    const renderer = new THREE.WebGLRenderer({ antialias: quality0 !== "low", powerPreference: "high-performance" });
+    // Shadows: off in battery saver (contact blob still grounds the
+    // car) unless the user explicitly picked High, which keeps a low
+    // 512px shadow; phone non-saver gets low 512px; desktop as before.
+    const shadowsOn = quality0 !== "low" && (!batterySaver || qualityRaw === "high");
+    const shadowMapPx = quality0 === "high" && !batterySaver && !isPhone ? 2048
+      : quality0 === "medium" && !isPhone ? 1024 : 512;
+    let pixelRatioCap = batterySaver || isPhone
+      ? (quality0 === "high" && !batterySaver ? 1.25 : 1)
+      : quality0 === "low" ? 1 : quality0 === "medium" ? 1.25 : quality0 === "high" ? 2 : 1.6;
+    const pixelRatioBase = pixelRatioCap;
+    const pixelRatioCeil = isPhone || batterySaver ? pixelRatioBase : 1.85;
+    // Particle density scale (rain/spray/smoke/sparks pools + rates).
+    const particleScale = batterySaver ? 0.4 : isPhone ? 0.65 : 1;
+    const renderer = new THREE.WebGLRenderer({
+      antialias: quality0 !== "low",
+      powerPreference: batterySaver ? "low-power" : "high-performance",
+    });
     renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
-    renderer.shadowMap.enabled = quality0 !== "low";
-    renderer.shadowMap.type = quality0 === "medium" ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = shadowsOn;
+    renderer.shadowMap.type = shadowMapPx >= 2048 ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     // Slightly brighter on phone screens (outdoor/glare readability of
     // kerb/runoff edges) without washing desktop out.
     renderer.toneMappingExposure = isPhone ? 1.12 : 1.0;
@@ -2259,12 +2379,12 @@ export function Drive3D(props: Props) {
     const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x2a2f26, 1.15);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
-    sun.castShadow = quality0 !== "low";
-    sun.shadow.mapSize.set(quality0 === "medium" ? 1024 : 2048, quality0 === "medium" ? 1024 : 2048);
+    sun.castShadow = shadowsOn;
+    sun.shadow.mapSize.set(shadowMapPx, shadowMapPx);
     sun.shadow.radius = 2.5;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.045;
-    const shadowSpan = quality0 === "medium" ? 78 : 105;
+    const shadowSpan = shadowMapPx <= 512 ? 62 : quality0 === "medium" ? 78 : 105;
     sun.shadow.camera.left = -shadowSpan;
     sun.shadow.camera.right = shadowSpan;
     sun.shadow.camera.top = shadowSpan;
@@ -2395,219 +2515,116 @@ export function Drive3D(props: Props) {
 
     // Procedural textures: grass, asphalt, kerb stripes, runoff gravel
     const grassTex = canvasTexture((ctx, s) => {
+      // Brick baseplate: flat matte plate, stud grid, plate seams.
       ctx.fillStyle = theme.grassBase;
       ctx.fillRect(0, 0, s, s);
-      // Mow stripes + fine speckle (the old big blotches read as camo).
-      for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = i % 2 ? "rgba(255,255,240,0.045)" : "rgba(0,0,0,0.05)";
-        ctx.fillRect((i * s) / 4, 0, s / 4, s);
+      // Two-tone plate checker at large scale (subtle).
+      ctx.fillStyle = "rgba(255,255,240,0.05)";
+      ctx.fillRect(0, 0, s / 2, s / 2); ctx.fillRect(s / 2, s / 2, s / 2, s / 2);
+      ctx.fillStyle = "rgba(0,0,0,0.05)";
+      ctx.fillRect(s / 2, 0, s / 2, s / 2); ctx.fillRect(0, s / 2, s / 2, s / 2);
+      const cell = s / 8;
+      for (let gy = 0; gy < 8; gy++) for (let gx = 0; gx < 8; gx++) {
+        const cxp = gx * cell + cell / 2, cyp = gy * cell + cell / 2, r = cell * 0.3;
+        ctx.fillStyle = "rgba(0,0,0,0.20)";
+        ctx.beginPath(); ctx.arc(cxp, cyp + r * 0.16, r, 0, 7); ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.13)";
+        ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.10)";
+        ctx.beginPath(); ctx.arc(cxp - r * 0.25, cyp - r * 0.3, r * 0.55, 0, 7); ctx.fill();
       }
-      for (let i = 0; i < 22000; i++) {
-        ctx.fillStyle = theme.grassSpeck[i % theme.grassSpeck.length] as string;
-        ctx.fillRect(rand() * s, rand() * s, 2, 3);
-      }
-      // Blade tufts: short strokes break up the flat speckle at speed.
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 2600; i++) {
-        ctx.strokeStyle = theme.grassBlade[i % 2] as string;
-        const x = rand() * s, y = rand() * s;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rand() - 0.5) * 3, y - 3 - rand() * 4); ctx.stroke();
-      }
-      for (let i = 0; i < 26; i++) { // worn patches
-        ctx.fillStyle = theme.grassWorn;
-        ctx.beginPath(); ctx.ellipse(rand() * s, rand() * s, 12 + rand() * 30, 6 + rand() * 14, rand() * 3, 0, 7); ctx.fill();
-      }
-      for (let i = 0; i < 900; i++) { // bare-earth speckle
-        ctx.fillStyle = "rgba(112,96,64,0.22)";
-        ctx.fillRect(rand() * s, rand() * s, 3, 2);
-      }
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 700; i++) { // dry straw blades
-        ctx.strokeStyle = "rgba(168,152,92,0.32)";
-        const x = rand() * s, y = rand() * s;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rand() - 0.5) * 4, y - 3 - rand() * 3); ctx.stroke();
-      }
-      for (let i = 0; i < 130; i++) { // sparse clover flowers
-        ctx.fillStyle = i % 3 ? "rgba(240,238,220,0.75)" : "rgba(232,196,84,0.8)";
-        ctx.fillRect(rand() * s, rand() * s, 2, 2);
-      }
+      ctx.strokeStyle = "rgba(0,0,0,0.22)"; ctx.lineWidth = 3;
+      ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
+      ctx.beginPath(); ctx.moveTo(s / 2, 0); ctx.lineTo(s / 2, s);
+      ctx.moveTo(0, s / 2); ctx.lineTo(s, s / 2); ctx.stroke();
     }, 150, 512);
     // Ribbon UVs: u runs along the lap, v across the road, so the
     // canvas x-axis is along-track and y-axis is across-track.
     const asphaltTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#35353e";
+      // Brick road tiles: matte dark-grey plates with seams.
+      ctx.fillStyle = "#3b3e46";
       ctx.fillRect(0, 0, s, s);
-      for (let i = 0; i < 34000; i++) {
-        const v = 38 + Math.floor(rand() * 48);
-        ctx.fillStyle = `rgb(${v},${v},${v + 6})`;
-        ctx.fillRect(rand() * s, rand() * s, 2, 2);
+      const cols = 6, rows = 8, tw = s / cols, th = s / rows;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const v = (r * 7 + c * 3) % 3;
+        ctx.fillStyle = ["rgba(255,255,255,0.045)", "rgba(0,0,0,0.05)", "rgba(255,255,255,0.015)"][v] as string;
+        ctx.fillRect(c * tw, r * th, tw, th);
+        ctx.strokeStyle = "rgba(10,10,14,0.38)"; ctx.lineWidth = 3;
+        ctx.strokeRect(c * tw + 1.5, r * th + 1.5, tw - 3, th - 3);
+        ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(c * tw + 4, r * th + 4); ctx.lineTo((c + 1) * tw - 4, r * th + 4); ctx.stroke();
       }
-      // Pale aggregate stones catching the light.
-      for (let i = 0; i < 1600; i++) {
-        const v = 105 + Math.floor(rand() * 55);
-        ctx.fillStyle = `rgba(${v},${v},${v + 4},0.7)`;
-        ctx.fillRect(rand() * s, rand() * s, 2, 1);
-      }
-      // Longitudinal polishing streaks along the direction of travel.
-      for (let i = 0; i < 46; i++) {
-        ctx.fillStyle = i % 2 ? "rgba(16,16,20,0.10)" : "rgba(140,140,150,0.06)";
-        ctx.fillRect(rand() * s * 0.4, rand() * s, s * (0.35 + rand() * 0.6), 2 + rand() * 4);
-      }
-      // Rubbered-in racing bands + centre wear.
-      for (const [y0, h, a] of [[0.24, 0.13, 0.22], [0.63, 0.13, 0.22], [0.44, 0.12, 0.1]] as [number, number, number][]) {
-        const grad = ctx.createLinearGradient(0, s * y0, 0, s * (y0 + h));
+      // Faint rubbered bands where tyres run (kept subtle, clean toy).
+      for (const y0 of [0.27, 0.66]) {
+        const grad = ctx.createLinearGradient(0, s * y0, 0, s * (y0 + 0.1));
         grad.addColorStop(0, "rgba(8,8,10,0)");
-        grad.addColorStop(0.5, `rgba(8,8,10,${a})`);
+        grad.addColorStop(0.5, "rgba(8,8,10,0.16)");
         grad.addColorStop(1, "rgba(8,8,10,0)");
         ctx.fillStyle = grad;
-        ctx.fillRect(0, s * y0, s, s * h);
+        ctx.fillRect(0, s * y0, s, s * 0.1);
       }
-      // Tar seams across the road + patched rectangles.
-      ctx.fillStyle = "rgba(12,12,15,0.5)";
-      ctx.fillRect(s * 0.02, 0, 3, s);
-      ctx.fillRect(s * 0.55, 0, 2, s);
-      for (let i = 0; i < 7; i++) {
-        const px = rand() * s, py = rand() * s, pw = 26 + rand() * 60, ph = 14 + rand() * 30;
-        ctx.fillStyle = `rgba(${20 + rand() * 22},${20 + rand() * 22},${26 + rand() * 22},0.35)`;
-        ctx.fillRect(px, py, pw, ph);
-        ctx.strokeStyle = "rgba(10,10,13,0.55)";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(px, py, pw, ph);
-      }
-      // Hairline cracks wandering across the surface.
-      ctx.strokeStyle = "rgba(14,14,17,0.5)";
-      ctx.lineWidth = 1;
-      for (let i = 0; i < 13; i++) {
-        let x = rand() * s, y = rand() * s;
-        ctx.beginPath(); ctx.moveTo(x, y);
-        for (let k = 0; k < 7; k++) { x += (rand() - 0.3) * 34; y += (rand() - 0.5) * 30; ctx.lineTo(x, y); }
-        ctx.stroke();
-      }
-      // Oil / fluid stains + rubber marbles shed toward the edges.
-      for (let i = 0; i < 9; i++) {
-        ctx.fillStyle = "rgba(10,10,14,0.16)";
-        ctx.beginPath(); ctx.ellipse(rand() * s, s * (0.3 + rand() * 0.4), 14 + rand() * 36, 5 + rand() * 10, 0, 0, 7); ctx.fill();
-      }
-      for (let i = 0; i < 900; i++) {
-        const edgeY = rand() > 0.5 ? rand() * s * 0.07 : s * (0.93 + rand() * 0.07);
-        ctx.fillStyle = "rgba(12,12,15,0.65)";
-        ctx.fillRect(rand() * s, edgeY, 3, 2);
-      }
-      // Edge dust lightening.
-      const edge = ctx.createLinearGradient(0, 0, 0, s);
-      edge.addColorStop(0, "rgba(150,138,110,0.20)");
-      edge.addColorStop(0.09, "rgba(150,138,110,0)");
-      edge.addColorStop(0.91, "rgba(150,138,110,0)");
-      edge.addColorStop(1, "rgba(150,138,110,0.20)");
-      ctx.fillStyle = edge;
-      ctx.fillRect(0, 0, s, s);
     }, 1, 512);
     // Ribbon stack note: only the outer ~12% of the painted-runoff
     // canvas (top + bottom strips) is visible beyond the kerb, and
     // only the outer ~6% of the kerb canvas beyond the asphalt — so
     // the detail below is concentrated in those edge strips.
     const paintedRunoffTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#2e4a3a";
+      ctx.fillStyle = "#2e6b3e";
       ctx.fillRect(0, 0, s, s);
-      for (let i = 0; i < 9000; i++) {
-        const v = 34 + Math.floor(rand() * 30);
-        ctx.fillStyle = `rgb(${v * 0.7},${v + 18},${v * 0.8})`;
-        ctx.fillRect(rand() * s, rand() * s, 2, 2);
-      }
       const strip = s * 0.125;
       for (const top of [true, false]) {
         const y0 = top ? 0 : s - strip;
-        // Alternating mow/paint bands along the lap.
-        for (let i = 0; i < 4; i++) {
-          ctx.fillStyle = i % 2 ? "rgba(255,255,240,0.07)" : "rgba(0,0,0,0.08)";
-          ctx.fillRect((i * s) / 4, y0, s / 4, strip);
+        ctx.fillStyle = "rgba(255,255,255,0.06)";
+        ctx.fillRect(0, y0, s, strip / 2);
+        // Stud row along the visible strip.
+        for (let i = 0; i < 8; i++) {
+          const cxp = (i + 0.5) * (s / 8), cyp = y0 + strip / 2, r = strip * 0.3;
+          ctx.fillStyle = "rgba(0,0,0,0.22)";
+          ctx.beginPath(); ctx.arc(cxp, cyp + 2, r, 0, 7); ctx.fill();
+          ctx.fillStyle = "rgba(255,255,255,0.16)";
+          ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
         }
-        // White outer border line + dark inner seam against the kerb.
-        ctx.fillStyle = "rgba(236,232,222,0.9)";
+        ctx.fillStyle = "rgba(240,238,228,0.95)";
         ctx.fillRect(0, top ? 1 : s - 5, s, 4);
-        ctx.fillStyle = "rgba(8,14,10,0.55)";
+        ctx.fillStyle = "rgba(8,14,10,0.5)";
         ctx.fillRect(0, top ? strip - 3 : s - strip, s, 3);
-        // Diagonal warning chevrons marching along the strip.
-        ctx.fillStyle = "rgba(236,232,222,0.28)";
-        for (let i = 0; i < 4; i++) {
-          const x = (i * s) / 4 + s * 0.06;
-          ctx.beginPath();
-          if (top) { ctx.moveTo(x, strip - 4); ctx.lineTo(x + 16, 5); ctx.lineTo(x + 26, 5); ctx.lineTo(x + 10, strip - 4); }
-          else { ctx.moveTo(x, s - strip + 4); ctx.lineTo(x + 16, s - 5); ctx.lineTo(x + 26, s - 5); ctx.lineTo(x + 10, s - strip + 4); }
-          ctx.closePath(); ctx.fill();
-        }
-        // Tyre scuff arcs where cars run wide onto the paint.
-        for (let i = 0; i < 42; i++) {
-          ctx.strokeStyle = "rgba(12,14,12,0.30)";
-          ctx.lineWidth = 3;
-          const x = rand() * s, y = y0 + rand() * strip;
-          ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 22, y + (rand() - 0.5) * 8, x + 46, y + (rand() - 0.5) * 12); ctx.stroke();
-        }
+        ctx.fillStyle = "rgba(0,0,0,0.28)";
+        for (let i = 0; i < 4; i++) ctx.fillRect((i * s) / 4, y0, 3, strip);
       }
     });
     const kerbTex = canvasTexture((ctx, s) => {
       for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = i % 2 ? "#e9e5db" : theme.kerb;
+        ctx.fillStyle = i % 2 ? "#f2efe6" : theme.kerb;
         ctx.fillRect((i * s) / 4, 0, s / 4, s);
-        // Faded / dirty variation per block.
-        ctx.fillStyle = `rgba(${i % 2 ? "90,84,70" : "70,10,16"},${0.05 + rand() * 0.1})`;
-        ctx.fillRect((i * s) / 4, 0, s / 4, s);
-        // Bevel shading concentrated in the visible edge strips:
-        // dark outer lip, bright crown, shadow toward the asphalt.
+        ctx.fillStyle = "rgba(255,255,255,0.14)";
+        ctx.fillRect((i * s) / 4, 0, s / 4, s * 0.05);
+        ctx.fillRect((i * s) / 4, s * 0.95, s / 4, s * 0.05);
+        ctx.fillStyle = "rgba(20,16,14,0.55)";
+        ctx.fillRect((i * s) / 4, 0, 4, s);
+        // Studs in the visible edge strips.
         for (const top of [true, false]) {
-          const grad = ctx.createLinearGradient(0, top ? 0 : s, 0, top ? s * 0.09 : s * 0.91);
-          grad.addColorStop(0, "rgba(0,0,0,0.42)");
-          grad.addColorStop(0.35, "rgba(255,255,255,0.16)");
-          grad.addColorStop(1, "rgba(0,0,0,0.18)");
-          ctx.fillStyle = grad;
-          ctx.fillRect((i * s) / 4, top ? 0 : s * 0.91, s / 4, s * 0.09);
+          const cxp = (i + 0.5) * (s / 4), cyp = top ? s * 0.045 : s * 0.955, r = s * 0.026;
+          ctx.fillStyle = "rgba(0,0,0,0.20)";
+          ctx.beginPath(); ctx.arc(cxp, cyp + 2, r, 0, 7); ctx.fill();
+          ctx.fillStyle = "rgba(255,255,255,0.22)";
+          ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
         }
-        // Groove between blocks.
-        ctx.fillStyle = "rgba(20,16,14,0.6)";
-        ctx.fillRect((i * s) / 4, 0, 3, s);
-      }
-      // Rubber scuffs, densest in the visible strips.
-      for (let i = 0; i < 520; i++) {
-        const y = rand() > 0.35 ? (rand() > 0.5 ? rand() * s * 0.08 : s * (0.92 + rand() * 0.08)) : rand() * s;
-        ctx.fillStyle = "rgba(15,15,18,0.32)";
-        ctx.fillRect(rand() * s, y, 5 + rand() * 16, 2);
-      }
-      for (let i = 0; i < 240; i++) { // chipped paint flecks
-        ctx.fillStyle = "rgba(70,66,60,0.5)";
-        const y = rand() > 0.5 ? rand() * s * 0.08 : s * (0.92 + rand() * 0.08);
-        ctx.fillRect(rand() * s, y, 3, 2);
       }
     });
     const gravelTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#8a7a5c";
+      ctx.fillStyle = "#c9b183";
       ctx.fillRect(0, 0, s, s);
-      for (let i = 0; i < 11000; i++) {
-        ctx.fillStyle = ["#97855f", "#7c6c4e", "#a3916b", "#6d5f45", "#b3a37e", "#5d5040"][i % 6] as string;
-        const r = 2 + rand() * 3;
-        ctx.fillRect(rand() * s, rand() * s, r, r * 0.8);
+      const cell = s / 8;
+      for (let gy = 0; gy < 8; gy++) for (let gx = 0; gx < 8; gx++) {
+        const cxp = gx * cell + cell / 2, cyp = gy * cell + cell / 2, r = cell * 0.3;
+        ctx.fillStyle = "rgba(90,70,40,0.25)";
+        ctx.beginPath(); ctx.arc(cxp, cyp + 2, r, 0, 7); ctx.fill();
+        ctx.fillStyle = "rgba(255,246,220,0.35)";
+        ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
       }
-      // Raked furrows + darker, compacted outer edge (against Armco)
-      // in the visible strips; loose pale stones near the paint.
-      for (const top of [true, false]) {
-        const y0 = top ? 0 : s * 0.9;
-        for (let i = 0; i < 5; i++) {
-          ctx.fillStyle = i % 2 ? "rgba(60,50,36,0.28)" : "rgba(210,196,160,0.20)";
-          ctx.fillRect(0, y0 + i * s * 0.02, s, 2);
-        }
-        const grad = ctx.createLinearGradient(0, top ? 0 : s, 0, top ? s * 0.1 : s * 0.9);
-        grad.addColorStop(0, "rgba(46,40,30,0.5)");
-        grad.addColorStop(1, "rgba(46,40,30,0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, y0, s, s * 0.1);
-      }
-      // Weed tufts poking through the gravel.
-      for (let i = 0; i < 260; i++) {
-        ctx.fillStyle = "rgba(74,104,58,0.65)";
-        const y = rand() > 0.5 ? rand() * s * 0.1 : s * (0.9 + rand() * 0.1);
-        ctx.fillRect(rand() * s, y, 3, 4);
-      }
+      ctx.strokeStyle = "rgba(90,70,40,0.35)"; ctx.lineWidth = 3;
+      ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
     });
-
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -2747,7 +2764,7 @@ export function Drive3D(props: Props) {
     {
       const hillTreeCount = Math.round((quality0 === "low" ? 120 : 300) * theme.hillTreeMul);
       const hillTrees = new THREE.InstancedMesh(
-        new THREE.ConeGeometry(1, 1, 7),
+        new THREE.CylinderGeometry(0.45, 1, 1, 8),
         new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 }),
         hillTreeCount,
       );
@@ -2777,27 +2794,42 @@ export function Drive3D(props: Props) {
     // from every centreline point and hazed by fog; windows glow
     // after dark (emissive driven in applySky). One draw call.
     const skylineTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#77808e";
+      // Muted brick facade: warm light wall, brick seams, small
+      // framed blue-grey windows (few warm-lit) — no checkerboard.
+      ctx.fillStyle = "#c7c0b2";
       ctx.fillRect(0, 0, s, s);
-      const shade = ctx.createLinearGradient(0, 0, s, 0);
-      shade.addColorStop(0, "rgba(30,36,48,0.35)");
-      shade.addColorStop(0.5, "rgba(255,255,255,0.10)");
-      shade.addColorStop(1, "rgba(30,36,48,0.28)");
-      ctx.fillStyle = shade;
-      ctx.fillRect(0, 0, s, s);
-      for (let r = 0; r < 14; r++) {
-        for (let c = 0; c < 8; c++) {
-          const lit = rand() > 0.62;
-          ctx.fillStyle = lit ? "#ffd98a" : ["#2c3646", "#39465a", "#232c3c"][Math.floor(rand() * 3)] as string;
-          ctx.fillRect(10 + c * 30, 10 + r * 17, 19, 11);
+      for (let r = 0; r < 16; r++) {
+        ctx.fillStyle = r % 2 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.045)";
+        ctx.fillRect(0, (r * s) / 16, s, s / 32);
+        ctx.fillStyle = "rgba(80,72,60,0.35)";
+        ctx.fillRect(0, (r * s) / 16, s, 2);
+        for (let c = 0; c < 4; c++) {
+          const x = ((c + (r % 2) * 0.5) * s) / 4;
+          ctx.fillRect(x, (r * s) / 16, 2, s / 16);
         }
       }
-      ctx.fillStyle = "rgba(24,28,38,0.55)";
-      ctx.fillRect(0, 0, s, 7); // roofline
+      for (let r = 0; r < 12; r++) {
+        for (let c = 0; c < 8; c++) {
+          const wx = 12 + c * 30, wy = 12 + r * 20;
+          ctx.fillStyle = "#e8e2d4";
+          ctx.fillRect(wx - 2, wy - 2, 18, 15);
+          const lit = rand() > 0.92;
+          ctx.fillStyle = lit ? "#e8c88a" : ["#5a7086", "#4c6276", "#667c90", "#546a7e"][Math.floor(rand() * 4)] as string;
+          ctx.fillRect(wx, wy, 14, 11);
+          ctx.fillStyle = "rgba(255,255,255,0.28)";
+          ctx.fillRect(wx, wy, 14, 3);
+          ctx.fillStyle = "rgba(30,40,52,0.5)";
+          ctx.fillRect(wx + 6, wy, 2, 11);
+        }
+      }
+      ctx.fillStyle = "rgba(70,64,54,0.8)";
+      ctx.fillRect(0, 0, s, 8); // roofline
+      ctx.fillStyle = "rgba(255,255,255,0.25)";
+      ctx.fillRect(0, 8, s, 3);
     });
     const skylineMat = new THREE.MeshStandardMaterial({
       map: skylineTex, roughness: 0.92,
-      emissive: new THREE.Color("#ffd98a"), emissiveMap: skylineTex, emissiveIntensity: 0.04,
+      emissive: new THREE.Color("#ffd98a"), emissiveMap: skylineTex, emissiveIntensity: 0.01,
     });
     {
       const skyCount = Math.round((quality0 === "low" ? 70 : 120) * theme.skylineMul);
@@ -2867,7 +2899,10 @@ export function Drive3D(props: Props) {
       new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.6, depthWrite: false, fog: false }),
       new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.42, depthWrite: false, fog: false }),
     ];
-    const cloudCount = quality0 === "low" ? 28 : quality0 === "medium" ? 36 : 56;
+    const cloudGroup = new THREE.Group();
+    scene.add(cloudGroup);
+    const cloudCount = Math.round((quality0 === "low" ? 28 : quality0 === "medium" ? 36 : 56)
+      * (batterySaver ? 0.6 : 1));
     for (let i = 0; i < cloudCount; i++) {
       const near = i % 3 === 0;
       const cloud = new THREE.Sprite(cloudMats[near ? 1 : 0]);
@@ -2876,7 +2911,7 @@ export function Drive3D(props: Props) {
       cloud.position.set(cx + Math.cos(ang) * dist, (near ? 170 : 250) + rand() * 210, cy + Math.sin(ang) * dist);
       const w = near ? 200 + rand() * 240 : 380 + rand() * 460;
       cloud.scale.set(w, w * (0.24 + rand() * 0.12), 1);
-      scene.add(cloud);
+      cloudGroup.add(cloud);
     }
     // Sun disc + glow (moon at night) aligned with the directional
     // light; applySky moves/tints it per time of day.
@@ -2996,52 +3031,23 @@ export function Drive3D(props: Props) {
     // Armco barrier walls both sides (pit side open at the start
     // straight) with a red/white top band texture.
     const wallTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#b9bcc2"; ctx.fillRect(0, 0, s, s);
-      for (let r = 0; r < 3; r++) {
-        const y = 26 + r * 78;
-        const grad = ctx.createLinearGradient(0, y, 0, y + 62);
-        grad.addColorStop(0, "#d7dade"); grad.addColorStop(0.45, "#9fa3ab"); grad.addColorStop(1, "#6f737c");
-        ctx.fillStyle = grad; ctx.fillRect(0, y, s, 62);
-        ctx.fillStyle = "rgba(30,30,36,0.55)"; ctx.fillRect(0, y + 60, s, 4);
-      }
-      // Red top band with white diagonal breaks + a dark rub strip.
-      ctx.fillStyle = "#c8102e"; ctx.fillRect(0, 0, s, 22);
-      ctx.fillStyle = "#e9e5db";
-      for (let i = 0; i < 4; i++) {
-        ctx.beginPath();
-        ctx.moveTo(i * 64 + 18, 22); ctx.lineTo(i * 64 + 34, 0); ctx.lineTo(i * 64 + 48, 0); ctx.lineTo(i * 64 + 32, 22);
-        ctx.closePath(); ctx.fill();
-      }
-      ctx.fillStyle = "rgba(20,20,24,0.35)";
-      for (let i = 0; i < 8; i++) ctx.fillRect(i * 32 + 12, 34, 7, 200);
-      // Bolt heads along each rail + yellow reflector markers.
-      for (let r = 0; r < 3; r++) {
-        for (let i = 0; i < 8; i++) {
-          ctx.fillStyle = "rgba(38,40,46,0.8)";
-          ctx.beginPath(); ctx.arc(i * 32 + 16, 56 + r * 78, 4, 0, 7); ctx.fill();
-          ctx.fillStyle = "rgba(230,233,238,0.75)";
-          ctx.beginPath(); ctx.arc(i * 32 + 15, 55 + r * 78, 1.6, 0, 7); ctx.fill();
+      // Brick barrier wall: white blocks, red top course, seams.
+      ctx.fillStyle = "#ece8dc"; ctx.fillRect(0, 0, s, s);
+      for (let r = 0; r < 4; r++) {
+        const y = r * (s / 4);
+        ctx.fillStyle = r === 0 ? "#c8102e" : r % 2 ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.10)";
+        ctx.fillRect(0, y, s, s / 4);
+        ctx.fillStyle = "rgba(40,36,30,0.45)";
+        ctx.fillRect(0, y, s, 3);
+        for (let c = 0; c < 4; c++) {
+          const x = ((c + (r % 2) * 0.5) * s) / 4;
+          ctx.fillRect(x, y, 3, s / 4);
         }
       }
-      ctx.fillStyle = "#e8b93c";
-      for (let i = 0; i < 2; i++) ctx.fillRect(i * 128 + 58, 118, 12, 12);
-      // Horizontal scrape streaks where cars have brushed the rail.
-      for (let i = 0; i < 30; i++) {
-        ctx.fillStyle = i % 3 ? "rgba(30,30,34,0.28)" : "rgba(200,60,50,0.3)";
-        ctx.fillRect(rand() * s, 40 + rand() * 190, 24 + rand() * 70, 3);
-      }
-      for (let i = 0; i < 700; i++) {
-        ctx.fillStyle = "rgba(60,58,52,0.18)";
-        ctx.fillRect(rand() * s, rand() * s, 3, 3);
-      }
-      // Grime darkening toward the base.
-      const grime = ctx.createLinearGradient(0, s * 0.72, 0, s);
-      grime.addColorStop(0, "rgba(52,48,40,0)");
-      grime.addColorStop(1, "rgba(52,48,40,0.45)");
-      ctx.fillStyle = grime;
-      ctx.fillRect(0, s * 0.72, s, s * 0.28);
+      ctx.fillStyle = "rgba(255,255,255,0.35)";
+      ctx.fillRect(0, 0, s, 5);
     });
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.62, metalness: 0.08, side: THREE.DoubleSide });
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.7, metalness: 0, side: THREE.DoubleSide });
     for (const side of [-14.3, 14.3]) {
       const wall = new THREE.Mesh(wallGeometry(pts, heights, side, 1.02, side < 0), wallMat);
       wall.castShadow = true;
@@ -3171,35 +3177,24 @@ export function Drive3D(props: Props) {
     const start = pts[0] as [number, number];
     const startHeading = headingAt(0);
     const pitGroup = new THREE.Group();
-    const buildingMat = new THREE.MeshStandardMaterial({ color: "#2b2e36", roughness: 0.65 });
+    const buildingMat = new THREE.MeshStandardMaterial({ color: "#ddd6c6", map: (() => { const t = brickTexture().clone(); t.repeat.set(20, 2); t.needsUpdate = true; return t; })(), roughness: 0.7 });
     const glassTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#141c26"; ctx.fillRect(0, 0, s, s);
+      // Brick pit building windows: white frames, blue panes, few lit.
+      ctx.fillStyle = "#ddd6c6"; ctx.fillRect(0, 0, s, s);
       for (let r = 0; r < 4; r++) for (let c = 0; c < 10; c++) {
-        const lit = rand() > 0.7;
         const wx = 6 + c * 25, wy = 8 + r * 62;
-        ctx.fillStyle = lit ? "#9a7a42" : ["#22303f", "#2a3c4e", "#1d2a38", "#31465c"][Math.floor(rand() * 4)] as string;
+        ctx.fillStyle = "#f4f0e6";
+        ctx.fillRect(wx - 2, wy - 2, 23, 54);
+        ctx.fillStyle = rand() > 0.88 ? "#e8c88a" : ["#5a7a96", "#4c6a86", "#67849e"][Math.floor(rand() * 3)] as string;
         ctx.fillRect(wx, wy, 19, 50);
-        // Sky reflection sheen + half-drawn blinds on some panes.
-        const sheen = ctx.createLinearGradient(wx, wy, wx + 19, wy + 50);
-        sheen.addColorStop(0, "rgba(200,222,244,0.34)");
-        sheen.addColorStop(0.45, "rgba(200,222,244,0.04)");
-        sheen.addColorStop(1, "rgba(200,222,244,0.16)");
-        ctx.fillStyle = sheen;
-        ctx.fillRect(wx, wy, 19, 50);
-        if (rand() > 0.55) {
-          ctx.fillStyle = "rgba(226,222,210,0.5)";
-          const blindH = 12 + rand() * 26;
-          for (let b = 0; b < blindH; b += 4) ctx.fillRect(wx + 1, wy + b, 17, 2);
-        }
-        if (lit) { // silhouetted desk/people shapes in lit rooms
-          ctx.fillStyle = "rgba(40,30,18,0.55)";
-          ctx.fillRect(wx + 2, wy + 34, 15, 16);
-          ctx.beginPath(); ctx.arc(wx + 6 + rand() * 8, wy + 30, 3.4, 0, 7); ctx.fill();
-        }
+        ctx.fillStyle = "rgba(255,255,255,0.35)";
+        ctx.fillRect(wx, wy, 19, 9);
+        ctx.fillStyle = "rgba(30,44,58,0.55)";
+        ctx.fillRect(wx + 8, wy, 3, 50);
+        ctx.fillRect(wx, wy + 24, 19, 3);
       }
-      // Floor slab lines between storeys.
-      ctx.fillStyle = "rgba(10,12,16,0.85)";
-      for (let r = 0; r <= 4; r++) ctx.fillRect(0, r * 62 + 2, s, 5);
+      ctx.fillStyle = "rgba(90,82,68,0.6)";
+      for (let r = 0; r <= 4; r++) ctx.fillRect(0, r * 62 + 2, s, 4);
     }, 6);
     // Straight structures on a curving circuit: shrink until the
     // whole footprint clears every part of the lap (ends used to
@@ -3545,49 +3540,47 @@ export function Drive3D(props: Props) {
     // Crowd: seat rows with heads/shirts, aisles and banner bands —
     // at 512px the tiers read as people, not confetti.
     const crowdTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#26262f";
-      ctx.fillRect(0, 0, s, s);
-      const shirts = ["#e8e4da", "#c8102e", "#3671c6", "#ffd12e", "#f47600", "#27a79c", "#e8e4da", "#3a3f4a", "#ff87bc", "#64c4ff"];
-      const skins = ["#d9a878", "#b87f52", "#8a5a38", "#eec39a"];
+      const seatCols = ["#3671c6", "#c8102e", "#3671c6", "#f2f0ea"];
+      const shirts = ["#e8e4da", "#c8102e", "#3671c6", "#ffd12e", "#f47600", "#27a79c", "#ff87bc", "#64c4ff", "#2fbf71"];
       const rowH = s / 14;
       for (let row = 0; row < 14; row++) {
         const y = row * rowH;
-        ctx.fillStyle = row % 2 ? "rgba(255,255,255,0.045)" : "rgba(0,0,0,0.16)";
+        ctx.fillStyle = seatCols[row % seatCols.length] as string;
         ctx.fillRect(0, y, s, rowH);
-        for (let x = 4; x < s; x += 11) {
-          if (x % 128 > 112) continue; // aisle gap
-          if (rand() > 0.88) continue; // empty seat
-          const jx = x + (rand() - 0.5) * 3;
+        ctx.fillStyle = "rgba(0,0,0,0.18)";
+        ctx.fillRect(0, y + rowH - 4, s, 4);
+        for (let x = 6; x < s; x += 13) {
+          if (x % 128 > 112) continue;
+          if (rand() > 0.9) continue;
+          // Brick figure: block torso + round head with cap.
           ctx.fillStyle = shirts[Math.floor(rand() * shirts.length)] as string;
-          ctx.fillRect(jx - 3.4, y + rowH * 0.42, 6.8, rowH * 0.52); // torso
-          ctx.fillStyle = skins[Math.floor(rand() * skins.length)] as string;
-          ctx.beginPath(); ctx.arc(jx, y + rowH * 0.3, 3.1, 0, 7); ctx.fill(); // head
-          if (rand() > 0.72) { // cap
-            ctx.fillStyle = shirts[Math.floor(rand() * shirts.length)] as string;
-            ctx.fillRect(jx - 3.4, y + rowH * 0.3 - 3.4, 6.8, 2.6);
-          }
+          ctx.fillRect(x - 4, y + rowH * 0.44, 8, rowH * 0.5);
+          ctx.fillStyle = "#f2c14e";
+          ctx.beginPath(); ctx.arc(x, y + rowH * 0.3, 3.6, 0, 7); ctx.fill();
+          ctx.fillStyle = shirts[Math.floor(rand() * shirts.length)] as string;
+          ctx.fillRect(x - 3.8, y + rowH * 0.3 - 4, 7.6, 3);
         }
       }
-      for (let x = 112; x < s; x += 128) { // aisle steps + handrail
-        ctx.fillStyle = "rgba(16,16,20,0.75)";
+      for (let x = 112; x < s; x += 128) {
+        ctx.fillStyle = "#d8d2c4";
         ctx.fillRect(x, 0, 16, s);
-        ctx.fillStyle = "rgba(210,214,220,0.5)";
-        ctx.fillRect(x + 7, 0, 2, s);
+        ctx.fillStyle = "rgba(0,0,0,0.25)";
+        for (let y = 0; y < s; y += 18) ctx.fillRect(x, y, 16, 3);
       }
     }, 3, 512);
     crowdTex.repeat.set(7, 1);
     const standRoofTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#c9ced6"; ctx.fillRect(0, 0, s, s);
-      for (let i = 0; i < 8; i++) {
-        const grad = ctx.createLinearGradient((i * s) / 8, 0, ((i + 1) * s) / 8, 0);
-        grad.addColorStop(0, "rgba(70,76,88,0.4)");
-        grad.addColorStop(0.3, "rgba(255,255,255,0.28)");
-        grad.addColorStop(1, "rgba(70,76,88,0.32)");
-        ctx.fillStyle = grad;
-        ctx.fillRect((i * s) / 8, 0, s / 8, s);
+      ctx.fillStyle = "#e8e4da"; ctx.fillRect(0, 0, s, s);
+      const cell = s / 8;
+      for (let gy = 0; gy < 8; gy++) for (let gx = 0; gx < 8; gx++) {
+        const cxp = gx * cell + cell / 2, cyp = gy * cell + cell / 2, r = cell * 0.3;
+        ctx.fillStyle = "rgba(0,0,0,0.16)";
+        ctx.beginPath(); ctx.arc(cxp, cyp + 2, r, 0, 7); ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.5)";
+        ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
       }
-      ctx.fillStyle = "rgba(90,96,108,0.5)";
-      for (let i = 0; i < 4; i++) ctx.fillRect(0, (i * s) / 4, s, 3);
+      ctx.strokeStyle = "rgba(90,86,76,0.4)"; ctx.lineWidth = 3;
+      ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
     }, 6);
     const standSpots: [number, number, number][] = [];
     const standAt = (baseIdx: number, side: number, len0: number) => {
@@ -3600,7 +3593,7 @@ export function Drive3D(props: Props) {
             const off = side * offAbs;
             if (!footprintClear(idx, off, len / 2, -6.5, 7, 19)) continue;
             const grp = new THREE.Group();
-            const concrete = new THREE.MeshStandardMaterial({ color: "#565a63", roughness: 0.9 });
+            const concrete = new THREE.MeshStandardMaterial({ color: "#d5cfbf", map: (() => { const t = brickTexture().clone(); t.repeat.set(14, 1); t.needsUpdate = true; return t; })(), roughness: 0.75 });
             const crowdMat = new THREE.MeshStandardMaterial({ map: crowdTex, roughness: 0.95 });
             // Local +z points AWAY from the track: low front row
             // nearest the circuit, tiers rising behind it.
@@ -3935,8 +3928,8 @@ export function Drive3D(props: Props) {
           if (nearPitStripT(idx, side) || rand() > 0.82) continue;
           const w = 15 + rand() * 15;
           const d = 13 + rand() * 12;
-          const h = nb.h[0] + rand() * (nb.h[1] - nb.h[0]);
-          for (const offAbs of [27, 34, 43, 54]) {
+          const h = (nb.h[0] + rand() * (nb.h[1] - nb.h[0])) * 0.82;
+          for (const offAbs of [36, 44, 54, 66]) {
             const off = side * offAbs;
             const [x, y] = offsetPoint(idx, off);
             if (!footprintClear(idx, off, w / 2, -d / 2, d / 2, 20)) continue;
@@ -3969,6 +3962,29 @@ export function Drive3D(props: Props) {
           tdummy.updateMatrix();
           roofs.setMatrixAt(i, tdummy.matrix);
         });
+        // Roof studs (brick plate read from chase/TV cams).
+        {
+          const per = 12;
+          const roofStuds = new THREE.InstancedMesh(
+            new THREE.CylinderGeometry(0.55, 0.55, 0.4, 10),
+            new THREE.MeshStandardMaterial({ color: "#8a8474", roughness: 0.7 }),
+            places.length * per,
+          );
+          let si = 0;
+          for (const pl of places) {
+            for (let a = 0; a < 4; a++) for (let b = 0; b < 3; b++) {
+              const lx = (a / 3 - 0.5) * pl.w * 0.62;
+              const lz = (b / 2 - 0.5) * pl.d * 0.55;
+              const ca = Math.cos(pl.rotY), sa = Math.sin(pl.rotY);
+              tdummy.position.set(pl.x + lx * ca + lz * sa, pl.base + pl.h + 1.15, pl.y - lx * sa + lz * ca);
+              tdummy.rotation.set(0, 0, 0);
+              tdummy.scale.set(1, 1, 1);
+              tdummy.updateMatrix();
+              roofStuds.setMatrixAt(si++, tdummy.matrix);
+            }
+          }
+          scene.add(roofStuds);
+        }
         blocks.castShadow = quality0 !== "low";
         blocks.receiveShadow = true;
         scene.add(blocks, roofs);
@@ -4320,14 +4336,17 @@ export function Drive3D(props: Props) {
       scene.add(columns, arms);
     }
 
-    // Trees: instanced trunks + layered canopies, kept off the runoff.
-    // Fallback until the GLB trees land: each tree is a trunk plus two
-    // stacked, offset canopy blobs (cone for pines, sphere for broad-
-    // leaf) so the silhouette is irregular, not a single party hat.
-    const treeCount = Math.round((quality0 === "low" ? 150 : quality0 === "medium" ? 240 : 400) * theme.treeDensity);
-    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.34, 2.8, 6), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 }), treeCount);
-    const canopy = new THREE.InstancedMesh(new THREE.ConeGeometry(2.3, 7.5, 8), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 }), treeCount);
-    const canopyTop = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.85, 1), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, flatShading: true }), treeCount);
+    // Brick trees: brown trunk cylinder + two stacked tapered canopy
+    // tiers + crown stud, all instanced matte plastic. Set back from
+    // the runoff so they frame the track instead of crowding it.
+    const treeCount = Math.round((quality0 === "low" ? 170 : quality0 === "medium" ? 300 : 430) * theme.treeDensity);
+    const treeBrickTex = brickTexture().clone();
+    treeBrickTex.repeat.set(3, 2);
+    treeBrickTex.needsUpdate = true;
+    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.32, 3, 8), new THREE.MeshStandardMaterial({ color: "#ffffff", map: treeBrickTex, roughness: 0.8 }), treeCount);
+    const canopy = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.5, 2.35, 3.4, 10), new THREE.MeshStandardMaterial({ color: "#ffffff", map: treeBrickTex, roughness: 0.75 }), treeCount);
+    const canopyTop = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.9, 1.55, 3, 10), new THREE.MeshStandardMaterial({ color: "#ffffff", map: treeBrickTex, roughness: 0.75 }), treeCount);
+    const crownStud = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.38, 0.38, 0.4, 10), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.7 }), treeCount);
     const dummy = new THREE.Object3D();
     let placedTrees = 0;
     const canopyPalette = theme.canopy;
@@ -4335,45 +4354,52 @@ export function Drive3D(props: Props) {
       let tx = 0, ty = 0, tidx = 0, ok = false;
       for (let attempt = 0; attempt < 14 && !ok; attempt++) {
         tidx = Math.floor(rand() * n);
-        const off = (rand() > 0.5 ? 1 : -1) * (theme.treeOff[0] + rand() * (theme.treeOff[1] - theme.treeOff[0]));
+        const off = (rand() > 0.5 ? 1 : -1) * (theme.treeOff[0] + 8 + rand() * Math.max(10, theme.treeOff[1] - theme.treeOff[0]));
         [tx, ty] = offsetPoint(tidx, off);
-        ok = minTrackDist(tx, ty, 21) >= 20.5 && !inWater(tx, ty, 2) && !inRunway(tx, ty, 2);
+        ok = minTrackDist(tx, ty, 24) >= 23 && !inWater(tx, ty, 2) && !inRunway(tx, ty, 2);
       }
       if (!ok) continue;
-      const sc = (0.7 + rand() * 1.05) * theme.treeH;
+      const sc = (0.75 + rand() * 0.8) * theme.treeH;
       const baseY = groundYAt(tidx, 40);
       const broadleaf = rand() > theme.pineShare;
-      dummy.position.set(tx, baseY + 1.4 * sc, ty);
+      const rotY = rand() * Math.PI;
+      dummy.position.set(tx, baseY + 1.5 * sc, ty);
       dummy.scale.set(sc, sc, sc);
-      dummy.rotation.set(0, rand() * Math.PI, (rand() - 0.5) * 0.05);
+      dummy.rotation.set(0, rotY, 0);
       dummy.updateMatrix();
       trunk.setMatrixAt(placedTrees, dummy.matrix);
-      trunk.setColorAt(placedTrees, new THREE.Color(["#4a3626", "#5a4230", "#3e2e20"][placedTrees % 3] as string));
+      trunk.setColorAt(placedTrees, new THREE.Color(["#7a4a28", "#8a5a30", "#6b3f22"][placedTrees % 3] as string));
       const col = new THREE.Color(canopyPalette[Math.floor(rand() * canopyPalette.length)] as string);
-      dummy.position.set(tx, baseY + (broadleaf ? 4.6 : 6.0) * sc, ty);
-      dummy.scale.set(sc * (broadleaf ? 1.25 : 1), sc * (broadleaf ? 0.62 : 1), sc * (broadleaf ? 1.25 : 1));
-      dummy.rotation.set(0, rand() * Math.PI, 0);
+      const wMul = broadleaf ? 1.3 : 1;
+      dummy.position.set(tx, baseY + 4.6 * sc, ty);
+      dummy.scale.set(sc * wMul, sc * (broadleaf ? 0.82 : 1), sc * wMul);
       dummy.updateMatrix();
       canopy.setMatrixAt(placedTrees, dummy.matrix);
       canopy.setColorAt(placedTrees, col);
-      // Upper blob, offset and lighter — sunlit crown.
-      dummy.position.set(tx + (rand() - 0.5) * 1.2 * sc, baseY + (broadleaf ? 6.1 : 8.6) * sc, ty + (rand() - 0.5) * 1.2 * sc);
-      dummy.scale.set(sc * (broadleaf ? 0.95 : 0.55), sc * (broadleaf ? 0.8 : 0.9), sc * (broadleaf ? 0.95 : 0.55));
-      dummy.rotation.set(rand() * 0.6, rand() * Math.PI, rand() * 0.6);
+      const topY = baseY + (broadleaf ? 6.9 : 7.7) * sc;
+      dummy.position.set(tx, topY, ty);
+      dummy.scale.set(sc * wMul * 0.92, sc * (broadleaf ? 0.8 : 1), sc * wMul * 0.92);
       dummy.updateMatrix();
       canopyTop.setMatrixAt(placedTrees, dummy.matrix);
-      canopyTop.setColorAt(placedTrees, col.clone().multiplyScalar(1.18));
+      canopyTop.setColorAt(placedTrees, col.clone().multiplyScalar(1.16));
+      dummy.position.set(tx, topY + 1.65 * sc * (broadleaf ? 0.8 : 1), ty);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      crownStud.setMatrixAt(placedTrees, dummy.matrix);
+      crownStud.setColorAt(placedTrees, col.clone().multiplyScalar(1.28));
       placedTrees++;
     }
     trunk.count = placedTrees;
     canopy.count = placedTrees;
     canopyTop.count = placedTrees;
-    canopy.castShadow = quality0 === "high";
-    canopyTop.castShadow = quality0 === "high";
+    crownStud.count = placedTrees;
+    canopy.castShadow = quality0 !== "low";
+    canopyTop.castShadow = quality0 !== "low";
     const coneTrees = new THREE.Group();
     coneTrees.add(trunk);
     coneTrees.add(canopy);
     coneTrees.add(canopyTop);
+    coneTrees.add(crownStud);
     scene.add(coneTrees);
 
     // Floodlights around the lap (emissive heads; real light follows player)
@@ -4812,7 +4838,7 @@ export function Drive3D(props: Props) {
     }
 
     // Rain streaks + spray/smoke particle pool + skid marks
-    const rainCount = quality0 === "low" ? 350 : quality0 === "medium" ? 650 : 1100;
+    const rainCount = Math.round((quality0 === "low" ? 350 : quality0 === "medium" ? 650 : 1100) * particleScale);
     const rainPos = new Float32Array(rainCount * 3);
     for (let i = 0; i < rainCount; i++) {
       rainPos[i * 3] = (rand() - 0.5) * 100;
@@ -4825,7 +4851,7 @@ export function Drive3D(props: Props) {
     rainPoints.visible = false;
     scene.add(rainPoints);
 
-    const PUFFS = 260;
+    const PUFFS = Math.round(260 * particleScale);
     const puffPos = new Float32Array(PUFFS * 3);
     const puffVel = new Float32Array(PUFFS * 3);
     const puffLife = new Float32Array(PUFFS);
@@ -4836,7 +4862,7 @@ export function Drive3D(props: Props) {
     const puffs = new THREE.Points(puffGeo, puffMat);
     scene.add(puffs);
     // Sparks pool (damage scraping): additive orange points, gravity.
-    const SPARKS = 160;
+    const SPARKS = Math.round(160 * particleScale);
     const sparkPos = new Float32Array(SPARKS * 3);
     const sparkVel = new Float32Array(SPARKS * 3);
     const sparkLife = new Float32Array(SPARKS);
@@ -4859,7 +4885,7 @@ export function Drive3D(props: Props) {
     // Rain spray / rooster tails: bigger, longer-lived mist thrown
     // up behind the rear tyres; dense enough to cut visibility
     // behind AI cars ahead (labelled arcade spray, not CFD).
-    const SPRAY = 420;
+    const SPRAY = Math.round(420 * particleScale);
     const sprayPos = new Float32Array(SPRAY * 3);
     const sprayVel = new Float32Array(SPRAY * 3);
     const sprayLife = new Float32Array(SPRAY);
@@ -5035,11 +5061,6 @@ export function Drive3D(props: Props) {
     const loadModel = async (url: string) => (await gltfLoader.loadAsync(modelUrl(url))).scene;
     void (async () => {
       const jobs: [string, (t: THREE.Group) => void][] = [
-        [treePineUrl, (t) => instanced(t, treePlaces.pine, quality0 === "high")],
-        [treeOakUrl, (t) => instanced(t, treePlaces.oak, quality0 === "high")],
-        [treeDefaultUrl, (t) => instanced(t, treePlaces.def, quality0 === "high")],
-        [bushUrl, (t) => instanced(t, bushPlaces)],
-        [rockUrl, (t) => instanced(t, rockPlaces)],
         [fenceUrl, (t) => instanced(t, fencePlaces)],
         [barrierRedUrl, (t) => instanced(t, barrierPlaces.red)],
         [barrierWhiteUrl, (t) => instanced(t, barrierPlaces.white)],
@@ -5047,55 +5068,9 @@ export function Drive3D(props: Props) {
         [tyreUrl, (t) => instanced(t, tyrePlaces)],
         [lightPostUrl, (t) => { instanced(t, lightPlaces); poles.visible = false; }],
       ];
-      // Placements (deterministic; rejection-sampled against the whole lap)
-      const treePlaces: Record<"pine" | "oak" | "def", Placement[]> = { pine: [], oak: [], def: [] };
-      const treeTarget = Math.round((lowQ ? 150 : 385) * theme.treeDensity);
-      let treeCount2 = 0;
-      for (let attempt = 0; attempt < 4400 * Math.max(1, theme.treeDensity) && treeCount2 < treeTarget; attempt++) {
-        const idx = Math.floor(rand() * n);
-        const side = rand() > 0.5 ? 1 : -1;
-        const [ax, ay] = offsetPoint(idx, side * (theme.treeOff[0] + 2 + rand() * (theme.treeOff[1] - theme.treeOff[0])));
-        const cluster = 2 + Math.floor(rand() * 5);
-        for (let k = 0; k < cluster && treeCount2 < treeTarget; k++) {
-          const x = ax + (rand() - 0.5) * 20;
-          const y = ay + (rand() - 0.5) * 20;
-          if (minTrackDist(x, y, 21) < 20 || !clearOfStands(x, y) || inWater(x, y, 2) || inRunway(x, y, 2)) continue;
-          const pick = rand();
-          const kind = pick < theme.pineShare ? "pine" : pick < theme.pineShare + theme.oakShare ? "oak" : "def";
-          const h = (kind === "pine" ? 8 + rand() * 6 : kind === "oak" ? 6.5 + rand() * 4.5 : 7 + rand() * 5) * theme.treeH;
-          const w = (kind === "pine" ? h * 0.36 : h * 0.52) * (0.85 + rand() * 0.4);
-          treePlaces[kind].push({
-            x, y: groundYAt(idx, 34), z: y, rotY: rand() * Math.PI * 2, scale: [w, h, w * (0.85 + rand() * 0.3)],
-            // Mostly greens; a rare warm tint reads as an autumn tree.
-            tint: theme.glbTint[Math.floor(rand() * theme.glbTint.length)],
-          });
-          treeCount2++;
-        }
-      }
-      const bushPlaces: Placement[] = [];
-      for (let attempt = 0; attempt < 1500 && bushPlaces.length < (lowQ ? 75 : 190) * theme.bushMul; attempt++) {
-        const idx = Math.floor(rand() * n);
-        const [x, y] = offsetPoint(idx, (rand() > 0.5 ? 1 : -1) * (18 + rand() * 30));
-        if (minTrackDist(x, y, 18) < 16.5 || !clearOfStands(x, y) || inWater(x, y, 1)) continue;
-        const h = 1.0 + rand() * 1.3;
-        bushPlaces.push({
-          x, y: groundYAt(idx, 22), z: y, rotY: rand() * Math.PI * 2,
-          scale: [h * (1.5 + rand() * 0.7), h, h * (1.5 + rand() * 0.7)],
-          tint: ["#ffffff", "#dceccf", "#c8deb8", "#eef0d8"][Math.floor(rand() * 4)],
-        });
-      }
-      const rockPlaces: Placement[] = [];
-      for (let attempt = 0; attempt < 750 && rockPlaces.length < 60 * theme.rockMul; attempt++) {
-        const idx = Math.floor(rand() * n);
-        const [x, y] = offsetPoint(idx, (rand() > 0.5 ? 1 : -1) * (20 + rand() * 48));
-        if (minTrackDist(x, y, 18) < 17 || !clearOfStands(x, y) || inWater(x, y, 1)) continue;
-        const h = 0.7 + rand() * 1.2;
-        rockPlaces.push({
-          x, y: groundYAt(idx, 26), z: y, rotY: rand() * Math.PI * 2,
-          scale: [h * (2.2 + rand() * 1.2), h, h * (2.6 + rand() * 1.4)],
-          tint: ["#ffffff", "#d8d2c6", "#c2bcb0", "#e6e0d2"][Math.floor(rand() * 4)],
-        });
-      }
+      // Placements (deterministic; rejection-sampled against the whole lap).
+      // Trees/bushes/rocks are procedural brick builds above, so only
+      // fence/barrier/cone/tyre/light GLBs load here.
       const fencePlaces: Placement[] = [];
       const fenceStepM = lowQ ? 14 : 9;
       const fenceStep = Math.max(2, Math.round((fenceStepM / geom.total) * n));
@@ -5153,8 +5128,6 @@ export function Drive3D(props: Props) {
         if (!disposed) build(template);
       }));
       if (!disposed && results.some((r) => r.status === "fulfilled")) {
-        // GLB trees replace the cone trees once any nature model landed.
-        if (treePlaces.pine.length + treePlaces.oak.length + treePlaces.def.length > 0) coneTrees.visible = false;
         lastSkyKey = ""; // re-apply sky so lamp emissives pick up the time of day
       }
     })();
@@ -5169,8 +5142,13 @@ export function Drive3D(props: Props) {
       const [top, horizon] = domeCols[tod];
       skyUniforms.top.value.set(rain && tod === "day" ? "#54626e" : top);
       skyUniforms.horizon.value.set(rain && tod === "day" ? "#93a1ab" : horizon);
+      if (tod === "day" && !rain) {
+        // Brick-diorama sky: clean saturated blue, theme tint as blend.
+        skyUniforms.top.value.lerp(new THREE.Color("#1f66b0"), 0.55);
+        skyUniforms.horizon.value.lerp(new THREE.Color("#cfe6f5"), 0.5);
+      }
       cloudMats.forEach((cm, i) => {
-        cm.opacity = (tod === "night" ? 0.1 : rain ? 0.85 : 0.58) * (i === 0 ? 1 : 0.72);
+        cm.opacity = (tod === "night" ? 0.1 : rain ? 0.85 : 0.4) * (i === 0 ? 1 : 0.72);
         cm.color.set(tod === "sunset" ? "#f0b28a" : tod === "night" ? "#5a6a86" : rain ? "#8b98a3" : "#ffffff");
       });
       // Sun disc tracks the directional light; at night it becomes a
@@ -5215,12 +5193,12 @@ export function Drive3D(props: Props) {
       renderer.toneMappingExposure = sky.exposure;
       // Night: stronger env reflections so car paint picks up the
       // floodlights; rain at night is the glossiest combination.
-      scene.environmentIntensity = tod === "day" ? (rain ? 0.35 : 0.55) : tod === "sunset" ? 0.45 : rain ? 0.62 : 0.5;
+      scene.environmentIntensity = tod === "day" ? (rain ? 0.3 : 0.35) : tod === "sunset" ? 0.4 : rain ? 0.55 : 0.45;
       floodHeadMat.emissiveIntensity = (tod === "night" ? 2.4 : tod === "sunset" ? 1.1 : theme.floodGlow > 1.4 ? 0.35 : 0) * theme.floodGlow;
       for (const lm of lampMats) lm.emissiveIntensity = tod === "night" ? 1.6 : tod === "sunset" ? 0.8 : 0.05;
       windowMat.emissiveIntensity = tod === "day" ? 0.15 : 0.9;
       svcWindowMat.emissiveIntensity = tod === "day" ? 0.15 : 0.85;
-      skylineMat.emissiveIntensity = (tod === "night" ? 0.55 : tod === "sunset" ? 0.3 : 0.04) * theme.skylineGlow;
+      skylineMat.emissiveIntensity = (tod === "night" ? 0.5 : tod === "sunset" ? 0.22 : 0.01) * theme.skylineGlow;
       fill.intensity = tod === "day" ? (rain ? 0.15 : 0.3) : tod === "sunset" ? 0.16 : 0.07;
       fill.color.set(tod === "sunset" ? "#e8b48f" : "#cfe0f4");
       flood.intensity = (tod === "night" ? 850 : tod === "sunset" ? 380 : 0) * theme.floodGlow;
@@ -5253,23 +5231,74 @@ export function Drive3D(props: Props) {
     ro.observe(host);
 
     const camPos = new THREE.Vector3(cx, 60, cy + 80);
+    // Smoothed render pose for the player car (see render loop).
+    const renderPose = { x: 0, y: 0, heading: 0, init: false };
     const lookTarget = new THREE.Vector3(cx, 1, cy);
     let raf = 0;
+    let idleTimer = 0;
     let last = performance.now();
     let lastLineLevel = "";
     let fpsAccum = 0;
     let fpsFrames = 0;
     let fpsTimer = 0;
     let goodWindows = 0;
+    let lowWindows = 0;
+    let frameCount = 0;
+    let lastDashGear = "";
+    // Thermal step-down levels (see applyThermal): sustained fps
+    // well under the cap steps ratio/shadows/density down; it never
+    // steps back up on a phone or in battery saver (heat soak).
+    let thermalLevel = 0;
+    let emitScale = 1;
+    let mirrorEvery = 1; // 1 = every frame, 2 = half rate, 0 = off
+    let lastThermalStepAt = 0;
+    const applyThermal = (level: number) => {
+      thermalLevel = level;
+      const ratios = [pixelRatioBase, Math.max(0.8, pixelRatioBase - 0.15),
+        Math.max(0.7, pixelRatioBase - 0.3), Math.max(0.62, pixelRatioBase - 0.45)];
+      pixelRatioCap = Math.min(pixelRatioCeil, ratios[level] ?? pixelRatioBase);
+      renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
+      resize();
+      const wantShadows = shadowsOn && level < 2;
+      if (renderer.shadowMap.enabled !== wantShadows) {
+        renderer.shadowMap.enabled = wantShadows;
+        sun.castShadow = wantShadows;
+        scene.traverse((o) => {
+          const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+          if (Array.isArray(m)) m.forEach((x) => { x.needsUpdate = true; });
+          else if (m) m.needsUpdate = true;
+        });
+      }
+      emitScale = [1, 0.75, 0.5, 0.3][level] ?? 1;
+      mirrorEvery = level === 0 ? 1 : level === 1 ? 2 : 0;
+      cloudGroup.visible = level < 3;
+      skidMesh.visible = level < 3;
+    };
     const desiredVec = new THREE.Vector3();
     const desiredLookVec = new THREE.Vector3();
     const carVec = new THREE.Vector3();
     const seenAi = new Set<string>();
     const render = (now: number) => {
+      const st0 = stateRef.current;
+      // Pause rendering while the tab is hidden or the pause menu is
+      // open (photo mode still renders for orbit/capture): poll at
+      // 5 Hz instead of waking at panel rate to draw nothing.
+      if (document.hidden || (st0.paused && !st0.photoMode)) {
+        last = now;
+        idleTimer = window.setTimeout(() => { raf = requestAnimationFrame(render); }, 200);
+        return;
+      }
       raf = requestAnimationFrame(render);
+      // FPS cap (30 phone/battery-saver, 60 elsewhere; live from
+      // settings): skip vsyncs until the frame budget elapses. The
+      // 2 ms slack stops a 60 Hz panel dropping a 30 fps frame to
+      // 20 fps when the vsync lands a hair early.
+      const fpsCap = st0.fpsCap ?? (batterySaver ? 30 : 60);
+      if (!st0.photoMode && now - last < 1000 / fpsCap - 2) return;
       const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
       last = now;
-      const st = stateRef.current;
+      frameCount += 1;
+      const st = st0;
       const tod = st.timeOfDay ?? "day";
       const skyKey = `${tod}-${st.rain}`;
       if (skyKey !== lastSkyKey) {
@@ -5295,39 +5324,40 @@ export function Drive3D(props: Props) {
         themeAnim.waterTex.offset.x = (now / 90000) % 1;
         themeAnim.waterTex.offset.y = Math.sin(now / 7000) * 0.01;
       }
-      // Quality auto-scale: step pixel ratio / shadows down if fps sags
-      if ((st.quality ?? "auto") === "auto" && dt > 0) {
+      // Thermal auto step-down: sustained fps well under the cap
+      // (2 one-second windows, or 1 severe window) steps down one
+      // level — pixel ratio, then shadows + particle rate + mirror,
+      // then clouds/skid density. Cooldown between steps; step-up
+      // only on desktop non-saver Auto after 6 good windows, and
+      // never above the base ratio (the old scaler climbing to
+      // 1.5x on a 120 Hz phone was the heat source).
+      const thermalGuard = (st.quality ?? "auto") === "auto" || batterySaver || isPhone;
+      if (thermalGuard && dt > 0 && !st.photoMode) {
         fpsAccum += dt;
         fpsFrames += 1;
         fpsTimer += dt;
-        if (fpsTimer > 1 && fpsFrames > 12) {
+        if (fpsTimer > 1 && fpsFrames > 8) {
           const fps = fpsFrames / fpsAccum;
-          if (fps < 50 && pixelRatioCap > 0.85) {
-            // React within ~1s, in small steps, down to 0.85x — a
-            // stable 50-60fps at lower res beats judder at 1.75x.
+          const cap = st.fpsCap ?? (batterySaver ? 30 : 60);
+          const severe = fps < cap * 0.62;
+          if (fps < cap * 0.82) {
+            lowWindows = severe ? 2 : lowWindows + 1;
             goodWindows = 0;
-            pixelRatioCap = Math.max(0.85, pixelRatioCap - 0.15);
-            renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
-            resize();
-            if (pixelRatioCap <= 1.0 && renderer.shadowMap.enabled) {
-              renderer.shadowMap.enabled = false;
-              sun.castShadow = false;
-              scene.traverse((o) => {
-                const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
-                if (Array.isArray(m)) m.forEach((x) => { x.needsUpdate = true; });
-                else if (m) m.needsUpdate = true;
-              });
+            if (lowWindows >= 2 && thermalLevel < 3 && now - lastThermalStepAt > 3000) {
+              lowWindows = 0;
+              lastThermalStepAt = now;
+              applyThermal(thermalLevel + 1);
             }
-          } else if (fps > 58 && pixelRatioCap < pixelRatioCeil) {
-            // Only climb after 2 consecutive good windows (no yo-yo).
+          } else if (fps > cap * 0.97 && !isPhone && !batterySaver && thermalLevel > 0) {
+            lowWindows = 0;
             goodWindows += 1;
-            if (goodWindows >= 2) {
+            if (goodWindows >= 6 && now - lastThermalStepAt > 6000) {
               goodWindows = 0;
-              pixelRatioCap = Math.min(pixelRatioCeil, pixelRatioCap + 0.1);
-              renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
-              resize();
+              lastThermalStepAt = now;
+              applyThermal(thermalLevel - 1);
             }
           } else {
+            lowWindows = 0;
             goodWindows = 0;
           }
           fpsAccum = 0; fpsFrames = 0; fpsTimer = 0;
@@ -5349,8 +5379,28 @@ export function Drive3D(props: Props) {
         const speed = Math.hypot(car.vx, car.vy);
         const carY = car.arc !== undefined ? elevAtArc(car.arc) : elevAtXY(car.x, car.y);
         const pitch = Math.atan(Math.max(-0.12, Math.min(0.12, car.grade ?? gradeAtArc(car.arc ?? 0))));
-        player.group.position.set(car.x, carY + 0.05, car.y);
-        orientCar(player.group, car.heading, pitch, -(car.steer ?? 0) * Math.min(0.05, speed * 0.0006));
+        // Render interpolation: physics runs at a fixed 120 Hz, phone
+        // displays at 60/90/120 Hz — reading the raw pose alternates
+        // 1/2 physics steps per frame and judders. Smooth the drawn
+        // pose toward physics (velocity feed-forward cancels the lag);
+        // snap on reset/teleport. Camera below uses the same pose so
+        // car and camera never judder against each other.
+        if (!renderPose.init || Math.hypot(car.x - renderPose.x, car.y - renderPose.y) > 6) {
+          renderPose.x = car.x; renderPose.y = car.y; renderPose.heading = car.heading; renderPose.init = true;
+        } else {
+          const kPose = 1 - Math.exp(-dt * 34);
+          renderPose.x += (car.x + car.vx * 0.018 - renderPose.x) * kPose;
+          renderPose.y += (car.y + car.vy * 0.018 - renderPose.y) * kPose;
+          let dhPose = car.heading - renderPose.heading;
+          while (dhPose > Math.PI) dhPose -= 2 * Math.PI;
+          while (dhPose < -Math.PI) dhPose += 2 * Math.PI;
+          renderPose.heading += dhPose * kPose;
+        }
+        const rx = renderPose.x;
+        const ry = renderPose.y;
+        const rHeading = renderPose.heading;
+        player.group.position.set(rx, carY + 0.05, ry);
+        orientCar(player.group, rHeading, pitch, -(car.steer ?? 0) * Math.min(0.05, speed * 0.0006));
         for (const w of player.frontWheels) w.rotation.y = -(car.steer ?? 0) * 0.42;
         for (const w of player.extraFront) w.rotation.y = -(car.steer ?? 0) * 0.42;
         for (const w of player.allWheels) w.rotation.y += (speed * dt) / 0.36;
@@ -5394,7 +5444,10 @@ export function Drive3D(props: Props) {
           });
           if (player.dash) {
             const key = `${gearTxt}|${kmh}|${Math.round(frac * 20)}|${dashData?.drs ? 1 : 0}`;
-            if (key !== player.dash.key) {
+            const dashDue = !(batterySaver || thermalLevel >= 1)
+              || frameCount % 3 === 0 || gearTxt !== lastDashGear;
+            if (key !== player.dash.key && dashDue) {
+              lastDashGear = gearTxt;
               player.dash.key = key;
               const c = player.dash.ctx;
               c.fillStyle = "#0a0c12"; c.fillRect(0, 0, 256, 160);
@@ -5452,26 +5505,26 @@ export function Drive3D(props: Props) {
           }
         }
         // Smoke (wheelspin/off-track), spray (rain), skid marks (hard cornering/braking)
-        const fx = Math.cos(car.heading);
-        const fy = Math.sin(car.heading);
+        const fx = Math.cos(rHeading);
+        const fy = Math.sin(rHeading);
         const throttle = st.throttleRef?.current ?? false;
         if ((throttle && speed < 14) || car.offTrack) {
           puffMat.color.set(car.offTrack ? "#a3916b" : "#d8d5cc");
-          for (let k = 0; k < 2; k++) {
+          for (let k = 0; k < Math.max(1, Math.round(2 * emitScale)); k++) {
             emitPuff(car.x - fx * 2 + (rand() - 0.5), carY + 0.4, car.y - fy * 2 + (rand() - 0.5), -fx * 3 + (rand() - 0.5) * 2, 1.6 + rand(), -fy * 3 + (rand() - 0.5) * 2);
           }
         }
         // Damage smoke from the nose + sparks from the broken wing.
         if ((car.damage ?? 0) > 32 && speed > 6) {
           puffMat.color.set("#5a5a60");
-          const rate = (car.damage ?? 0) > 65 ? 3 : 2;
+          const rate = Math.max(1, Math.round(((car.damage ?? 0) > 65 ? 3 : 2) * emitScale));
           for (let k = 0; k < rate; k++) {
             emitPuff(car.x + fx * 2.2 + (rand() - 0.5) * 0.5, carY + 0.45, car.y + fy * 2.2 + (rand() - 0.5) * 0.5,
               -fx * speed * 0.16 + (rand() - 0.5), 1.8 + rand() * 1.4, -fy * speed * 0.16 + (rand() - 0.5));
           }
         }
         if ((car.damage ?? 0) > 48 && speed > 16) {
-          for (let k = 0; k < 3; k++) {
+          for (let k = 0; k < Math.max(1, Math.round(3 * emitScale)); k++) {
             const side = rand() > 0.35 ? 1 : -1;
             emitSpark(
               car.x + fx * 2.55 - fy * side * 0.92, carY + 0.1, car.y + fy * 2.55 + fx * side * 0.92,
@@ -5482,7 +5535,7 @@ export function Drive3D(props: Props) {
         if (st.rain && speed > 14) {
           // Rooster tail: twin plumes from the rear tyres arcing up
           // and back, denser/taller with speed.
-          const nSpray = speed > 45 ? 7 : speed > 28 ? 5 : 3;
+          const nSpray = Math.max(1, Math.round((speed > 45 ? 7 : speed > 28 ? 5 : 3) * emitScale));
           for (let k = 0; k < nSpray; k++) {
             const side = k % 2 === 0 ? -0.85 : 0.85;
             emitSpray(
@@ -5515,19 +5568,19 @@ export function Drive3D(props: Props) {
         // does not distort the edges. TV mode = high/far broadcast.
         const steerNow = car.steer ?? 0;
         const tvCam = st.cameraMode === "tv";
-        const back = (tvCam ? 15.5 : 7.4 + speed * 0.016) * (st.cameraDistance ?? 1);
-        const up = (tvCam ? 6.8 : 2.3 + speed * 0.005) * (st.cameraHeight ?? 1);
-        const latOff = tvCam ? 0 : -steerNow * Math.min(1.3, speed * 0.018);
+        const back = (tvCam ? 15.5 : 5.7 + speed * 0.013) * (st.cameraDistance ?? 1);
+        const up = (tvCam ? 6.8 : 1.95 + speed * 0.005) * (st.cameraHeight ?? 1);
+        const latOff = tvCam ? 0 : -steerNow * Math.min(0.8, speed * 0.012);
         // Velocity feed-forward cancels chase lag (at 58 m/s a plain
         // lerp trails ~13 m extra and the car shrinks in frame).
         const desired = desiredVec.set(
-          car.x + car.vx * 0.06 - fx * back - fy * latOff, carY + up,
-          car.y + car.vy * 0.06 - fy * back + fx * latOff);
+          rx + car.vx * 0.06 - fx * back - fy * latOff, carY + up,
+          ry + car.vy * 0.06 - fy * back + fx * latOff);
         // Never clip through walls/structures on hairpins: pull the
         // camera toward the car until it is back over the circuit.
         for (const pull of [1, 0.78, 0.58, 0.4]) {
-          const px = car.x + (desired.x - car.x) * pull;
-          const pz = car.y + (desired.z - car.y) * pull;
+          const px = rx + (desired.x - rx) * pull;
+          const pz = ry + (desired.z - ry) * pull;
           // Over the circuit/runoff is safe (structures clear >= 19 m
           // from the centreline); only pull in when the camera has
           // swung outside the runoff toward a wall/structure.
@@ -5538,18 +5591,18 @@ export function Drive3D(props: Props) {
           }
         }
         desired.y = Math.max(desired.y, elevAtXY(desired.x, desired.z) + up * 0.8);
-        const lookAhead = tvCam ? 11 : 8.5 + speed * 0.11;
-        const lookLat = tvCam ? 0 : steerNow * Math.min(4, speed * 0.05);
-        const lookX = car.x + fx * lookAhead - fy * lookLat;
-        const lookZ = car.y + fy * lookAhead + fx * lookLat;
+        const lookAhead = tvCam ? 11 : 6.5 + speed * 0.07;
+        const lookLat = tvCam ? 0 : steerNow * Math.min(2.6, speed * 0.034);
+        const lookX = rx + fx * lookAhead - fy * lookLat;
+        const lookZ = ry + fy * lookAhead + fx * lookLat;
         const desiredLook = desiredLookVec.set(lookX, elevAtXY(lookX, lookZ) + 0.85, lookZ);
-        if (camPos.distanceTo(desired) > 18 || camPos.distanceTo(carVec.set(car.x, carY, car.y)) < 4.2) {
+        if (camPos.distanceTo(desired) > 18 || camPos.distanceTo(carVec.set(rx, carY, ry)) < 4.2) {
           // First frame / reset / teleport / mode switch: snap instead
           // of a long swoop through the car or trackside structures.
           camPos.copy(desired);
           lookTarget.copy(desiredLook);
         }
-        camPos.lerp(desired, 1 - Math.exp(-dt * (5.2 + speed * 0.05)));
+        camPos.lerp(desired, 1 - Math.exp(-dt * (4.6 + speed * 0.032)));
         camera.position.copy(camPos);
         camera.up.set(0, 1, 0);
         // Natural camera shake (adjustable, 0 = off): road texture at
@@ -5558,20 +5611,20 @@ export function Drive3D(props: Props) {
         const shakeMul = st.cameraShake ?? 1;
         const brakingNow = st.brakingRef?.current ?? false;
         const shakeAmp = shakeMul * (
-          0.006 * Math.min(1, speed / 60)
-          + (car.offTrack ? 0.05 * Math.min(1, speed / 40) : 0)
-          + (brakingNow && speed > 25 ? 0.014 : 0)
+          0.004 * Math.min(1, speed / 60)
+          + (car.offTrack ? 0.035 * Math.min(1, speed / 40) : 0)
+          + (brakingNow && speed > 25 ? 0.01 : 0)
         );
         if (shakeAmp > 0.0015 && !st.photoMode && !tvCam && st.cameraMode !== "cockpit") {
           camera.position.y += (Math.sin(now / 31) + Math.sin(now / 17.3) * 0.55) * shakeAmp * 0.66;
           camera.position.x += Math.sin(now / 47) * shakeAmp * 0.5;
           camera.position.z += Math.sin(now / 53) * shakeAmp * 0.4;
         }
-        lookTarget.lerp(desiredLook, 1 - Math.exp(-dt * 7.5));
+        lookTarget.lerp(desiredLook, 1 - Math.exp(-dt * 6.2));
         camera.lookAt(lookTarget);
         const aspect = host.clientWidth / Math.max(1, host.clientHeight);
         const baseFov = tvCam ? 44 : aspect > 1.9 ? 52 : aspect > 1.35 ? 56 : 64;
-        const targetFov = st.fovEffect === false ? baseFov : baseFov + Math.min(8, speed * 0.09);
+        const targetFov = st.fovEffect === false ? baseFov : baseFov + Math.min(6, speed * 0.07);
         if (Math.abs(camera.fov - targetFov) > 0.05) {
           camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 2.2));
           camera.updateProjectionMatrix();
@@ -5592,23 +5645,23 @@ export function Drive3D(props: Props) {
             : st.cameraMode === "pod"
               ? { fwd: -0.55, up: 1.66, lat: 0, lookUp: 0.72, lookDist: 45, fov: 56 }
               : {
-                  fwd: -0.18, up: 1.24, lat: 0.03,
-                  lookUp: aspectNow > 1.9 ? -2.2 : aspectNow > 1.35 ? -2.0 : -1.6,
+                  fwd: -0.4, up: 1.34, lat: 0.03,
+                  lookUp: aspectNow > 1.9 ? -1.9 : aspectNow > 1.35 ? -1.8 : -1.5,
                   lookDist: 16,
-                  fov: aspectNow > 1.9 ? 57 : aspectNow > 1.35 ? 60 : 68,
+                  fov: aspectNow > 1.9 ? 52 : aspectNow > 1.35 ? 56 : 64,
                 };
           const cShake = shakeAmp * (st.cameraMode === "cockpit" ? 1.5 : 1);
           camera.position.set(
-            car.x + fx * eye.fwd - fy * steerNow * eye.lat,
+            rx + fx * eye.fwd - fy * steerNow * eye.lat,
             carY + eye.up + (Math.sin(now / 29) + Math.sin(now / 16.7) * 0.5) * cShake * 0.7,
-            car.y + fy * eye.fwd + fx * steerNow * eye.lat);
+            ry + fy * eye.fwd + fx * steerNow * eye.lat);
           // Head roll into the corner (cockpit only, subtle).
           const roll = st.cameraMode === "cockpit"
             ? steerNow * Math.min(0.045, speed * 0.0007) * shakeMul
             : 0;
           camera.up.set(-fy * roll, 1, fx * roll).normalize();
-          const eyeLookX = car.x + fx * eye.lookDist - fy * steerNow * 4.2;
-          const eyeLookZ = car.y + fy * eye.lookDist + fx * steerNow * 4.2;
+          const eyeLookX = rx + fx * eye.lookDist - fy * steerNow * 4.2;
+          const eyeLookZ = ry + fy * eye.lookDist + fx * steerNow * 4.2;
           const eyeLookY = st.cameraMode === "cockpit"
             ? carY + eye.up + eye.lookUp
             : elevAtXY(eyeLookX, eyeLookZ) + eye.lookUp;
@@ -5664,11 +5717,12 @@ export function Drive3D(props: Props) {
         sun.target.position.set(car.x, carY, car.y);
         flood.position.set(car.x, carY + 26, car.y);
         rainPoints.visible = st.rain;
-        if (st.rain) {
+        if (st.rain && (thermalLevel < 2 || frameCount % 2 === 0)) {
           rainPoints.position.set(car.x, carY, car.y);
           const arr = rainGeo.attributes.position as THREE.BufferAttribute;
+          const rainDt = dt * (thermalLevel >= 2 ? 2 : 1);
           for (let i = 0; i < rainCount; i++) {
-            let y = arr.getY(i) - dt * 48;
+            let y = arr.getY(i) - rainDt * 48;
             if (y < 0) y = 36;
             arr.setY(i, y);
           }
@@ -5792,7 +5846,7 @@ export function Drive3D(props: Props) {
         rig.drsFlap.rotation.z += ((ai.drsOpen ? 0.55 : 0.08) - rig.drsFlap.rotation.z) * Math.min(1, dt * 8);
         if (st.rain && car && Math.hypot(rig.group.position.x - car.x, rig.group.position.z - car.y) < 95) {
           const ah = heading;
-          for (let k = 0; k < 3; k++) {
+          for (let k = 0; k < Math.max(1, Math.round(3 * emitScale)); k++) {
             const side = k % 2 === 0 ? -0.85 : 0.85;
             emitSpray(
               rig.group.position.x - Math.cos(ah) * 2.1 + Math.sin(ah) * side,
@@ -5840,7 +5894,8 @@ export function Drive3D(props: Props) {
       // in DriveMode (default off on phones). The player's own car is
       // hidden for this pass so the rear wing cannot fill the mirror.
       const carNow = carRef.current;
-      if (carNow && st.showMirror && !st.photoMode && host.clientWidth > 420) {
+      const mirrorDue = mirrorEvery > 0 && frameCount % (batterySaver ? Math.max(2, mirrorEvery) : mirrorEvery) === 0;
+      if (carNow && st.showMirror && mirrorDue && !st.photoMode && host.clientWidth > 420) {
         const fx2 = Math.cos(carNow.heading);
         const fy2 = Math.sin(carNow.heading);
         const mirrorY = carNow.arc !== undefined ? elevAtArc(carNow.arc) : elevAtXY(carNow.x, carNow.y);
@@ -5848,10 +5903,10 @@ export function Drive3D(props: Props) {
         mirrorCam.lookAt(carNow.x - fx2 * 60, mirrorY + 0.9, carNow.y - fy2 * 60);
         const w = host.clientWidth;
         const h = host.clientHeight;
-        const mw = Math.min(148, Math.floor(w * 0.165));
+        const mw = Math.min(112, Math.floor(w * 0.13));
         const mh = Math.floor(mw / 3.8);
         const mx = Math.floor((w - mw) / 2);
-        const my = h - mh - 8;
+        const my = h - mh - 12;
         const playerWasVisible = player.group.visible;
         player.group.visible = false;
         renderer.setScissorTest(true);
@@ -5870,6 +5925,7 @@ export function Drive3D(props: Props) {
       if (stateRef.current.photoRef) stateRef.current.photoRef.current.capture = null;
       pendingRigs.clear();
       cancelAnimationFrame(raf);
+      window.clearTimeout(idleTimer);
       ro.disconnect();
       renderer.dispose();
       scene.traverse((obj) => {

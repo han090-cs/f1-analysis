@@ -1,12 +1,20 @@
 // Shared user settings (localStorage, this device only). Settings page
 // and Drive mode read/write the same record so toggles stay in sync.
 export type RacingLineLevel = "full" | "braking" | "minimal";
+/** Frame-rate cap for Drive 3D. "auto" = 30 on phones (battery
+ *  saver), 60 elsewhere; an explicit 30/60 always wins over auto. */
+export type FpsCap = "auto" | 30 | 60;
 
 export interface F1Settings {
   units: "kmh" | "mph";
   sound: boolean;
   volume: number; // 0..1
   quality: "auto" | "high" | "medium" | "low";
+  fpsCap: FpsCap;
+  /** Battery saver (Drive 3D thermal): null = auto (ON on phones,
+   *  off elsewhere). On = 30 fps auto cap, 1.0x pixel ratio,
+   *  shadows off/low, fewer particles, no ratio step-up. */
+  batterySaver: boolean | null;
   mirror: boolean | null; // null = auto (off on phones)
   coach: boolean;
   coachVoice: boolean;
@@ -35,6 +43,8 @@ const DEFAULTS: F1Settings = {
   sound: false,
   volume: 0.8,
   quality: "auto",
+  fpsCap: "auto",
+  batterySaver: null,
   mirror: null,
   coach: true,
   coachVoice: false,
@@ -66,6 +76,8 @@ function sanitize(s: F1Settings): F1Settings {
     units: s.units === "mph" ? "mph" : "kmh",
     sound: bool(s.sound, DEFAULTS.sound),
     quality: ["auto", "high", "medium", "low"].includes(s.quality) ? s.quality : DEFAULTS.quality,
+    fpsCap: s.fpsCap === 30 || s.fpsCap === 60 ? s.fpsCap : "auto",
+    batterySaver: s.batterySaver === true || s.batterySaver === false ? s.batterySaver : null,
     mirror: s.mirror === true || s.mirror === false ? s.mirror : null,
     coach: bool(s.coach, DEFAULTS.coach),
     coachVoice: bool(s.coachVoice, DEFAULTS.coachVoice),
@@ -140,4 +152,30 @@ export function saveSettings(patch: Partial<F1Settings>): F1Settings {
     if (patch.haptics !== undefined) window.localStorage.setItem("f1-haptics", patch.haptics ? "1" : "0");
   } catch { /* storage unavailable */ }
   return next;
+}
+
+/** Phone = coarse pointer + small short side (same test Drive3D
+ *  uses; a Xiaomi 14 in landscape is ~915x412 CSS px). */
+export function isPhoneLike(): boolean {
+  try {
+    return window.matchMedia?.("(pointer: coarse)").matches === true
+      && Math.min(window.screen.width, window.screen.height) <= 820;
+  } catch {
+    return false;
+  }
+}
+
+/** Battery saver resolved for this device: explicit on/off wins,
+ *  auto (null) is ON on phones — sustained 3D at display rate
+ *  heated Ko Han's Xiaomi 14 after a short session (2026-12-25). */
+export function effectiveBatterySaver(s: F1Settings): boolean {
+  return s.batterySaver ?? isPhoneLike();
+}
+
+/** Frame-rate cap resolved for this device. Explicit 30/60 wins;
+ *  auto follows battery saver (30) else 60. Never uncapped: a
+ *  120 Hz phone panel must not render the 3D scene at 120 fps. */
+export function effectiveFpsCap(s: F1Settings): 30 | 60 {
+  if (s.fpsCap === 30 || s.fpsCap === 60) return s.fpsCap;
+  return effectiveBatterySaver(s) ? 30 : 60;
 }

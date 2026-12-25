@@ -15,7 +15,7 @@
 //  - API/data: network-first, only successful responses cached;
 //  - CACHE name is stamped by build.mjs with the entry hash, so every
 //    release purges the previous cache on activate.
-const CACHE = "f1-analysis-main-7azstv6f";
+const CACHE = "f1-analysis-main-1mr8d50w";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) =>

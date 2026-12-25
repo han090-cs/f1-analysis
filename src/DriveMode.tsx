@@ -8,7 +8,10 @@ import { EngineSound, gearAndRpm, type EraSoundProfile } from "./audio";
 import { CIRCUIT_OUTLINE, type Lang, type RaceData } from "./lib";
 import type { CarEra, DriverDesign, DriverPattern, Quality, TimeOfDay } from "./Drive3D";
 import { hasMyanmarVoice, speechAvailable, voiceQueue, type VoicePriority } from "./voice";
-import { loadSettings, saveSettings, type F1Settings, type RacingLineLevel } from "./settings";
+import {
+  effectiveBatterySaver, effectiveFpsCap, isPhoneLike, loadSettings, saveSettings,
+  type F1Settings, type RacingLineLevel,
+} from "./settings";
 import {
   AI_BALANCE, analyzeLap, elevationProfile, racingLine, resampleTrace,
   rubberBandFactor, tyreTempGrip,
@@ -109,6 +112,8 @@ const D = {
     rotateHint: "Rotate for the best view — portrait is playable",
     timeOfDay: "Time",
     day: "Day", sunset: "Sunset", night: "Night",
+    fpsCap: "FPS cap", batterySaver: "Battery saver",
+    perfNote: "Battery saver (auto = on for phones): 30 fps cap, 1.0x resolution, shadows off/low, fewer particles \u2014 less heat. Explicit FPS 30/60 overrides the auto cap. Sustained low fps steps resolution/shadows/density down automatically.",
     quality: "Quality",
     auto: "Auto", high: "High", low: "Low",
     careerPoints: "Career points",
@@ -290,6 +295,8 @@ const D = {
     rotateHint: "အကောင်းဆုံး မြင်ရရန် ဖုန်းကို လှည့်ပါ — portrait နဲ့လည်း မောင်းနိုင်သည်",
     timeOfDay: "အချိန်",
     day: "နေ့", sunset: "နေဝင်", night: "ည",
+    fpsCap: "FPS cap", batterySaver: "Battery saver (ဘက်ထရီ ချွေတာ)",
+    perfNote: "Battery saver (auto = ဖုန်းတွင် ဖွင့်): FPS 30 cap၊ resolution 1.0x၊ shadow ပိတ်/အနိမ့်၊ particle လျှော့ — အပူ သက်သာသည်။ FPS 30/60 ကိုယ်တိုင် ရွေးရင် auto cap ကို ကျော်သည်။ FPS ဆက်တိုက် ကျရင် resolution/shadow/density ကို အလိုအလျောက် လျှော့ပေးသည်။",
     quality: "Quality",
     auto: "Auto", high: "High", low: "Low",
     careerPoints: "Career points",
@@ -1094,9 +1101,17 @@ export function DriveMode({
   const [feel, setFeelState] = useState<F1Settings>(() => loadSettings());
   const feelRef = useRef(feel);
   feelRef.current = feel;
+  const batterySaverEffRef = useRef(false);
   const updateFeel = (patch: Partial<F1Settings>) => setFeelState(saveSettings(patch));
+  // Resolved thermal/perf settings (phone defaults: battery saver
+  // on, 30 fps cap \u2014 see settings.ts).
+  const batterySaverEff = effectiveBatterySaver(feel);
+  const fpsCapEff = effectiveFpsCap(feel);
+  batterySaverEffRef.current = batterySaverEff;
   // Photo mode: pause + orbit camera + hidden HUD + PNG save
   const [photoMode, setPhotoModeState] = useState(false);
+  const photoModeRef = useRef(false);
+  photoModeRef.current = photoMode;
   const photoRef = useRef<{
     capture: (() => string | null) | null;
     orbit: { az: number; el: number; dist: number };
@@ -1424,7 +1439,7 @@ export function DriveMode({
   const engineRef = useRef<EngineSound | null>(null);
   const resetRef = useRef<() => void>(() => {});
   const resetCooldownRef = useRef(0);
-  const camRef = useRef<{ cx: number; cy: number; w: number } | null>(null);
+  const camRef = useRef<{ cx: number; cy: number; w: number; t?: number } | null>(null);
   const [, setFrame] = useState(0);
   const nowRef = useRef(0);
 
@@ -1574,8 +1589,11 @@ export function DriveMode({
     // below cannot tunnel through the barrier.
     let acc = 0;
     let hudAcc = 0;
+    let stepCount = 0;
+    let aiAcc = 0;
     const STEP = 1 / 120;
     const runPhysics = (dt: number) => {
+      stepCount += 1;
       nowRef.current += dt;
       const car = carRef.current;
       if (car && !pausedRef.current) {
@@ -1737,11 +1755,11 @@ export function DriveMode({
         const steerRaw = Math.max(-1, Math.min(1,
           (inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0) + inp.analogSteer + tiltSteer));
         const speedKmhNow = Math.abs(fwdSpeed) * 3.6;
-        const speedLock = 1 / (1 + Math.max(0, speedKmhNow - 90) * 0.0016);
+        const speedLock = 1 / (1 + Math.max(0, speedKmhNow - 90) * 0.0021);
         const steerTarget = Math.sign(steerRaw) * Math.pow(Math.abs(steerRaw), 1.28)
           * feelNow.steerSensitivity * speedLock;
         const centring = Math.abs(steerTarget) < Math.abs(car.steer) || Math.sign(steerTarget) !== Math.sign(car.steer);
-        const steerRate = centring ? 15 : 9 + feelNow.steerSensitivity * 3.5;
+        const steerRate = centring ? 13 : 7.5 + feelNow.steerSensitivity * 3;
         car.steer += (steerTarget - car.steer) * (1 - Math.exp(-dt * steerRate));
         const wingGrip = 0.9 + su.wing * 0.028; // setup: wing angle
         const pressureGrip = 1.06 - Math.abs(su.pressure - 22) * 0.018; // setup: tyre pressure
@@ -1891,9 +1909,9 @@ export function DriveMode({
         const throttleRaw = Math.max(inp.analogThrottle, inp.throttle ? 1 : 0);
         const throttleTarget = throttleIn ? Math.pow(throttleRaw, feelNow.throttleCurve) : 0;
         const pedalRate = throttleTarget > pedalRef.current.throttle
-          ? 9 / feelNow.throttleCurve
-          : 14;
-        pedalRef.current.throttle += (throttleTarget - pedalRef.current.throttle) * Math.min(1, dt * pedalRate);
+          ? 7.5 / feelNow.throttleCurve
+          : 16;
+        pedalRef.current.throttle += (throttleTarget - pedalRef.current.throttle) * (1 - Math.exp(-dt * pedalRate));
         // Traction: full throttle at low speed / while sliding spins
         // the rears — acceleration is cut, tyres heat and screech.
         car.wheelspin = Math.min(1, (pedalRef.current.throttle
@@ -1912,8 +1930,8 @@ export function DriveMode({
         // Brake bite: fast initial ramp to ~55% pressure (the pedal
         // "bites"), then a slower squeeze to full; fast release.
         const brakeRate = brakeTarget > car.brakePressure
-          ? (car.brakePressure < 0.55 ? 11 : 6.5) / feelNow.brakeCurve
-          : 13;
+          ? (car.brakePressure < 0.55 ? 9.5 : 6.5) / feelNow.brakeCurve
+          : 15;
         car.brakePressure += (brakeTarget - car.brakePressure) * (1 - Math.exp(-dt * brakeRate));
         // Estimated elevation: gravity along the grade (uphill slows,
         // downhill helps). Clamped so the arcade car stays drivable.
@@ -1933,7 +1951,7 @@ export function DriveMode({
           car.lockup = lockup;
           if (lockup) car.gripState = "under";
           if (fwd > 0.5) fwd -= (6.5 + 15.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * (0.72 + 0.28 * eraPerf.grip) * (0.8 + 0.17 * Math.min(3.6, car.gripG)) * dt; // era brakes + aero load shortens high-speed stops
-          else if ((brakeIn || reverseIn) && !held) fwd = Math.max(-8.5, fwd - 11 * dt); // reverse gear, cap ~31 km/h; strong enough to pull out of gravel/desert
+          else if ((brakeIn || reverseIn) && !held) fwd = Math.max(-8.5, fwd - 13 * dt); // reverse gear, cap ~31 km/h; strong enough to pull out of gravel/desert
         }
         // Drag + rolling resistance (+ off-track drag)
         const recovering = (brakeIn || reverseIn) && fwd <= 0.5;
@@ -1992,7 +2010,12 @@ export function DriveMode({
         }
         // Ghost recording for the current lap
         if (car.lapStart !== null) {
-          lapSamplesRef.current.push({ t: nowRef.current - car.lapStart, x: car.x, y: car.y, h: car.heading, e: car.elevation });
+          // Ghost samples at 30 Hz (was every 120 Hz step).
+          const ghostT = nowRef.current - car.lapStart;
+          const lastGhost = lapSamplesRef.current[lapSamplesRef.current.length - 1];
+          if (!lastGhost || ghostT - lastGhost.t >= 1 / 30) {
+            lapSamplesRef.current.push({ t: ghostT, x: car.x, y: car.y, h: car.heading, e: car.elevation });
+          }
           // Own-lap telemetry for the analysis panel (~12 Hz)
           if (nowRef.current - telemetryAtRef.current > 0.08) {
             telemetryAtRef.current = nowRef.current;
@@ -2005,7 +2028,16 @@ export function DriveMode({
             });
           }
         }
-        // AI opponents advance along the centreline pace profile
+        // AI opponents advance along the centreline pace profile.
+        // Thermal/CPU: on phones / battery saver the AI field (19
+        // cars: battle, pit, flag logic) updates at 60 Hz with the
+        // accumulated dt instead of every 120 Hz physics step;
+        // player physics and collisions stay at 120 Hz.
+        aiAcc += dt;
+        const aiInterval = batterySaverEffRef.current || isPhoneLike() ? 1 / 60 : 0;
+        if (aiAcc >= aiInterval - 1e-9) {
+        const dt = aiAcc;
+        aiAcc = 0;
         if (optsRef.current.opponents || inWeekend) {
           if (aiRef.current.length === 0) {
             aiRef.current = AI_ROSTER.slice(0, 6).map(([code, color, skill], i) => ({
@@ -2202,6 +2234,7 @@ export function DriveMode({
           wk.scLane += (laneTarget - wk.scLane) * Math.min(1, dt * (wk.scPhase === "deploy" ? 0.45 : 0.55));
           if (wk.scPhase === "deploy" && Math.abs(wk.scLane) < 1.2) wk.scPhase = "leading";
         }
+        } // end AI-rate wrapper
         void speed;
         // Nearest centreline sample (windowed search)
         let best = car.nearest;
@@ -2590,8 +2623,9 @@ export function DriveMode({
             buzzRef.current([22, 20, 22]);
           }
         }
-        // Engine sound from speed
-        if (soundOn && engineRef.current) {
+        // Engine sound from speed (param updates throttled: 30 Hz
+        // in battery saver, 60 Hz otherwise)
+        if (soundOn && engineRef.current && stepCount % (batterySaverEffRef.current ? 4 : 2) === 0) {
           const kmh = Math.abs(fwd) * 3.6;
           const eraSound = eraSoundOf(designRef.current.era);
           const { gear, rpm } = gearAndRpm(kmh, eraSound);
@@ -2631,7 +2665,20 @@ export function DriveMode({
         }
       }
     };
+    let idleTimer = 0;
     const step = (now: number) => {
+      // Tab hidden or pause menu open: freeze physics/HUD (poll
+      // slowly for resume) instead of simulating behind the
+      // overlay. Photo mode keeps the HUD alive.
+      if (document.hidden || (pausedRef.current && !photoModeRef.current)) {
+        last = null;
+        acc = 0;
+        idleTimer = window.setTimeout(
+          () => { raf = requestAnimationFrame(step); },
+          document.hidden ? 250 : 50,
+        );
+        return;
+      }
       const frameDt = last === null ? 0 : Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       acc += frameDt;
@@ -2643,12 +2690,13 @@ export function DriveMode({
       hudAcc += frameDt;
       // 20 Hz HUD on touch phones (whole-panel React re-render is the
       // main-thread cost), 30 Hz elsewhere. Canvas reads refs itself.
-      const hudHz = window.matchMedia?.("(pointer: coarse)").matches ? 20 : 30;
+      const hudHz = batterySaverEffRef.current ? 15
+        : window.matchMedia?.("(pointer: coarse)").matches ? 20 : 30;
       if (hudAcc >= 1 / hudHz) { hudAcc = 0; setFrame((f) => f + 1); }
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
+    return () => { cancelAnimationFrame(raf); window.clearTimeout(idleTimer); };
   }, [geom, soundOn, outlineId, lang]);
 
   if (!geom || !carRef.current) return <p className="py-8 text-[var(--dim)]">—</p>;
@@ -2659,7 +2707,7 @@ export function DriveMode({
   const currentLap = car.lapStart !== null ? nowRef.current - car.lapStart : null;
 
   // Camera
-  const fullW = geom.bounds.w;
+  const fullW = Math.max(geom.bounds.w, geom.bounds.h / 0.62);
   const target = photoMode && !view3d
     ? {
         cx: car.x + Math.cos(photoRef.current.orbit.az) * photoRef.current.orbit.dist * 1.5,
@@ -2673,11 +2721,15 @@ export function DriveMode({
     : { cx: geom.bounds.minX + geom.bounds.w / 2, cy: geom.bounds.minY + geom.bounds.h / 2, w: fullW };
   if (!camRef.current) camRef.current = target;
   else {
-    const k = followCam ? 0.18 : 0.3;
+    const nowMs = performance.now();
+    const camDt = Math.min(0.1, Math.max(0.001, (nowMs - (camRef.current.t ?? nowMs)) / 1000));
+    camRef.current.t = nowMs;
+    const k = 1 - Math.exp(-camDt * (followCam ? 4.2 : 7));
     camRef.current = {
       cx: camRef.current.cx + (target.cx - camRef.current.cx) * k,
       cy: camRef.current.cy + (target.cy - camRef.current.cy) * k,
       w: camRef.current.w + (target.w - camRef.current.w) * k,
+      t: nowMs,
     };
   }
   const cam = camRef.current;
@@ -3048,34 +3100,46 @@ export function DriveMode({
       },
     };
   }
+  // Touch pads: translucent so the track stays visible under thumbs,
+  // clear pressed state (class toggled directly, no React re-render),
+  // and slide-transfer — dragging a thumb from ◀ to ▶ (or BRAKE to
+  // GAS) moves the input instead of sticking on the first pad. Touch
+  // pointers are implicitly captured, so release capture on down or
+  // enter/leave never fire for the neighbouring pad.
   const padButton = (
     label: string,
     key: "throttle" | "brake" | "reverse" | "left" | "right",
     symbol: string,
     accent = false,
-  ) => (
+    small = false,
+  ) => {
+    const press = (el: HTMLButtonElement) => { inputRef.current[key] = true; el.classList.add("drive-pad-on"); };
+    const release = (el: HTMLButtonElement) => { inputRef.current[key] = false; el.classList.remove("drive-pad-on"); };
+    return (
     <button
       type="button"
       aria-label={label}
-      className="drive-pad flex select-none items-center justify-center border font-bold"
+      className={`drive-pad${small ? " drive-pad-small" : ""} flex select-none items-center justify-center border font-bold`}
       style={{ touchAction: "none", WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none",
-        background: accent ? "var(--accent)" : "rgba(22,22,29,0.88)",
-        color: "#fff", borderColor: "var(--border)",
-        fontFamily: "'Barlow Condensed', sans-serif", fontSize: 15, letterSpacing: "0.08em",
+        background: accent ? "rgba(225,6,0,0.55)" : "rgba(22,22,29,0.45)",
+        color: "#fff", borderColor: "rgba(242,240,234,0.35)",
+        fontFamily: "'Barlow Condensed', sans-serif", fontSize: small ? 13 : 15, letterSpacing: "0.08em",
       }}
       onPointerDown={(e) => {
         e.preventDefault();
-        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
-        inputRef.current[key] = true;
+        try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* noop */ }
+        press(e.currentTarget);
       }}
-      onPointerUp={(e) => { e.preventDefault(); inputRef.current[key] = false; }}
-      onPointerCancel={() => { inputRef.current[key] = false; }}
-      onLostPointerCapture={() => { inputRef.current[key] = false; }}
+      onPointerEnter={(e) => { if (e.buttons > 0) press(e.currentTarget); }}
+      onPointerLeave={(e) => release(e.currentTarget)}
+      onPointerUp={(e) => { e.preventDefault(); release(e.currentTarget); }}
+      onPointerCancel={(e) => release(e.currentTarget)}
       onContextMenu={(e) => e.preventDefault()}
     >
       {symbol}
     </button>
-  );
+    );
+  };
 
   const swatchRow = (label: string, value: string, apply: (c: string) => void) => (
     <div className="flex flex-wrap items-center gap-2">
@@ -3162,6 +3226,18 @@ export function DriveMode({
                 <button key={q} type="button" className="text-link" aria-pressed={quality === q} onClick={() => setQuality(q)}>{q === "medium" ? "Med" : t[q]}</button>
               ))}
             </span>
+            <span className="flex items-center gap-1" role="group" aria-label={t.fpsCap}>
+              <span className="eyebrow">{t.fpsCap}</span>
+              {(["auto", 30, 60] as const).map((f) => (
+                <button key={String(f)} type="button" className="text-link tnum" aria-pressed={feel.fpsCap === f} aria-label={`${t.fpsCap} ${f === "auto" ? `${t.auto} (${fpsCapEff})` : f}`} onClick={() => updateFeel({ fpsCap: f })}>{f === "auto" ? `${t.auto} ${fpsCapEff}` : f}</button>
+              ))}
+            </span>
+            <span className="flex items-center gap-1" role="group" aria-label={t.batterySaver}>
+              <span className="eyebrow">{t.batterySaver}</span>
+              {([[null, `${t.auto} ${batterySaverEff ? t.on : t.off}`], [true, t.on], [false, t.off]] as [boolean | null, string][]).map(([v, label]) => (
+                <button key={String(v)} type="button" className="text-link" aria-pressed={feel.batterySaver === v} aria-label={`${t.batterySaver} ${label}`} onClick={() => updateFeel({ batterySaver: v })}>{label}</button>
+              ))}
+            </span>
             <span className="tnum ml-auto"><span className="eyebrow mr-2">{t.careerPoints}</span><span className="font-bold">{careerPoints}</span></span>
           </div>
           {mode === "weekend" && (
@@ -3208,6 +3284,7 @@ export function DriveMode({
             </div>
           )}
           <p className="mt-1 text-sm text-[var(--dim)]">{t.weekendNote}</p>
+          <p className="mt-1 text-sm text-[var(--dim)]">{t.perfNote}</p>
           {quali.length > 0 && (phase === "grid" || phase === "formation") && (
             <ol className="tnum mt-2 grid grid-cols-2 gap-x-6 text-sm sm:grid-cols-4">
               {quali.map((q, i) => (
@@ -3257,17 +3334,17 @@ export function DriveMode({
           <span className="tnum hud-optional text-sm text-[var(--dim)]">
             S1 {fmtTime(car.sectors[0] ?? null)} · S2 {fmtTime(car.sectors[1] ?? null)} · S3 {fmtTime(car.sectors[2] ?? null)}
           </span>
-          <span className="tnum"><span className="eyebrow hud-label mr-2">{t.tyreWear}</span><span className="font-bold" style={{ color: car.tyreWear > 70 ? "var(--accent)" : undefined }}>{Math.round(car.tyreWear)}%</span></span>
-          <span className="tnum"><span className="eyebrow hud-label mr-2">{t.fuel}</span><span className="font-bold" style={{ color: car.fuel < 15 ? "var(--accent)" : undefined }}>{Math.round(car.fuel)}%</span></span>
-          <span className="tnum font-bold" style={{ color: car.drsOpen ? "var(--good)" : "var(--faint)" }}>{t.drs}{car.drsOpen ? " OPEN" : ""}</span>
+          <span className="tnum hud-minor"><span className="eyebrow hud-label mr-2">{t.tyreWear}</span><span className="font-bold" style={{ color: car.tyreWear > 70 ? "var(--accent)" : undefined }}>{Math.round(car.tyreWear)}%</span></span>
+          <span className="tnum hud-minor"><span className="eyebrow hud-label mr-2">{t.fuel}</span><span className="font-bold" style={{ color: car.fuel < 15 ? "var(--accent)" : undefined }}>{Math.round(car.fuel)}%</span></span>
+          <span className={`tnum font-bold${car.drsOpen ? "" : " hud-drs-off"}`} style={{ color: car.drsOpen ? "var(--good)" : "var(--faint)" }}>{t.drs}{car.drsOpen ? " OPEN" : ""}</span>
           <span className="hud-shift flex items-center gap-1" aria-label="Shift lights">
             {Array.from({ length: 10 }, (_, i) => {
               const on = rpm > 6500 + i * 620;
               return <span key={i} style={{ width: 10, height: 10, borderRadius: "50%", background: on ? (i < 5 ? "#2fbf71" : i < 8 ? "#ffd12e" : "#e10600") : "#2c2c35", display: "inline-block" }} />;
             })}
           </span>
-          <span className="tnum"><span className="eyebrow hud-label mr-2">{t.compound}</span><span className="font-bold" style={{ color: COMPOUND_COLOR[car.compound] }}>{COMPOUND_LETTER[car.compound]}</span></span>
-          <span className="tnum" title={`${t.tyreTemp}: ${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}`}>
+          <span className="tnum hud-minor"><span className="eyebrow hud-label mr-2">{t.compound}</span><span className="font-bold" style={{ color: COMPOUND_COLOR[car.compound] }}>{COMPOUND_LETTER[car.compound]}</span></span>
+          <span className="tnum hud-minor" title={`${t.tyreTemp}: ${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}`}>
             <span className="eyebrow mr-2">{t.tyreTemp}</span>
             <span className="font-bold" style={{ color: car.tyreTemp < 82 ? "#7aa7c7" : car.tyreTemp > 114 ? "var(--accent)" : "var(--good)" }}>
               {Math.round(car.tyreTemp)}°C
@@ -3288,7 +3365,7 @@ export function DriveMode({
             </span>
           </span>
           {mode === "weekend" && myPosition > 0 && <span className="tnum"><span className="eyebrow mr-2">{t.position}</span><span className="text-xl font-bold">P{myPosition}</span><span className="text-[var(--dim)]">/20</span></span>}
-          {ghostDelta !== null && <span className="tnum"><span className="eyebrow mr-2">{t.ghostDelta}</span><span className="font-bold" style={{ color: ghostDelta <= 0 ? "var(--good)" : "var(--accent)" }}>{ghostDelta >= 0 ? "+" : ""}{ghostDelta.toFixed(2)}</span></span>}
+          {ghostDelta !== null && <span className="tnum hud-minor"><span className="eyebrow mr-2">{t.ghostDelta}</span><span className="font-bold" style={{ color: ghostDelta <= 0 ? "var(--good)" : "var(--accent)" }}>{ghostDelta >= 0 ? "+" : ""}{ghostDelta.toFixed(2)}</span></span>}
           <span className="hud-optional flex items-center gap-2" aria-label={t.brakePressure}>
             <span className="eyebrow">{t.brakePressure}</span>
             <span className="inline-block h-2 w-16 border" style={{ borderColor: "var(--border)" }}>
@@ -3298,18 +3375,18 @@ export function DriveMode({
           <span className="tnum hud-optional font-bold" style={{ color: car.gripState === "grip" ? "var(--good)" : "#ffd12e" }}>
             {car.gripState === "under" ? t.understeer : car.gripState === "over" ? t.oversteer : t.gripping} {car.gripG.toFixed(1)}g
           </span>
-          <span className="tnum"><span className="eyebrow hud-label mr-2">{t.damage}</span><span className="font-bold" style={{ color: car.damage > 35 ? "var(--accent)" : car.damage > 0 ? "#ffd12e" : undefined }}>{Math.round(car.damage)}%</span></span>
+          <span className="tnum hud-minor"><span className="eyebrow hud-label mr-2">{t.damage}</span><span className="font-bold" style={{ color: car.damage > 35 ? "var(--accent)" : car.damage > 0 ? "#ffd12e" : undefined }}>{Math.round(car.damage)}%</span></span>
           <span className="tnum hud-optional font-bold" style={{ color: rainOn ? "#7aa7c7" : "var(--dim)" }}>{rainOn ? t.weatherRain : t.weatherDry}{autoWeather ? " · AUTO" : ""}</span>
           {/* Track status is never hud-optional: it was the right-hand
               item clipped/hidden at 915px (audit defect 7). */}
-          <span className="hud-status ml-auto px-2 font-bold" style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
+          <span className={`hud-status ml-auto px-2 font-bold${car.offTrack ? "" : " hud-status-ok"}`} style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
             {car.offTrack ? t.offTrack : t.onTrack}
           </span>
         </div>
 
         <div
           className="drive-viewport relative"
-          style={{ background: timeOfDay === "night" ? "#070a12" : timeOfDay === "sunset" ? "#241a26" : rainOn ? "#3d4a55" : "#2c4426", touchAction: "none", overscrollBehavior: "contain", cursor: photoMode ? "grab" : undefined }}
+          style={{ background: timeOfDay === "night" ? "#0d1a12" : timeOfDay === "sunset" ? "#2a3a2a" : rainOn ? "#3d5a4a" : "#3e7a34", touchAction: "none", overscrollBehavior: "contain", cursor: photoMode ? "grab" : undefined }}
           onTouchMove={(e) => e.preventDefault()}
           onPointerDown={onPhotoPointer}
           onPointerMove={onPhotoPointer}
@@ -3326,7 +3403,7 @@ export function DriveMode({
             <div className="drive-canvas" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }}>
               <Suspense fallback={<p className="p-4 text-[var(--dim)]">Loading 3D…</p>}>
               <Drive3D
-                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}-${design.number}-${design.era ?? "2026"}-${design.aiMixedEras ? "mixed" : "same"}-${design.pattern ?? "classic"}-${design.driver?.helmet ?? ""}-${design.driver?.helmetStripe ?? ""}-${design.driver?.suit ?? ""}-${design.driver?.gloves ?? ""}-${design.driver?.pattern ?? ""}-${quality}`}
+                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}-${design.number}-${design.era ?? "2026"}-${design.aiMixedEras ? "mixed" : "same"}-${design.pattern ?? "classic"}-${design.driver?.helmet ?? ""}-${design.driver?.helmetStripe ?? ""}-${design.driver?.suit ?? ""}-${design.driver?.gloves ?? ""}-${design.driver?.pattern ?? ""}-${quality}-${batterySaverEff ? 'saver' : 'full'}`}
                 geom={geom}
                 carRef={carRef}
                 aiRef={aiRef}
@@ -3338,6 +3415,9 @@ export function DriveMode({
                 showGhost={ghostOn || Boolean(rivalGhost)}
                 timeOfDay={timeOfDay}
                 quality={quality}
+                fpsCap={fpsCapEff}
+                batterySaver={batterySaverEff}
+                paused={paused}
                 brakingRef={brakingRef}
                 throttleRef={throttleRef}
                 cameraMode={cameraMode}
@@ -3360,32 +3440,34 @@ export function DriveMode({
           ) : (
           <svg ref={svgRef} viewBox={viewBox} className="drive-canvas block w-full" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`${geom.name} drive track`}>
             <defs>
-              <pattern id="f1-grass" width="6" height="6" patternUnits="userSpaceOnUse">
-                <rect width="6" height="6" fill={timeOfDay === "night" ? "#14200f" : timeOfDay === "sunset" ? "#2a3320" : "#2c4426"} />
-                <rect x="1" y="1.5" width="0.7" height="1.8" fill="#33512c" opacity={0.7} />
-                <rect x="3.6" y="3.2" width="0.7" height="1.8" fill="#243a20" opacity={0.7} />
-                <rect x="4.8" y="0.6" width="0.6" height="1.4" fill="#3c5c33" opacity={0.6} />
+              <pattern id="f1-grass" width="8" height="8" patternUnits="userSpaceOnUse">
+                <rect width="8" height="8" fill={timeOfDay === "night" ? "#1d3a24" : timeOfDay === "sunset" ? "#3a5a34" : "#3e7a34"} />
+                <circle cx="4" cy="4.35" r="2.3" fill="rgba(0,0,0,0.22)" />
+                <circle cx="4" cy="4" r="2.3" fill="rgba(255,255,255,0.14)" />
+                <circle cx="3.4" cy="3.4" r="1.2" fill="rgba(255,255,255,0.12)" />
+                <rect width="8" height="8" fill="none" stroke="rgba(0,0,0,0.18)" strokeWidth="0.35" />
               </pattern>
-              <pattern id="f1-asphalt" width="18" height="18" patternUnits="userSpaceOnUse">
-                <rect width="18" height="18" fill="#26262e" />
-                <circle cx="4" cy="5" r="1.1" fill="#33333d" />
-                <circle cx="12" cy="11" r="1" fill="#1d1d24" />
-                <circle cx="8" cy="16" r="0.9" fill="#3a3a44" />
+              <pattern id="f1-asphalt" width="12" height="12" patternUnits="userSpaceOnUse">
+                <rect width="12" height="12" fill="#3b3e46" />
+                <rect width="12" height="12" fill="none" stroke="rgba(10,10,14,0.6)" strokeWidth="0.7" />
+                <rect x="0.7" y="0.7" width="10.6" height="1.1" fill="rgba(255,255,255,0.10)" />
               </pattern>
             </defs>
             {/* grass */}
-            <rect x={cam.cx - cam.w / 2} y={cam.cy - camH / 2} width={cam.w} height={camH} fill="url(#f1-grass)" />
+            <rect x={cam.cx - cam.w * 1.5} y={cam.cy - camH} width={cam.w * 3} height={camH * 2} fill="url(#f1-grass)" />
             {/* runoff (gravel) */}
-            <path d={geom.path} fill="none" stroke="#8a7a5c" strokeWidth={ROAD_HALF * 2 + 11} strokeLinejoin="round" opacity={0.9} />
+            <path d={geom.path} fill="none" stroke="#c9b183" strokeWidth={ROAD_HALF * 2 + 11} strokeLinejoin="round" opacity={0.95} />
             {/* trees (clustered, rejection-sampled off every track section) */}
             {(quality === "low" ? trees2d.slice(0, 55) : trees2d).map((tree, i) => {
               if (Math.abs(tree.x - cam.cx) > cam.w * 0.75 || Math.abs(tree.y - cam.cy) > camH * 0.9) return null;
               const r = tree.r;
               return (
                 <g key={`tree${i}`}>
-                  <circle cx={tree.x + r * 0.18} cy={tree.y + r * 0.22} r={r} fill="#000" opacity={0.22} />
-                  <circle cx={tree.x} cy={tree.y} r={r} fill={timeOfDay === "night" ? "#1d3319" : "#2e4a2c"} />
-                  <circle cx={tree.x - r * 0.3} cy={tree.y - r * 0.3} r={r * 0.55} fill={timeOfDay === "night" ? "#24401f" : "#3c5c33"} />
+                  <circle cx={tree.x + r * 0.16} cy={tree.y + r * 0.2} r={r} fill="#000" opacity={0.2} />
+                  <circle cx={tree.x} cy={tree.y} r={r} fill={timeOfDay === "night" ? "#245c2e" : "#2f7a34"} />
+                  <circle cx={tree.x} cy={tree.y} r={r * 0.68} fill={timeOfDay === "night" ? "#2e6e38" : "#3c9440"} />
+                  <circle cx={tree.x} cy={tree.y} r={r * 0.3} fill="rgba(255,255,255,0.20)" />
+                  <circle cx={tree.x - r * 0.1} cy={tree.y - r * 0.12} r={r * 0.16} fill="rgba(255,255,255,0.25)" />
                 </g>
               );
             })}
@@ -3397,11 +3479,11 @@ export function DriveMode({
               const y = pt.y + Math.cos(pt.heading) * off;
               return (
                 <g key={`stand${arc}`} transform={`translate(${x} ${y}) rotate(${(pt.heading * 180) / Math.PI})`}>
-                  <rect x={-34} y={-9} width={68} height={18} fill="#23232c" stroke="#3a3a44" />
+                  <rect x={-34} y={-9} width={68} height={18} fill="#d5cfbf" stroke="#8a8474" />
                   {Array.from({ length: 36 }, (_, i) => (
                     <circle key={i} cx={-31 + (i % 12) * 5.6} cy={-5 + Math.floor(i / 12) * 5} r={1.15} fill={["#e8e4da", "#c8102e", "#3671c6", "#ffd12e"][i % 4]} opacity={0.85} />
                   ))}
-                  <rect x={-36} y={-11} width={72} height={3} fill="#16161d" />
+                  <rect x={-36} y={-11} width={72} height={3} fill="#c8102e" />
                 </g>
               );
             })}
@@ -3426,7 +3508,7 @@ export function DriveMode({
                     <text x={0} y={-3.6} fontSize={4.6} fontWeight={700} fill="#ffd12e" textAnchor="middle">BOX</text>
                   </g>
                   <g transform={`translate(${bx} ${by}) rotate(${(pt.heading * 180) / Math.PI})`}>
-                    <rect x={-62} y={-8} width={124} height={16} fill="#23232c" stroke="#3a3a44" />
+                    <rect x={-62} y={-8} width={124} height={16} fill="#ddd6c6" stroke="#8a8474" />
                     {Array.from({ length: 10 }, (_, i) => (
                       <rect key={i} x={-56 + i * 12} y={-5} width={8} height={10} fill={["#c8102e", "#3671c6", "#f47600", "#27a79c"][i % 4]} opacity={0.9} />
                     ))}
@@ -3730,14 +3812,21 @@ export function DriveMode({
           </div>
           <button
             type="button"
-            className="drive-icon-btn absolute left-2 border font-bold"
-            style={{ top: 176, background: "rgba(14,14,18,0.82)", color: car.offTrack ? "#ffd12e" : "#9b978c", borderColor: car.offTrack ? "#ffd12e" : "var(--border)", fontSize: 10, letterSpacing: "0.06em", display: photoMode ? "none" : undefined }}
+            className={`drive-icon-btn absolute left-2 border font-bold${car.offTrack ? " drive-rst-alert" : ""}`}
+            style={{ top: 176, width: 56, minWidth: 56, background: "rgba(14,14,18,0.82)", color: car.offTrack ? "#ffd12e" : "#f2f0ea", borderColor: car.offTrack ? "#ffd12e" : "var(--border)", fontSize: 11, letterSpacing: "0.06em", display: photoMode ? "none" : undefined }}
             aria-label={`${t.resetCar} (T)`}
             title={`${t.resetCar} (T)`}
             onClick={resetToTrack}
           >
-            RST
+            ⟲ RST
           </button>
+          {/* Stuck/off-track hint: REV + RST are the two controls a
+              phone driver needs exactly then, so name them in place. */}
+          {!photoMode && car.offTrack && speedKmh < 10 && (
+            <div className="pointer-events-none absolute bottom-24 left-1/2 -translate-x-1/2 whitespace-nowrap border px-3 py-1 text-xs font-bold" style={{ background: "rgba(14,14,18,0.85)", color: "#ffd12e", borderColor: "#ffd12e" }} role="status">
+              {lang === "my" ? "REV ဖိထားပြီး နောက်ဆုတ် · ⟲ RST = track ပေါ် ပြန်ထား" : "Hold REV to reverse · ⟲ RST = back on track"}
+            </div>
+          )}
           {!photoMode && portrait && (
             <div className="absolute left-1/2 top-2 -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.82)", color: "#ffd12e", borderColor: "var(--border)" }}>
               ⟳ {t.rotateHint}
@@ -3789,9 +3878,8 @@ export function DriveMode({
             </svg>
           )}
           {!photoMode && mirrorOn && (cockpit || mode === "weekend" || remoteRef?.current) && (
-            <div className="absolute left-1/2 top-2 hidden w-40 -translate-x-1/2 border px-2 py-1 min-[560px]:block" style={{ background: "rgba(8,10,16,0.88)", borderColor: "var(--border)" }} aria-label={t.mirror}>
-              <div className="eyebrow text-center" style={{ fontSize: 10 }}>{t.mirror}</div>
-              <div className="relative h-6 overflow-hidden">
+            <div className="absolute left-1/2 top-2 hidden w-[120px] -translate-x-1/2 border p-1 min-[560px]:block" style={{ background: "transparent", borderColor: "rgba(255,255,255,0.45)", borderRadius: 6 }} aria-label={t.mirror}>
+              <div className="relative h-[29px] overflow-hidden" style={{ borderRadius: 3 }}>
                 <div className="absolute inset-x-0 top-1/2 h-px" style={{ background: "var(--border)" }} />
                 {[
                   ...aiRef.current.map((a) => ({ code: a.code, color: a.color, behind: wk.playerDist - a.dist })),
@@ -3840,7 +3928,7 @@ export function DriveMode({
           {/* driving coach toast (compact, never blocks centre view) */}
           {!photoMode && coachOn && coachMsg && (
             <div
-              className="pointer-events-none absolute bottom-24 left-16 w-max max-w-[34%] border px-3 py-1.5 text-left text-xs font-bold"
+              className="drive-coach pointer-events-none absolute bottom-24 left-16 w-max max-w-[34%] border px-3 py-1.5 text-left text-xs font-bold"
               style={{ background: "rgba(10,14,10,0.88)", color: "#d9f2df", borderColor: "var(--good)" }}
               role="status"
               aria-live="polite"
@@ -3931,12 +4019,12 @@ export function DriveMode({
           {!photoMode && cockpit && feel.helmetView && (
             <div className="pointer-events-none absolute inset-0" aria-hidden="true" data-helmet-view>
               <svg className="h-full w-full" viewBox="0 0 100 62" preserveAspectRatio="none">
-                <path d="M0,0 L100,0 L100,4.5 Q50,9.5 0,4.5 Z" fill="rgba(8,8,12,0.94)" />
-                <path d="M0,0 L9,0 Q5,31 9,62 L0,62 Z" fill="rgba(8,8,12,0.9)" />
-                <path d="M100,0 L91,0 Q95,31 91,62 L100,62 Z" fill="rgba(8,8,12,0.9)" />
-                <path d="M0,62 L0,54 Q22,58 34,62 Z" fill="rgba(8,8,12,0.92)" />
-                <path d="M100,62 L100,54 Q78,58 66,62 Z" fill="rgba(8,8,12,0.92)" />
-                <path d="M9,4.5 Q50,9.5 91,4.5" fill="none" stroke="rgba(190,215,240,0.35)" strokeWidth="0.35" />
+                <path d="M0,0 L100,0 L100,2 Q50,4.2 0,2 Z" fill="rgba(8,8,12,0.88)" />
+                <path d="M0,0 L3.5,0 Q1.8,31 3.5,62 L0,62 Z" fill="rgba(8,8,12,0.85)" />
+                <path d="M100,0 L96.5,0 Q98.2,31 96.5,62 L100,62 Z" fill="rgba(8,8,12,0.85)" />
+                <path d="M0,62 L0,57.5 Q16,59.5 26,62 Z" fill="rgba(8,8,12,0.88)" />
+                <path d="M100,62 L100,57.5 Q84,59.5 74,62 Z" fill="rgba(8,8,12,0.88)" />
+                <path d="M3.5,2 Q50,4.2 96.5,2" fill="none" stroke="rgba(190,215,240,0.35)" strokeWidth="0.3" />
               </svg>
               {rainOn && (
                 <div className="absolute inset-0 overflow-hidden">
@@ -4194,7 +4282,7 @@ export function DriveMode({
               {padButton(t.steerRight, "right", "▶")}
             </div>
             <div className="pointer-events-auto flex gap-2">
-              {padButton(t.reverse, "reverse", "REV")}
+              {padButton(t.reverse, "reverse", "REV", false, true)}
               {padButton(t.brake, "brake", "BRAKE")}
               {padButton(t.throttle, "throttle", "GAS", true)}
             </div>
