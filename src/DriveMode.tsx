@@ -3516,8 +3516,8 @@ export function DriveMode({
             onClick={toggleSound}
             style={{
               flex: "0 0 auto",
-              minHeight: 34,
-              height: 34,
+              minHeight: 44,
+              height: 44,
               padding: "0 12px",
               borderRadius: 7,
               border: `2px solid ${soundOn && audioReady ? "#2fbf71" : soundOn ? "#ffd12e" : "#e10600"}`,
@@ -3922,7 +3922,7 @@ export function DriveMode({
           {/* small stacked icon buttons: fullscreen / pause / mirror / camera.
               CAM lives here (not in .drive-extra) so the 5 cameras stay
               reachable in phone fullscreen, where .drive-extra is hidden. */}
-          <div className="absolute left-2 top-2 flex flex-col gap-1.5" style={{ display: photoMode ? "none" : undefined }}>
+          <div className="absolute left-2 top-2 z-10 flex flex-col gap-1.5" style={{ display: photoMode ? "none" : undefined }}>
             <button
               type="button"
               className="drive-icon-btn border font-bold"
@@ -3967,8 +3967,8 @@ export function DriveMode({
           </div>
           <button
             type="button"
-            className={`drive-icon-btn absolute left-2 border font-bold${car.offTrack ? " drive-rst-alert" : ""}`}
-            style={{ top: 176, width: 56, minWidth: 56, background: "rgba(14,14,18,0.82)", color: car.offTrack ? "#ffd12e" : "#f2f0ea", borderColor: car.offTrack ? "#ffd12e" : "var(--border)", fontSize: 11, letterSpacing: "0.06em", display: photoMode ? "none" : undefined }}
+            className={`drive-icon-btn absolute left-2 z-10 border font-bold${car.offTrack ? " drive-rst-alert" : ""}`}
+            style={{ top: 206, width: 56, minWidth: 56, background: "rgba(14,14,18,0.82)", color: car.offTrack ? "#ffd12e" : "#f2f0ea", borderColor: car.offTrack ? "#ffd12e" : "var(--border)", fontSize: 11, letterSpacing: "0.06em", display: photoMode ? "none" : undefined }}
             aria-label={`${t.resetCar} (T)`}
             title={`${t.resetCar} (T)`}
             onClick={resetToTrack}
@@ -4329,7 +4329,7 @@ export function DriveMode({
             <div className="absolute inset-0 z-20 flex flex-col" style={{ background: "linear-gradient(180deg,#141c2c 0%,#23232c 58%,#2c2c35 58.2%,#1c1c22 100%)" }} role="dialog" aria-label={t.gridWalk}>
               <div className="flex flex-wrap items-center gap-3 px-3 py-2">
                 <span className="serif text-xl font-bold" style={{ color: "#f2f0ea" }}>{t.gridWalk}</span>
-                <span className="text-sm" style={{ color: "#9b978c" }}>{t.gridWalkNote}</span>
+                <span className="hidden text-sm min-[560px]:inline" style={{ color: "#9b978c" }}>{t.gridWalkNote}</span>
                 <button type="button" className="driver-toggle ml-auto font-bold" style={{ minHeight: 44 }} onClick={() => setGridWalk(false)}>{t.gridWalkClose} ✕</button>
               </div>
               <div className="grid-walk-scroll flex flex-1 items-end gap-1 overflow-x-auto px-4 pb-3" style={{ scrollSnapType: "x proximity" }}>
@@ -4343,7 +4343,7 @@ export function DriveMode({
                       aria-pressed={sel}
                       onClick={() => setGridSel(sel ? null : code)}
                       className="flex flex-none flex-col items-center"
-                      style={{ width: 196, scrollSnapAlign: "center", background: sel ? "rgba(255,209,46,0.14)" : "transparent", border: sel ? "2px solid #ffd12e" : "2px solid transparent", padding: 6 }}>
+                      style={{ width: "min(196px, 46vw)", scrollSnapAlign: "center", background: sel ? "rgba(255,209,46,0.14)" : "transparent", border: sel ? "2px solid #ffd12e" : "2px solid transparent", padding: 6 }}>
                       <span className="tnum font-bold" style={{ color: "#ffd12e" }}>P{i + 1}</span>
                       <span className="flex items-end">
                         <span style={{ width: 44, height: 56, display: "block" }}>

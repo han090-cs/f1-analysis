@@ -299,7 +299,9 @@ input[type="range"].scrub::-moz-range-thumb {
   .drive-immersive-on .drive-canvas { min-height: 0 !important; }
 }
 @media (orientation: portrait) and (pointer: coarse) {
-  .drive-pad { width: min(23vw, 88px); height: min(23vw, 88px); }
+  /* Audit B: 5 pads at 23vw overflowed a 412px phone, GAS off-screen. */
+  .drive-pad { width: min(16.5vw, 72px); height: min(16.5vw, 72px); min-width: 52px; min-height: 52px; }
+  .drive-pad-small { width: min(13vw, 56px); min-width: 48px; }
 }
 /* Pit crew figures (DOM overlay, works over 2D and 3D) */
 .pit-crew-member {
@@ -336,10 +338,10 @@ select.u-select { max-width: 100%; }
    Ko Han's real-phone screenshot: HUD wrapped to 3 huge rows in
    landscape, minimap overlapped BRAKE, Exit/Pause buttons huge). */
 .drive-icon-btn {
-  width: 40px;
-  height: 40px;
-  min-height: 40px;
-  min-width: 40px;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  min-width: 44px;
   padding: 0;
   display: flex;
   align-items: center;
