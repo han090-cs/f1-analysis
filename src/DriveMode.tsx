@@ -787,7 +787,7 @@ export function DriveMode({
   useEffect(() => {
     if (forceOutlineId) setOutlineId(forceOutlineId);
   }, [forceOutlineId]);
-  const [view3d, setView3d] = useState(false);
+  const [view3d, setView3d] = useState(true); // 3D chase is the Drive default (2D toggle remains); phone auto-quality keeps it smooth
   const onLapRef = useRef(onLapComplete);
   onLapRef.current = onLapComplete;
   const lapClockRef = useRef<number | null>(null);
@@ -1535,7 +1535,7 @@ export function DriveMode({
         const steerTarget = Math.sign(steerRaw) * Math.pow(Math.abs(steerRaw), 1.28)
           * feelNow.steerSensitivity * speedLock;
         const centring = Math.abs(steerTarget) < Math.abs(car.steer) || Math.sign(steerTarget) !== Math.sign(car.steer);
-        const steerRate = centring ? 13 : 7.5 + feelNow.steerSensitivity * 3.5;
+        const steerRate = centring ? 15 : 9 + feelNow.steerSensitivity * 3.5;
         car.steer += (steerTarget - car.steer) * (1 - Math.exp(-dt * steerRate));
         const wingGrip = 0.9 + su.wing * 0.028; // setup: wing angle
         const pressureGrip = 1.06 - Math.abs(su.pressure - 22) * 0.018; // setup: tyre pressure
@@ -2349,7 +2349,10 @@ export function DriveMode({
       // HUD/React re-render at ~30 Hz (3D canvas reads refs itself
       // every frame) — halves main-thread churn on phones.
       hudAcc += frameDt;
-      if (hudAcc >= 1 / 30) { hudAcc = 0; setFrame((f) => f + 1); }
+      // 20 Hz HUD on touch phones (whole-panel React re-render is the
+      // main-thread cost), 30 Hz elsewhere. Canvas reads refs itself.
+      const hudHz = window.matchMedia?.("(pointer: coarse)").matches ? 20 : 30;
+      if (hudAcc >= 1 / hudHz) { hudAcc = 0; setFrame((f) => f + 1); }
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);

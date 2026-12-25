@@ -2065,14 +2065,24 @@ export function Drive3D(props: Props) {
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const quality0 = stateRef.current.quality ?? "auto";
-    // Auto starts at 1.75x (phone perf/AA balance) and steps by 0.25;
-    // high may reach 2x, medium is capped at 1.35x.
-    let pixelRatioCap = quality0 === "low" ? 1 : quality0 === "medium" ? 1.35 : quality0 === "high" ? 2 : 1.75;
+    const qualityRaw = stateRef.current.quality ?? "auto";
+    // Phone detection (Xiaomi 14 verdict 2026-12-25: driving + map not
+    // good on real phone): coarse pointer + small short side. Auto on
+    // phone uses MEDIUM scene density/shadows and starts at 1.25x
+    // pixel ratio — starting at 1.75x on a ~2.7 DPR phone GPU caused
+    // fill-rate stutter before the old 2s/38fps scaler reacted.
+    const isPhone = window.matchMedia?.("(pointer: coarse)").matches === true
+      && Math.min(window.screen.width, window.screen.height) <= 820;
+    const quality0 = qualityRaw === "auto" && isPhone ? "medium" : qualityRaw;
+    let pixelRatioCap = quality0 === "low" ? 1 : quality0 === "medium" ? 1.25 : quality0 === "high" ? 2 : 1.6;
+    const pixelRatioCeil = isPhone ? 1.5 : 1.85;
     const renderer = new THREE.WebGLRenderer({ antialias: quality0 !== "low", powerPreference: "high-performance" });
     renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
     renderer.shadowMap.enabled = quality0 !== "low";
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = quality0 === "medium" ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    // Slightly brighter on phone screens (outdoor/glare readability of
+    // kerb/runoff edges) without washing desktop out.
+    renderer.toneMappingExposure = isPhone ? 1.12 : 1.0;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(renderer.domElement);
@@ -2096,10 +2106,11 @@ export function Drive3D(props: Props) {
     sun.shadow.radius = 2.5;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.045;
-    sun.shadow.camera.left = -105;
-    sun.shadow.camera.right = 105;
-    sun.shadow.camera.top = 105;
-    sun.shadow.camera.bottom = -105;
+    const shadowSpan = quality0 === "medium" ? 78 : 105;
+    sun.shadow.camera.left = -shadowSpan;
+    sun.shadow.camera.right = shadowSpan;
+    sun.shadow.camera.top = shadowSpan;
+    sun.shadow.camera.bottom = -shadowSpan;
     sun.shadow.camera.far = 420;
     scene.add(sun);
     scene.add(sun.target);
@@ -2525,7 +2536,7 @@ export function Drive3D(props: Props) {
       }
       return Math.sqrt(best);
     };
-    const groundSeg = quality0 === "low" ? 72 : 128;
+    const groundSeg = quality0 === "low" ? 72 : quality0 === "medium" ? 96 : 128;
     const groundGeo = new THREE.PlaneGeometry(span * 2.6, span * 2.6, groundSeg, groundSeg);
     groundGeo.rotateX(-Math.PI / 2);
     {
@@ -2698,7 +2709,7 @@ export function Drive3D(props: Props) {
       new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.6, depthWrite: false, fog: false }),
       new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.42, depthWrite: false, fog: false }),
     ];
-    const cloudCount = quality0 === "low" ? 28 : 56;
+    const cloudCount = quality0 === "low" ? 28 : quality0 === "medium" ? 36 : 56;
     for (let i = 0; i < cloudCount; i++) {
       const near = i % 3 === 0;
       const cloud = new THREE.Sprite(cloudMats[near ? 1 : 0]);
@@ -4155,7 +4166,7 @@ export function Drive3D(props: Props) {
     // Fallback until the GLB trees land: each tree is a trunk plus two
     // stacked, offset canopy blobs (cone for pines, sphere for broad-
     // leaf) so the silhouette is irregular, not a single party hat.
-    const treeCount = Math.round((quality0 === "low" ? 150 : 400) * theme.treeDensity);
+    const treeCount = Math.round((quality0 === "low" ? 150 : quality0 === "medium" ? 240 : 400) * theme.treeDensity);
     const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.2, 0.34, 2.8, 6), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 }), treeCount);
     const canopy = new THREE.InstancedMesh(new THREE.ConeGeometry(2.3, 7.5, 8), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1 }), treeCount);
     const canopyTop = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.85, 1), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, flatShading: true }), treeCount);
@@ -4532,7 +4543,7 @@ export function Drive3D(props: Props) {
       });
       tuftTex.repeat.set(1, 1);
       {
-        const tuftCount = Math.round((quality0 === "low" ? 500 : 950) * theme.tuftMul);
+        const tuftCount = Math.round((quality0 === "low" ? 500 : quality0 === "medium" ? 550 : 950) * theme.tuftMul);
         const tuftGeo = new THREE.PlaneGeometry(1.15, 0.62);
         tuftGeo.translate(0, 0.31, 0);
         const tuftMat = new THREE.MeshStandardMaterial({
@@ -4613,7 +4624,7 @@ export function Drive3D(props: Props) {
     }
 
     // Rain streaks + spray/smoke particle pool + skid marks
-    const rainCount = quality0 === "low" ? 350 : 1100;
+    const rainCount = quality0 === "low" ? 350 : quality0 === "medium" ? 650 : 1100;
     const rainPos = new Float32Array(rainCount * 3);
     for (let i = 0; i < rainCount; i++) {
       rainPos[i * 3] = (rand() - 0.5) * 100;
@@ -5009,6 +5020,11 @@ export function Drive3D(props: Props) {
     let fpsAccum = 0;
     let fpsFrames = 0;
     let fpsTimer = 0;
+    let goodWindows = 0;
+    const desiredVec = new THREE.Vector3();
+    const desiredLookVec = new THREE.Vector3();
+    const carVec = new THREE.Vector3();
+    const seenAi = new Set<string>();
     const render = (now: number) => {
       raf = requestAnimationFrame(render);
       const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
@@ -5044,20 +5060,35 @@ export function Drive3D(props: Props) {
         fpsAccum += dt;
         fpsFrames += 1;
         fpsTimer += dt;
-        if (fpsTimer > 2 && fpsFrames > 20) {
+        if (fpsTimer > 1 && fpsFrames > 12) {
           const fps = fpsFrames / fpsAccum;
-          if (fps < 38 && pixelRatioCap > 1) {
-            pixelRatioCap = Math.max(1, pixelRatioCap - 0.25);
+          if (fps < 50 && pixelRatioCap > 0.85) {
+            // React within ~1s, in small steps, down to 0.85x — a
+            // stable 50-60fps at lower res beats judder at 1.75x.
+            goodWindows = 0;
+            pixelRatioCap = Math.max(0.85, pixelRatioCap - 0.15);
             renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
             resize();
-            if (pixelRatioCap <= 1.25) {
+            if (pixelRatioCap <= 1.0 && renderer.shadowMap.enabled) {
               renderer.shadowMap.enabled = false;
               sun.castShadow = false;
+              scene.traverse((o) => {
+                const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+                if (Array.isArray(m)) m.forEach((x) => { x.needsUpdate = true; });
+                else if (m) m.needsUpdate = true;
+              });
             }
-          } else if (fps > 57 && pixelRatioCap < 2) {
-            pixelRatioCap = Math.min(2, pixelRatioCap + 0.25);
-            renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
-            resize();
+          } else if (fps > 58 && pixelRatioCap < pixelRatioCeil) {
+            // Only climb after 2 consecutive good windows (no yo-yo).
+            goodWindows += 1;
+            if (goodWindows >= 2) {
+              goodWindows = 0;
+              pixelRatioCap = Math.min(pixelRatioCeil, pixelRatioCap + 0.1);
+              renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
+              resize();
+            }
+          } else {
+            goodWindows = 0;
           }
           fpsAccum = 0; fpsFrames = 0; fpsTimer = 0;
         }
@@ -5150,7 +5181,7 @@ export function Drive3D(props: Props) {
         const latOff = tvCam ? 0 : -steerNow * Math.min(1.3, speed * 0.018);
         // Velocity feed-forward cancels chase lag (at 58 m/s a plain
         // lerp trails ~13 m extra and the car shrinks in frame).
-        const desired = new THREE.Vector3(
+        const desired = desiredVec.set(
           car.x + car.vx * 0.06 - fx * back - fy * latOff, carY + up,
           car.y + car.vy * 0.06 - fy * back + fx * latOff);
         // Never clip through walls/structures on hairpins: pull the
@@ -5172,8 +5203,8 @@ export function Drive3D(props: Props) {
         const lookLat = tvCam ? 0 : steerNow * Math.min(4, speed * 0.05);
         const lookX = car.x + fx * lookAhead - fy * lookLat;
         const lookZ = car.y + fy * lookAhead + fx * lookLat;
-        const desiredLook = new THREE.Vector3(lookX, elevAtXY(lookX, lookZ) + 0.85, lookZ);
-        if (camPos.distanceTo(desired) > 18 || camPos.distanceTo(new THREE.Vector3(car.x, carY, car.y)) < 4.2) {
+        const desiredLook = desiredLookVec.set(lookX, elevAtXY(lookX, lookZ) + 0.85, lookZ);
+        if (camPos.distanceTo(desired) > 18 || camPos.distanceTo(carVec.set(car.x, carY, car.y)) < 4.2) {
           // First frame / reset / teleport / mode switch: snap instead
           // of a long swoop through the car or trackside structures.
           camPos.copy(desired);
@@ -5294,10 +5325,12 @@ export function Drive3D(props: Props) {
       if (puffDirty) puffGeo.attributes.position.needsUpdate = true;
       // AI cars (up to 19 in Race Weekend) + physical safety car
       // through the same car path with its special livery/flag.
+      const scNow = st.safetyCarRef?.current;
       const aiList = st.showAi
-        ? [...aiRef.current, ...(st.safetyCarRef?.current ? [st.safetyCarRef.current] : [])]
+        ? (scNow ? [...aiRef.current, scNow] : aiRef.current)
         : [];
-      const seen = new Set<string>();
+      const seen = seenAi;
+      seen.clear();
       for (const ai of aiList) {
         seen.add(ai.code);
         let rig = aiCars.get(ai.code);
