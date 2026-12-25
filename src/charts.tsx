@@ -124,7 +124,14 @@ export function LineChart({
     yLo -= reversedY ? 0 : pad;
     yHi += pad;
     if (reversedY) yLo = Math.max(0.5, yLo - 0.5);
-    const m = { l: 54, r: 58, t: 14, b: 30 };
+    // Size the left margin to the longest y label: fixed 54px clipped
+    // lap-time labels ("1:31.500" rendered as ":31.500").
+    const labelChars = Math.max(
+      yFormat(yLo).length,
+      yFormat(yHi).length,
+      yFormat((yLo + yHi) / 2).length,
+    );
+    const m = { l: Math.min(96, Math.max(54, labelChars * 7 + 16)), r: 58, t: 14, b: 30 };
     const iw = Math.max(80, width - m.l - m.r);
     const ih = height - m.t - m.b;
     const sx = (x: number) => m.l + (xMax === xMin ? iw / 2 : ((x - xMin) / (xMax - xMin)) * iw);
@@ -133,7 +140,7 @@ export function LineChart({
         ? m.t + ((y - yLo) / (yHi - yLo)) * ih
         : m.t + ih - ((y - yLo) / (yHi - yLo)) * ih;
     return { xMin, xMax, yLo, yHi, m, iw, ih, sx, sy };
-  }, [series, width, height, reversedY, yMin]);
+  }, [series, width, height, reversedY, yMin, yFormat]);
 
   if (!geom) return null;
   const { xMin, xMax, yLo, yHi, m, sx, sy } = geom;

@@ -336,7 +336,7 @@ select.u-select { max-width: 100%; }
 }
 @media (orientation: landscape) and (max-height: 500px), (max-width: 560px) {
   .drive-hud {
-    gap: 1px 13px !important;
+    gap: 1px 10px !important;
     padding: 3px 6px !important;
     margin-top: 0 !important;
     font-size: 13px;
@@ -353,7 +353,41 @@ select.u-select { max-width: 100%; }
   .drive-hud .eyebrow { font-size: 10px; letter-spacing: 0.08em; }
   .drive-hud .hud-shift { gap: 3px !important; }
   .drive-hud .hud-shift > span { width: 6px !important; height: 6px !important; }
+  /* Right-hand HUD items were clipped at 915px (audit defect 7): let
+     items shrink, ellipsize the long "cross the line" lap text, and
+     never shrink the track-status item off the strip. */
+  .drive-hud > span { flex: 0 1 auto; min-width: 0; }
+  .drive-hud .hud-lap { overflow: hidden; text-overflow: ellipsis; }
+  .drive-hud .hud-status { flex: 0 0 auto; }
+  .drive-hud .hud-shift { flex: 0 1 auto; overflow: hidden; }
   .drive-minimap { width: min(84px, 20vw); max-height: 32%; }
+}
+
+/* Live timing tower (Race Weekend). Default: single column under the
+   icon stack, scrollable, never reaching the touch pads. Phone
+   landscape: compact two columns (P1-10 | P11-20) beside the icon
+   stack so all 20 show without covering the steering pads
+   (audit defect 3). */
+.drive-timing-tower {
+  left: 8px;
+  top: 186px;
+  max-height: calc(100% - 186px - 84px);
+  overflow-y: auto;
+  touch-action: pan-y;
+  line-height: 1.45;
+}
+@media (orientation: landscape) and (max-height: 500px) and (min-width: 480px) {
+  .drive-timing-tower {
+    left: 56px;
+    top: 8px;
+    display: grid !important;
+    grid-template-rows: repeat(10, auto);
+    grid-auto-flow: column;
+    column-gap: 14px;
+    font-size: 11px;
+    line-height: 1.35;
+    max-height: calc(100% - 84px);
+  }
 }
 @media (orientation: portrait) and (max-width: 560px) {
   .drive-hud { gap: 1px 10px !important; }

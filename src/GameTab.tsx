@@ -35,7 +35,7 @@ const G = {
     notFound: "Room not found. Check the code.",
     leaderboard: "Leaderboard — best laps per circuit",
     leaderboardNote:
-      "Submitted drive-mode laps (arcade physics on the real outline). Your completed laps below are submitted automatically under your driver name; only your best lap of the session per circuit is sent.",
+      "Submitted drive-mode laps (arcade physics on the real outline). Your completed laps below are submitted automatically under your driver name; only your best lap of the session per circuit is sent. Standalone: this leaderboard lives on this device only — laps from other devices do not appear here.",
     noLaps: "No laps submitted for this circuit yet — be the first.",
     driver: "Driver",
     lap: "Lap",
@@ -74,7 +74,7 @@ const G = {
     roomCode: "Room code",
     room: "Room",
     host: "Host",
-    shareCode: "ဒီ code ကို သူငယ်ချင်းတွေဆီ ပို့ပါ — အပေါ်မှာ code ထည့်ပြီး ဝင်ရမည်။",
+    shareCode: "Room ကို ဒီ device မှာပဲ သိမ်းထားသည်။ (Standalone: code က အခြား device များဆီ sync မဖြစ်ပါ။)",
     roomLaps: "Room lap များ",
     noRoomLaps: "Lap မရှိသေးပါ။ အောက်မှာ မောင်းပါ — ပထမ ပြီးတဲ့ lap က အလိုအလျောက် တင်ပေးမည်။",
     raceGhost: "ဒီ ghost ကို ပြိုင်ရန်",
@@ -83,7 +83,7 @@ const G = {
     notFound: "Room မတွေ့ပါ။ Code ပြန်စစ်ပါ။",
     leaderboard: "Leaderboard — circuit အလိုက် best lap",
     leaderboardNote:
-      "တင်ထားသော drive-mode lap များ (circuit outline အစစ်ပေါ် arcade physics)။ အောက်မှာ ပြီးတဲ့ lap များက ကိုယ့် driver နာမည်ဖြင့် အလိုအလျောက် တင်ပေးသည် — session အတွင်း circuit တစ်ခုချင်းရဲ့ best lap သာ ပို့သည်။",
+      "တင်ထားသော drive-mode lap များ (circuit outline အစစ်ပေါ် arcade physics)။ အောက်မှာ ပြီးတဲ့ lap များက ကိုယ့် driver နာမည်ဖြင့် အလိုအလျောက် တင်ပေးသည် — session အတွင်း circuit တစ်ခုချင်းရဲ့ best lap သာ ပို့သည်။ Standalone: ဒီ leaderboard က ဒီ device မှာပဲ ရှိသည် — အခြား device က lap များ ဒီမှာ မပေါ်ပါ။",
     noLaps: "ဒီ circuit အတွက် lap မတင်ရသေးပါ — ပထမဆုံး ဖြစ်လိုက်ပါ။",
     driver: "Driver",
     lap: "Lap",
@@ -312,7 +312,7 @@ function SaveCodePanel({ lang }: { lang: Lang }) {
   );
 }
 
-export function GameTab({ race, lang }: { race: RaceData; lang: Lang }) {
+export function GameTab({ race, lang }: { race?: RaceData | null; lang: Lang }) {
   const t = G[lang];
   const queryClient = useQueryClient();
   const [name, setNameState] = useState(() => {

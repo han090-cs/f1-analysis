@@ -186,13 +186,17 @@ function buildCar(body: string, stripe: string, wing: string, ghost = false): Ca
   const paint = (color: string, rough = 0.34) =>
     new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(color), roughness: rough, metalness: 0.18,
-      clearcoat: ghost ? 0 : 1, clearcoatRoughness: 0.12, envMapIntensity: 1.15,
-      transparent: ghost, opacity: ghost ? 0.35 : 1, depthWrite: !ghost,
+      clearcoat: ghost ? 0 : 1, clearcoatRoughness: 0.12,
+      // Ghost: low env reflection so overlapping translucent panels
+      // (depthWrite off) do not accumulate into a washed-white blob.
+      envMapIntensity: ghost ? 0.35 : 1.15,
+      transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost,
     });
   const flat = (color: string, rough = 0.6) =>
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(color), roughness: rough, metalness: 0.12,
-      transparent: ghost, opacity: ghost ? 0.35 : 1, depthWrite: !ghost,
+      envMapIntensity: ghost ? 0.35 : 1,
+      transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost,
     });
   const bodyMat = paint(body);
   const stripeMat = paint(stripe, 0.4);
@@ -371,9 +375,13 @@ function buildCar(body: string, stripe: string, wing: string, ghost = false): Ca
   // Rear wing: beam wing, main plane, DRS flap, endplates, pylon.
   const beam = box(0.3, 0.035, 1.0, -2.62, 0.58, 0, carbonGloss);
   beam.rotation.z = 0.3;
-  const rwMain = box(0.42, 0.04, 1.08, -2.66, 0.94, 0, bodyMat);
+  // Main plane + DRS flap in the design's wing colour (default
+  // near-black), not body/stripe: the off-white stripe flap read as a
+  // big grey slab from the desktop chase camera. Endplates below keep
+  // the body colour for livery.
+  const rwMain = box(0.42, 0.04, 1.08, -2.66, 0.94, 0, wingMat);
   rwMain.rotation.z = 0.34;
-  const drsFlap = box(0.36, 0.035, 1.08, -2.82, 1.06, 0, stripeMat);
+  const drsFlap = box(0.36, 0.035, 1.08, -2.82, 1.06, 0, wingMat);
   drsFlap.rotation.z = 0.42;
   tube([-2.45, 0.66, 0], [-2.66, 0.94, 0], 0.045, carbon);
   box(0.2, 0.12, 0.14, -2.72, 1.0, 0, carbon); // DRS actuator pod
@@ -389,13 +397,14 @@ function buildCar(body: string, stripe: string, wing: string, ghost = false): Ca
     louvre.rotation.z = 0.25;
   }
   // Rain light.
-  const rainLightMat = new THREE.MeshStandardMaterial({ color: "#550000", emissive: new THREE.Color("#ff0000"), emissiveIntensity: 0 });
+  const rainLightMat = new THREE.MeshStandardMaterial({ color: "#550000", emissive: new THREE.Color("#ff0000"), emissiveIntensity: 0, transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost });
   box(0.06, 0.24, 0.13, -2.9, 0.52, 0, rainLightMat);
   // Wheels: lathe-profile slicks, rim covers with spokes, compound ring.
   const tyreMat = flat("#1d1d22", 0.62);
   const rimMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color("#8f96a3"), roughness: 0.32, metalness: 0.8,
-    transparent: ghost, opacity: ghost ? 0.35 : 1, depthWrite: !ghost,
+    envMapIntensity: ghost ? 0.35 : 1,
+    transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost,
   });
   const frontWheels: THREE.Group[] = [];
   const extraSpin: THREE.Group[] = [];
@@ -440,12 +449,12 @@ function buildCar(body: string, stripe: string, wing: string, ghost = false): Ca
     hub.rotation.x = Math.PI / 2;
     hub.position.z = sideSign * (hw + 0.02);
     spin.add(hub);
-    const ringMat = new THREE.MeshStandardMaterial({ color: "#ffd12e", roughness: 0.55, transparent: ghost, opacity: ghost ? 0.35 : 1 });
+    const ringMat = new THREE.MeshStandardMaterial({ color: "#ffd12e", roughness: 0.55, transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost });
     const ring = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.8, 0.018, 8, 40), ringMat);
     ring.position.z = sideSign * (hw + 0.002);
     spin.add(ring);
     compoundRings.push(ringMat);
-    const glowMat = new THREE.MeshStandardMaterial({ color: "#1a0500", emissive: new THREE.Color("#ff4400"), emissiveIntensity: 0 });
+    const glowMat = new THREE.MeshStandardMaterial({ color: "#1a0500", emissive: new THREE.Color("#ff4400"), emissiveIntensity: 0, transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost });
     const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.05, 16), glowMat);
     glow.rotation.x = Math.PI / 2;
     glow.position.z = sideSign * (hw - 0.05);
@@ -1209,20 +1218,41 @@ export function Drive3D(props: Props) {
       gantry.add(diag);
     }
     // Banner panel + five start lights facing the grid (-x).
-    const bannerTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#101014"; ctx.fillRect(0, 0, s, s);
-      ctx.fillStyle = "#e10600"; ctx.fillRect(0, s * 0.72, s, s * 0.28);
+    // Wide canvas matching the 16 x 1.5 m panel (the old square canvas
+    // clipped the text), drawn on explicit planes rather than a box:
+    // a plane rotated -90 deg about Y has its normal toward the grid
+    // (-x) and texture-u running toward +z, which is the approaching
+    // chase camera's right — text reads left-to-right, not mirrored.
+    // The +90 deg plane does the same for the downstream side.
+    const bannerCanvas = document.createElement("canvas");
+    bannerCanvas.width = 1024;
+    bannerCanvas.height = 96;
+    {
+      const ctx = bannerCanvas.getContext("2d") as CanvasRenderingContext2D;
+      ctx.fillStyle = "#101014"; ctx.fillRect(0, 0, 1024, 96);
+      ctx.fillStyle = "#e10600"; ctx.fillRect(0, 72, 1024, 24);
       ctx.fillStyle = "#f2f0ea";
-      ctx.font = "bold 92px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillText("F1 ANALYSIS", s / 2, s * 0.38);
-    });
-    bannerTex.repeat.set(1, 1);
-    const banner = new THREE.Mesh(
+      ctx.font = "bold 52px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText("F1 ANALYSIS", 512, 38);
+    }
+    const bannerTex = new THREE.CanvasTexture(bannerCanvas);
+    bannerTex.colorSpace = THREE.SRGBColorSpace;
+    bannerTex.anisotropy = 8;
+    const bannerBacking = new THREE.Mesh(
       new THREE.BoxGeometry(0.18, 1.5, 16),
-      new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.55 }),
+      new THREE.MeshStandardMaterial({ color: "#101014", roughness: 0.55 }),
     );
-    banner.position.set(0.32, 7.85, 0);
-    gantry.add(banner);
+    bannerBacking.position.set(0.32, 7.85, 0);
+    gantry.add(bannerBacking);
+    const bannerMat = new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.55 });
+    const bannerFront = new THREE.Mesh(new THREE.PlaneGeometry(16, 1.5), bannerMat);
+    bannerFront.rotation.y = -Math.PI / 2;
+    bannerFront.position.set(0.32 - 0.095, 7.85, 0);
+    gantry.add(bannerFront);
+    const bannerBack = new THREE.Mesh(new THREE.PlaneGeometry(16, 1.5), bannerMat);
+    bannerBack.rotation.y = Math.PI / 2;
+    bannerBack.position.set(0.32 + 0.095, 7.85, 0);
+    gantry.add(bannerBack);
     const lightBox = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.85, 3.4), new THREE.MeshStandardMaterial({ color: "#0c0c10", roughness: 0.6 }));
     lightBox.position.set(-0.45, 6.55, 0);
     gantry.add(lightBox);
@@ -1527,7 +1557,10 @@ export function Drive3D(props: Props) {
     crew.visible = false;
     scene.add(crew);
     const mirrorCam = new THREE.PerspectiveCamera(50, 3.8, 0.3, 900);
-    const ghost = buildCar("#f2f0ea", "#9b978c", "#55555f", true);
+    // Saturated blue ghost, not off-white: at Monaco the white walls
+    // washed a #f2f0ea translucent car out entirely where it overlapped
+    // the player / itself.
+    const ghost = buildCar("#2e7fd9", "#bfe0ff", "#1d4e79", true);
     ghost.group.visible = false;
     scene.add(ghost.group);
     const aiCars = new Map<string, CarRig>();

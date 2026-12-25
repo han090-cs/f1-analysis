@@ -279,8 +279,13 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
     () =>
       race.results
         .map((r) => ({ result: r, s: series.get(r.driver.driverId) }))
+        // Keep 0-lap retirements (no lap timing at all): driverStateAt
+        // already reports them as OUT, so the tower lists the full
+        // field (22/22) instead of silently dropping them. A driver
+        // with laps in the results but no timing is a data gap, not a
+        // retirement, and stays hidden.
         .filter((d): d is { result: (typeof race.results)[number]; s: DriverSeries } =>
-          Boolean(d.s && d.s.cumulative.length > 0),
+          Boolean(d.s && (d.s.cumulative.length > 0 || d.result.laps === 0)),
         ),
     [race, series],
   );
@@ -442,18 +447,31 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
     const sfBar = 1 / meanInv;
     const sfNow = speedFactorAt(geom, followed.arc);
     const sfAhead = speedFactorAt(geom, followed.arc + 0.012);
-    let speedKmh = avgSpeed * (sfNow / sfBar) * 3.6;
+    // Raw sfNow/sfBar peaks near 1.9 on straights, which put the estimate
+    // at 408 km/h at Yas Marina (real top speed that lap: 321). Compress
+    // the ratio and cap at a plausible F1 maximum instead.
+    const avgKmh = avgSpeed * 3.6;
+    let speedKmh = Math.min(
+      345,
+      avgKmh * 1.65,
+      avgKmh * Math.pow(sfNow / sfBar, 0.62),
+    );
     // Throttle estimate: rising speed factor ahead = accelerating out of a
     // corner; falling = braking / lift-off.
     let throttle = Math.min(
       1,
       Math.max(0, 0.58 + (sfAhead - sfNow) * 16 + (sfNow - 0.78) * 0.55),
     );
-    if (followed.state === "pit") {
-      speedKmh = Math.min(speedKmh, 80); // pit-lane limiter (estimate)
+    if (followed.state === "pit" && (followed.arc < 0.05 || followed.arc > 0.95)) {
+      // Pit-lane limiter only near the pit entry/exit (arc ~0 = S/F);
+      // capping the whole in/out lap at 80 km/h was wrong.
+      speedKmh = Math.min(speedKmh, 80);
       throttle = 0.22;
     }
-    if (followed.state === "out" || followed.state === "finished") throttle = 0;
+    if (followed.state === "out" || followed.state === "finished") {
+      // Stopped / race over: do not keep showing a flying-lap estimate.
+      return { speedKmh: 0, gear: 0, rpm: 0, throttle: 0 };
+    }
     const { gear, rpm } = gearAndRpm(speedKmh);
     return { speedKmh, gear, rpm, throttle };
   })();
@@ -473,24 +491,25 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
     return <p className="py-8 text-[var(--dim)]">{t.noTrackData}</p>;
   }
 
+  // Gap = when this driver reaches the reference car's current progress
+  // minus when the reference car reached it. Subtracting raceTime (the
+  // old formula) went negative once cars had finished — e.g. "+-84.2" at
+  // the end of Abu Dhabi 2026 — and made every interval equal the gap.
+  const gapTo = (st: DriverState, ref: DriverState): string => {
+    const progressDiff = ref.progress - st.progress;
+    if (progressDiff >= 1) return `+${Math.floor(progressDiff)} LAP`;
+    const tSt = timeAtProgress(geom, st.series, ref.progress);
+    const tRef = timeAtProgress(geom, ref.series, ref.progress);
+    if (tSt === null || tRef === null) return "—";
+    return `+${Math.max(0, tSt - tRef).toFixed(1)}`;
+  };
   const gapText = (st: DriverState, ahead: DriverState | undefined): { gap: string; interval: string } => {
     if (!leader || st === leader) return { gap: "—", interval: "—" };
-    const lapsDown = Math.floor(leader.progress) - Math.floor(st.progress);
-    const tLeaderProg = timeAtProgress(geom, st.series, leader.progress);
-    const gap =
-      st.state === "out"
-        ? t.out
-        : lapsDown >= 1 && tLeaderProg === null
-          ? `+${lapsDown} LAP`
-          : tLeaderProg !== null
-            ? `+${(tLeaderProg - raceTime).toFixed(1)}`
-            : "—";
-    let interval = "—";
-    if (ahead && st.state !== "out") {
-      const tAhead = timeAtProgress(geom, st.series, ahead.progress);
-      interval = tAhead !== null ? `+${(tAhead - raceTime).toFixed(1)}` : "—";
-    }
-    return { gap, interval };
+    if (st.state === "out") return { gap: "—", interval: "—" }; // badge shows OUT
+    return {
+      gap: gapTo(st, leader),
+      interval: ahead && ahead.state !== "out" ? gapTo(st, ahead) : "—",
+    };
   };
 
   return (
@@ -607,6 +626,9 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
               );
             })}
             {states.map((st) => {
+              // 0-lap retirement: tower OUT row only, no dot parked on
+              // the start/finish line.
+              if (st.state === "out" && st.progress === 0) return null;
               const [x, y] = pointAt(geom, st.arc);
               const color = teamColor(st.series.ref.constructorId);
               const selected = st.series.ref.driverId === selectedId;

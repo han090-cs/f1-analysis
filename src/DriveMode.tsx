@@ -628,7 +628,7 @@ export function DriveMode({
   remoteRef,
   onLocalState,
 }: {
-  race: RaceData;
+  race?: RaceData | null;
   lang: Lang;
   forceOutlineId?: string | null;
   rivalGhost?: RivalGhost | null;
@@ -645,7 +645,9 @@ export function DriveMode({
     }
     return [...seen.entries()].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, []);
-  const defaultOutline = CIRCUIT_OUTLINE[race.race.circuitId] ?? "ae-2009";
+  // Race data is optional: Drive must work before/without the race API
+  // (offline first load) — it only picks the default circuit.
+  const defaultOutline = (race ? CIRCUIT_OUTLINE[race.race.circuitId] : undefined) ?? "ae-2009";
   const [outlineId, setOutlineId] = useState(forceOutlineId ?? defaultOutline);
   useEffect(() => {
     if (forceOutlineId) setOutlineId(forceOutlineId);
@@ -764,8 +766,20 @@ export function DriveMode({
       const next = typeof v === "function" ? (v as (c: boolean) => boolean)(m === "cockpit") : v;
       return next ? "cockpit" : "chase";
     });
-  const cycleCamera = () =>
-    setCameraMode((m) => (m === "chase" ? "cockpit" : m === "cockpit" ? "nose" : m === "nose" ? "pod" : m === "pod" ? "tv" : "chase"));
+  // Refs so the []-deps keyboard handler and the fullscreen CAM button
+  // always cycle from the current mode (not the first render's).
+  const cameraModeRef = useRef(cameraMode);
+  cameraModeRef.current = cameraMode;
+  const followCamRef = useRef(followCam);
+  followCamRef.current = followCam;
+  const cycleCamera = () => {
+    const m = cameraModeRef.current;
+    // From the 2D full-track view the first tap returns to follow cam.
+    if (m === "chase" && !followCamRef.current) { setFollowCam(true); return; }
+    const next = m === "chase" ? "cockpit" : m === "cockpit" ? "nose" : m === "nose" ? "pod" : m === "pod" ? "tv" : "chase";
+    if (next === "chase") setFollowCam(true);
+    setCameraMode(next);
+  };
   const [mirrorOn, setMirrorOnState] = useState<boolean>(() => {
     const saved = loadSettings().mirror;
     if (saved !== null) return saved;
@@ -876,7 +890,7 @@ export function DriveMode({
     mode: "free" as "free" | "weekend", phase: "idle" as Phase, difficulty: "medium" as keyof typeof DIFF_MULT,
     raceLaps: 5, playerDist: 0, prevArc: 0.992, penalties: 0, warnings: 0, warnCooldown: 0,
     flag: "green" as Flag, flagUntil: 0, nextFlagAt: Infinity, raceStart: 0, jumpStart: false,
-    pitTimer: 0, pitQueued: null as Compound | null, finished: false, gridOrder: [] as string[],
+    pitTimer: 0, pitQueued: null as Compound | null, pitPending: null as Compound | null, finished: false, gridOrder: [] as string[],
     onFormationDone: null as null | (() => void), offTrackPrev: false, qualiBest: null as number | null,
     nextWeatherAt: Infinity, collisionCooldown: 0, kerbBuzzAt: 0,
   });
@@ -1088,7 +1102,16 @@ export function DriveMode({
       return true;
     };
     const down = (e: KeyboardEvent) => {
-      if (e.code === "KeyP" || e.code === "Escape") { setPaused(!pausedRef.current); return; }
+      if (e.code === "KeyP") { setPaused(!pausedRef.current); return; }
+      if (e.code === "Escape") {
+        // One press, one action: in real fullscreen the browser already
+        // exits fullscreen on Escape — don't also toggle pause. In the
+        // immersive fallback overlay Escape exits the overlay only.
+        if (document.fullscreenElement) return;
+        if (immersiveRef.current?.classList.contains("drive-immersive-on")) { setImmersive(false); return; }
+        setPaused(!pausedRef.current);
+        return;
+      }
       if (e.code === "KeyC") { cycleCamera(); return; }
       if (e.code === "KeyF") { document.querySelector<HTMLButtonElement>(".drive-icon-btn")?.click(); return; }
       if (e.code === "KeyM") { setMirrorOn(!mirrorRef.current); return; }
@@ -1159,7 +1182,18 @@ export function DriveMode({
         throttleRef.current = throttleIn;
         if (wk.pitTimer > 0) {
           wk.pitTimer -= dt;
-          if (wk.pitTimer <= 0) pushRadio("Pit stop complete — go, go, go!", "Pit stop ပြီးပြီ — သွား သွား သွား!");
+          if (wk.pitTimer <= 0) {
+            // Tyres/repair/fuel land when the stop FINISHES, not at the
+            // trigger moment (audit defect 4).
+            if (wk.pitPending) {
+              car.compound = wk.pitPending;
+              wk.pitPending = null;
+              car.damage = 0; // pit crew repairs the front wing
+              car.tyreWear = 0; car.tyreTemp = 88; // tyre blankets
+              car.fuel = Math.min(100, car.fuel + 45);
+            }
+            pushRadio("Pit stop complete — go, go, go!", "Pit stop ပြီးပြီ — သွား သွား သွား!");
+          }
         }
         // Dynamic weather: mid-race change when Auto is on (engineer radio).
         if (autoWeatherRef.current && inWeekend && wk.phase === "race" && !wk.finished) {
@@ -1262,7 +1296,12 @@ export function DriveMode({
           drsAllowed = wk.phase === "race" && car.lapCount >= 1 && wk.flag === "green" && Boolean(ahead) && (ahead!.dist - wk.playerDist) < 58;
         }
         car.drsOpen = inDrs && throttleIn && !rain && fwd > 40 && drsAllowed;
-        const topSpeed = car.offTrack ? 30 : (rain ? 74 : 92) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05 - (su.wing - 5) * 1.1 - car.damage * 0.16;
+        let topSpeed = car.offTrack ? 30 : (rain ? 74 : 92) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05 - (su.wing - 5) * 1.1 - car.damage * 0.16;
+        // Flags cap the PLAYER too, not just the AI (audit defect 5):
+        // safety car = same 33 m/s the AI is held to; yellow = 82% pace,
+        // matching the AI yellow factor.
+        if (inWeekend && wk.phase === "race" && wk.flag === "safety") topSpeed = Math.min(topSpeed, 33);
+        else if (inWeekend && wk.phase === "race" && wk.flag === "yellow") topSpeed *= 0.82;
         const fuelFactor = car.fuel <= 0 ? 0.25 : 1 + (100 - car.fuel) * 0.0012;
         // Pedal curves: exponent on analog input; digital pedals ramp
         // up at a rate the curve scales (lower curve = sharper pedal).
@@ -1316,6 +1355,10 @@ export function DriveMode({
         fwd -= fwd * (car.offTrack ? 0.55 : 0.12) * dt;
         fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), (car.offTrack ? 6 : 1.6) * dt);
         if (car.offTrack && fwd > topSpeed) fwd = Math.max(topSpeed, fwd - 22 * dt);
+        // Bleed speed down to the flag cap instead of coasting past it.
+        if (inWeekend && wk.phase === "race" && (wk.flag === "safety" || wk.flag === "yellow") && fwd > topSpeed) {
+          fwd = Math.max(topSpeed, fwd - 16 * dt);
+        }
         car.vx = nfx * fwd - nfy * lat;
         car.vy = nfy * fwd + nfx * lat;
         car.x += car.vx * dt;
@@ -1542,13 +1585,12 @@ export function DriveMode({
         wk.offTrackPrev = car.offTrack;
         // Queued pit stop triggers at pit entry (just before S/F)
         if (inWeekend && wk.phase === "race" && wk.pitQueued && wk.pitTimer <= 0 && car.arc > 0.9) {
-          car.compound = wk.pitQueued;
+          // Hold the car for the stop; compound/damage/wear/fuel are
+          // applied on completion above, not instantly here.
+          wk.pitPending = wk.pitQueued;
           wk.pitQueued = null;
           setPitQueued(null);
           wk.pitTimer = 3.0;
-          car.damage = 0; // pit crew repairs the front wing
-          car.tyreWear = 0; car.tyreTemp = 88; // tyre blankets
-          car.fuel = Math.min(100, car.fuel + 45);
           pushRadio("Box box — pit crew ready, hold still.", "Box box — pit crew အဆင်သင့်၊ ငြိမ်ငြိမ်နေ။");
         }
         // Skid marks for the 2D view
@@ -1857,7 +1899,7 @@ export function DriveMode({
     setClassification([]);
     setQuali([]);
     wk.penalties = 0; wk.warnings = 0; wk.jumpStart = false; wk.finished = false; wk.qualiBest = null;
-    wk.pitTimer = 0; wk.pitQueued = null; setPitQueued(null);
+    wk.pitTimer = 0; wk.pitQueued = null; wk.pitPending = null; setPitQueued(null);
     setFlag("green");
     aiRef.current = AI_ROSTER.map(([code, color, skill], i) => ({
       arc: 0.04 + i * 0.045, speed: 34, skill, lane: (i % 2 === 0 ? -1 : 1) * 2.6, code, color,
@@ -2176,7 +2218,7 @@ export function DriveMode({
           </span>
           <span className="tnum"><span className="eyebrow hud-label mr-2">{t.gear}</span><span className="text-xl font-bold">{speedKmh < 1 ? "N" : gear}</span></span>
           <span className="tnum hud-optional hidden sm:inline"><span className="eyebrow mr-2">{t.rpm}</span><span className="font-bold">{Math.round(rpm / 100) * 100}</span></span>
-          <span className="tnum"><span className="eyebrow hud-label mr-2">{t.currentLap}</span><span className="text-xl font-bold">{currentLap !== null ? fmtTime(currentLap) : t.crossLine}</span></span>
+          <span className="tnum hud-lap"><span className="eyebrow hud-label mr-2">{t.currentLap}</span><span className="text-xl font-bold">{currentLap !== null ? fmtTime(currentLap) : t.crossLine}</span></span>
           <span className="tnum hud-optional"><span className="eyebrow mr-2">{t.lastLap}</span><span className="font-bold">{fmtTime(car.lastLap)}</span></span>
           <span className="tnum hud-optional"><span className="eyebrow mr-2">{t.bestLap}</span><span className="font-bold" style={{ color: "var(--good)" }}>{fmtTime(car.bestLap)}</span></span>
           <span className="tnum hud-optional text-sm text-[var(--dim)]">
@@ -2218,7 +2260,9 @@ export function DriveMode({
           </span>
           <span className="tnum"><span className="eyebrow hud-label mr-2">{t.damage}</span><span className="font-bold" style={{ color: car.damage > 35 ? "var(--accent)" : car.damage > 0 ? "#ffd12e" : undefined }}>{Math.round(car.damage)}%</span></span>
           <span className="tnum hud-optional font-bold" style={{ color: rainOn ? "#7aa7c7" : "var(--dim)" }}>{rainOn ? t.weatherRain : t.weatherDry}{autoWeather ? " · AUTO" : ""}</span>
-          <span className={`ml-auto px-2 font-bold${car.offTrack ? "" : " hud-optional"}`} style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
+          {/* Track status is never hud-optional: it was the right-hand
+              item clipped/hidden at 915px (audit defect 7). */}
+          <span className="hud-status ml-auto px-2 font-bold" style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
             {car.offTrack ? t.offTrack : t.onTrack}
           </span>
         </div>
@@ -2569,7 +2613,9 @@ export function DriveMode({
             )}
             <circle cx={car.x} cy={car.y} r={geom.bounds.w / 55} fill="var(--accent)" stroke="#fff" strokeWidth={geom.bounds.w / 220} />
           </svg>
-          {/* small stacked icon buttons: fullscreen / pause / mirror */}
+          {/* small stacked icon buttons: fullscreen / pause / mirror / camera.
+              CAM lives here (not in .drive-extra) so the 5 cameras stay
+              reachable in phone fullscreen, where .drive-extra is hidden. */}
           <div className="absolute left-2 top-2 flex flex-col gap-1.5" style={{ display: photoMode ? "none" : undefined }}>
             <button
               type="button"
@@ -2602,6 +2648,16 @@ export function DriveMode({
             >
               MIR
             </button>
+            <button
+              type="button"
+              className="drive-icon-btn border font-bold"
+              style={{ background: "rgba(14,14,18,0.82)", color: cameraMode !== "chase" || !followCam ? "#ffd12e" : "#f2f0ea", borderColor: cameraMode !== "chase" ? "#ffd12e" : "var(--border)", fontSize: 10, letterSpacing: "0.06em" }}
+              aria-label={lang === "my" ? `Camera ပြောင်းရန် — လက်ရှိ ${cameraMode}` : `Switch camera — current ${cameraMode}`}
+              title={lang === "my" ? `Camera ပြောင်းရန် — လက်ရှိ ${cameraMode}` : `Switch camera — current ${cameraMode}`}
+              onClick={cycleCamera}
+            >
+              CAM
+            </button>
           </div>
           {!photoMode && portrait && (
             <div className="absolute left-1/2 top-2 -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.82)", color: "#ffd12e", borderColor: "var(--border)" }}>
@@ -2610,7 +2666,7 @@ export function DriveMode({
           )}
           {/* live timing tower (Race Weekend) */}
           {!photoMode && mode === "weekend" && standings.length > 0 && (phase === "race" || phase === "formation" || phase === "lights" || phase === "grid") && (
-            <div className="tnum absolute left-2 top-[140px] hidden max-h-[58%] overflow-hidden border px-2 py-1 text-xs min-[480px]:block" style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
+            <div className="drive-timing-tower tnum absolute hidden border px-2 py-1 text-xs min-[480px]:block" style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
               {standings.slice(0, 20).map((e, i) => (
                 <div key={e.code} className={e.code === "YOU" ? "font-bold" : ""} style={e.code === "YOU" ? { color: "#ffd12e" } : undefined}>
                   {String(i + 1).padStart(2, " ")} <span className="team-bar mx-1 inline-block" style={{ background: e.color, height: 10 }} />{e.code}
@@ -2678,7 +2734,7 @@ export function DriveMode({
                   {[0, 1, 2, 3, 4, 5].map((i) => (
                     <span key={i} className="pit-crew-member" style={{ animationDelay: `${i * 0.09}s`, background: i % 2 ? design.body : "#23232c" }} />
                   ))}
-                  <span className="ml-2 font-bold" style={{ color: COMPOUND_COLOR[car.compound] }}>{COMPOUND_LETTER[car.compound]}</span>
+                  <span className="ml-2 font-bold" style={{ color: COMPOUND_COLOR[wk.pitPending ?? car.compound] }}>{COMPOUND_LETTER[wk.pitPending ?? car.compound]}</span>
                 </div>
                 <div className="mt-1 text-center text-sm font-bold" style={{ color: "#f2f0ea" }}>
                   {t.pitCrew} — {t.repairing} · {Math.max(0, wk.pitTimer).toFixed(1)}s

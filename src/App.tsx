@@ -267,6 +267,44 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
+  // Drive/Game/Simulator (and Settings) need no race API data, so they
+  // must be reachable before/without it — first load, offline, API down
+  // (audit defect 2). The tab bar and their content live OUTSIDE the
+  // {race && ...} block, in one fixed position so Drive/Game do not
+  // remount when race data arrives mid-session.
+  const isOfflineTab = tab === "drive" || tab === "game" || tab === "simulator" || tab === "more";
+  // Loading vs error are mutually exclusive. isLoading (pending AND
+  // fetching), not isPending: a query disabled while its predecessor
+  // failed (raceQ waits on seasonData) stays isPending forever, which
+  // used to render "Loading data…" above the error/Retry block. An
+  // error is also held back while a fallback query is still fetching
+  // (latest fails -> season loads anyway), so exactly one shows.
+  const isLoadingAny = latest.isLoading || seasonQ.isLoading || raceQ.isLoading;
+  const isErrorAny = latest.isError || seasonQ.isError || raceQ.isError;
+  const fallbackSeason: SeasonData = {
+    season, races: [], driverStandings: [], constructorStandings: [],
+    pointsProgression: [], completedRounds: 0,
+    fetchedAt: new Date(0).toISOString(),
+    status: { state: "idle", lastSuccessAt: null },
+  };
+  const tabBar = (
+    <nav className="tabbar mt-3" role="tablist" aria-label="Sections">
+      {tabs.map((tb) => (
+        <button
+          key={tb.id}
+          type="button"
+          role="tab"
+          aria-selected={tab === tb.id}
+          aria-current={tab === tb.id ? "page" : undefined}
+          className="text-tab"
+          onClick={() => setTab(tb.id)}
+        >
+          {tb.label}
+        </button>
+      ))}
+    </nav>
+  );
+
   return (
     <div className="min-h-screen" style={{ background: "var(--bg)", color: "var(--text)" }}>
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6">
@@ -417,37 +455,14 @@ export function App() {
         {isOffline && (
           <p className="mt-3 border px-3 py-2 font-bold" style={{ borderColor: "var(--border)", background: "var(--panel)" }} role="status">
             {lang === "my"
-              ? "Offline ဖြစ်နေသည် — နောက်ဆုံး သိမ်းထားသော data ကို ပြထားသည်။ Drive/Game/Simulator က offline ရသည်။"
-              : "You are offline — showing the last saved data. Drive, Game and Simulator work offline."}
+              ? (race || seasonData
+                  ? "Offline ဖြစ်နေသည် — နောက်ဆုံး သိမ်းထားသော data ကို ပြထားသည်။ Drive/Game/Simulator က offline ရသည်။"
+                  : "Offline ဖြစ်နေသည် — race data ကို တစ်ခါ online ယူရမည်။ Drive/Game/Simulator က offline ရသည်။")
+              : (race || seasonData
+                  ? "You are offline — showing the last saved data. Drive, Game and Simulator work offline."
+                  : "You are offline — race data needs one online load first. Drive, Game and Simulator work offline.")}
           </p>
         )}
-        {(latest.isPending || seasonQ.isPending || raceQ.isPending) && !race && (
-          <div className="py-10" role="status" aria-label={t.loading}>
-            <p className="text-center text-[var(--dim)]">{t.loading}</p>
-            <div className="mx-auto mt-6 max-w-2xl space-y-3" aria-hidden="true">
-              {[92, 78, 86, 64, 74].map((w, i) => (
-                <div key={i} className="skeleton-bar" style={{ width: `${w}%` }} />
-              ))}
-            </div>
-          </div>
-        )}
-        {(latest.isError || seasonQ.isError || raceQ.isError) && !race && (
-          <div className="py-16 text-center">
-            <p className="text-[var(--dim)]">{t.loadError}</p>
-            <button
-              type="button"
-              className="text-link font-bold"
-              onClick={() => {
-                void latest.refetch();
-                void seasonQ.refetch();
-                void raceQ.refetch();
-              }}
-            >
-              {t.retry}
-            </button>
-          </div>
-        )}
-
         {race && (
           <>
             {/* Race headline + key figures */}
@@ -485,25 +500,45 @@ export function App() {
               </dl>
             </section>
 
-            {/* Tabs */}
-            <nav className="tabbar mt-3" role="tablist" aria-label="Sections">
-              {tabs.map((tb) => (
-                <button
-                  key={tb.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={tab === tb.id}
-                  aria-current={tab === tb.id ? "page" : undefined}
-                  className="text-tab"
-                  onClick={() => setTab(tb.id)}
-                >
-                  {tb.label}
-                </button>
-              ))}
-            </nav>
+          </>
+        )}
 
-            <div className="pt-6">
-              <Suspense fallback={<p className="py-10 text-[var(--dim)]">{t.loading}</p>}>
+        {tabBar}
+        {isLoadingAny && !race && !isOfflineTab && (
+          <div className="py-10" role="status" aria-label={t.loading}>
+            <p className="text-center text-[var(--dim)]">{t.loading}</p>
+            <div className="mx-auto mt-6 max-w-2xl space-y-3" aria-hidden="true">
+              {[92, 78, 86, 64, 74].map((w, i) => (
+                <div key={i} className="skeleton-bar" style={{ width: `${w}%` }} />
+              ))}
+            </div>
+          </div>
+        )}
+        {isErrorAny && !isLoadingAny && !race && !isOfflineTab && (
+          <div className="py-16 text-center">
+            <p className="text-[var(--dim)]">{t.loadError}</p>
+            <button
+              type="button"
+              className="text-link font-bold"
+              onClick={() => {
+                void latest.refetch();
+                void seasonQ.refetch();
+                void raceQ.refetch();
+              }}
+            >
+              {t.retry}
+            </button>
+          </div>
+        )}
+
+        <div className="pt-6">
+          <Suspense fallback={<p className="py-10 text-[var(--dim)]">{t.loading}</p>}>
+          {tab === "drive" && <DriveMode race={race ?? null} lang={lang} />}
+          {tab === "game" && <GameTab race={race ?? null} lang={lang} />}
+          {tab === "simulator" && <SimTab season={seasonData ?? fallbackSeason} lang={lang} />}
+          {tab === "more" && <MoreTab lang={lang} setLang={setLang} />}
+          {race && (
+            <>
               {tab === "race" && (
                 <RaceTab
                   race={race}
@@ -525,10 +560,6 @@ export function App() {
               {tab === "weekend" && seasonData && <WeekendTab season={seasonData} lang={lang} />}
               {tab === "profiles" && seasonData && <ProfilesTab key={`${profileDriver ?? ""}-${profileTeam ?? ""}`} season={seasonData} lang={lang} initialDriverId={profileDriver} initialConstructorId={profileTeam} />}
               {tab === "explore" && seasonData && <ExploreTab season={seasonData} race={race} lang={lang} initialCircuitId={exploreCircuit} />}
-              {tab === "more" && <MoreTab lang={lang} setLang={setLang} />}
-              {tab === "drive" && <DriveMode race={race} lang={lang} />}
-              {tab === "game" && <GameTab race={race} lang={lang} />}
-              {tab === "simulator" && seasonData && <SimTab season={seasonData} lang={lang} />}
               {tab === "compare" && <CompareTab race={race} series={series} t={t} />}
               {tab === "moments" && (
                 <MomentsTab
@@ -553,10 +584,10 @@ export function App() {
                   }}
                 />
               )}
-              </Suspense>
-            </div>
-          </>
-        )}
+            </>
+          )}
+          </Suspense>
+        </div>
 
         <footer className="rule mt-14 pt-3 text-sm text-[var(--dim)]">
           {lang === "my"
@@ -967,13 +998,23 @@ function PitAnalysis({ race, series, t }: { race: RaceData; series: Map<string, 
                 const stops = byDriver.get(r.driver.driverId) ?? [];
                 const s = series.get(r.driver.driverId);
                 const totalDur = stops.reduce((a, p) => a + (p.durationSec ?? 0), 0);
+                // Same estimate as AnalysisTab's pit time loss: the stop
+                // falls between the in-lap (p.lap) and out-lap (p.lap+1),
+                // so loss = (in + out) - 2 * median clean lap. The old
+                // in-lap-only formula missed the out-lap half. If one
+                // lap has no timing (e.g. stop on the final lap), fall
+                // back to that single lap minus the median.
                 const loss =
                   s && s.medianClean !== null
                     ? stops.reduce((a, p) => {
-                        const lapTime = s.lapTimes.get(p.lap);
-                        return lapTime === undefined
-                          ? a
-                          : a + Math.max(0, lapTime - (s.medianClean ?? lapTime));
+                        const medianClean = s.medianClean as number;
+                        const inLap = s.lapTimes.get(p.lap);
+                        const outLap = s.lapTimes.get(p.lap + 1);
+                        if (inLap !== undefined && outLap !== undefined) {
+                          return a + Math.max(0, inLap + outLap - 2 * medianClean);
+                        }
+                        const only = inLap ?? outLap;
+                        return only === undefined ? a : a + Math.max(0, only - medianClean);
                       }, 0)
                     : null;
                 return (
@@ -1076,7 +1117,31 @@ function Degradation({
   );
 }
 
+/**
+ * STATUS cell for the results table. A lapped finisher's raw timeText
+ * is a seconds gap (e.g. "+25.512") that reads as same-lap; the real
+ * classification is "+1 Lap", carried by status (and implied by the
+ * laps deficit vs the winner). Retirements keep their status text —
+ * only classified finishers get the lap-deficit form.
+ */
+function resultStatusText(
+  r: RaceData["results"][number],
+  winnerLaps: number,
+): string {
+  const lapped = /^\+(\d+) laps?$/i.exec(r.status.trim());
+  if (lapped) {
+    const n = Number(lapped[1]);
+    return `+${n} Lap${n === 1 ? "" : "s"}`;
+  }
+  if (/^finished$/i.test(r.status.trim()) && r.laps < winnerLaps) {
+    const n = winnerLaps - r.laps;
+    return `+${n} Lap${n === 1 ? "" : "s"}`;
+  }
+  return r.timeText ?? r.status;
+}
+
 function ResultsTable({ race, t }: { race: RaceData; t: Strings }) {
+  const winnerLaps = Math.max(0, ...race.results.map((r) => r.laps));
   return (
     <section>
       <SectionTitle>{t.results}</SectionTitle>
@@ -1107,7 +1172,7 @@ function ResultsTable({ race, t }: { race: RaceData; t: Strings }) {
                 </td>
                 <td className="tnum hidden py-2 pr-3 sm:table-cell">{r.grid === 0 ? "PL" : r.grid}</td>
                 <td className="tnum py-2 pr-3">{r.laps}</td>
-                <td className="tnum py-2 pr-3">{r.timeText ?? r.status}</td>
+                <td className="tnum py-2 pr-3">{resultStatusText(r, winnerLaps)}</td>
                 <td className="tnum hidden py-2 pr-3 sm:table-cell">{r.fastestLapTime ?? "—"}</td>
                 <td className="tnum py-2 text-right font-bold">{r.points}</td>
               </tr>

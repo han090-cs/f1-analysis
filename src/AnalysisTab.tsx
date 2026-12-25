@@ -67,7 +67,7 @@ const A = {
     durationStats: "Duration: အနည်းဆုံး {min}s · median {med}s · ပျမ်းမျှ {mean}s · အများဆုံး {max}s (n={n})",
     lossTitle: "Pit time loss — rival များနှင့် နှိုင်းယှဉ်",
     lossNote:
-      "Time loss က ခန့်မှန်းချက်ဖြစ်သည် — pit lap အချိန်မှ driver ၏ median clean lap နှုတ်ထားသည် (in-lap/out-lap နှေးခြင်းအချို့ မပါဝင်ပါ)။ အနည်းဆုံးမှ အစဉ်လိုက်ထားသည်။",
+      "Time loss က ခန့်မှန်းချက်ဖြစ်သည် — in-lap နှင့် out-lap အချိန်ပေါင်းမှ median clean lap နှစ်ဆ နှုတ်ထားသည် (stop က ထို lap နှစ်ခုကြားတွင် ရှိသည်)။ Traffic နှင့် safety-car lap များက ပိုများစေနိုင်သည်။ အနည်းဆုံးမှ အစဉ်လိုက်ထားသည်။",
     stops: "Stop",
     totalDuration: "Duration စုစုပေါင်း",
     estLoss: "Time loss ခန့်မှန်း",
@@ -180,7 +180,7 @@ const A = {
     durationStats: "Duration: min {min}s · median {med}s · mean {mean}s · max {max}s (n={n})",
     lossTitle: "Pit time loss vs rivals",
     lossNote:
-      "Time loss is an estimate: pit-lap time minus the driver's median clean lap (some in-lap/out-lap loss is not captured). Sorted smallest first.",
+      "Time loss is an estimate: in-lap plus out-lap time minus twice the driver's median clean lap (the stop falls between those two timed laps). Traffic and safety-car laps inflate it. Sorted smallest first.",
     stops: "Stops",
     totalDuration: "Total duration",
     estLoss: "Est. time loss",

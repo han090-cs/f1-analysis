@@ -20,6 +20,7 @@ const W = {
     countdown: "Starts in",
     liveNow: "Session window — check live timing on F1 TV / OpenF1 (paid real-time)",
     allDone: "All sessions in this season are complete. The schedule below is the full season record.",
+    dateOnly: "Race date (session times not in the free calendar data for this season)",
     myanmar: "Myanmar",
     local: "Your time",
     round: "Round",
@@ -59,6 +60,7 @@ const W = {
     countdown: "စရန် ကျန်ချိန်",
     liveNow: "Session အချိန်အတွင်း — live timing ကို F1 TV / OpenF1 (paid real-time) တွင် ကြည့်ပါ",
     allDone: "ဒီ season ၏ session အားလုံး ပြီးဆုံးပြီ။ အောက်ကဇယားက season တစ်ခုလုံး မှတ်တမ်းဖြစ်သည်။",
+    dateOnly: "ပြိုင်ပွဲရက် (ဒီ season အတွက် session အချိန်များ free calendar data တွင် မပါ)",
     myanmar: "မြန်မာ",
     local: "ကိုယ့်အချိန်",
     round: "အကျော့",
@@ -446,6 +448,11 @@ export function WeekendTab({ season, lang }: { season: SeasonData; lang: Lang })
                       {w.circuitName} · {w.locality}, {w.country}
                     </span>
                   </p>
+                  {w.sessions.length === 0 && (
+                    <p className="tnum mt-2 text-sm text-[var(--dim)]">
+                      {t.dateOnly}: <span className="font-bold text-[var(--text)]">{w.date}</span>
+                    </p>
+                  )}
                   <table className="timing-table mt-2 text-sm sm:text-base">
                     <tbody>
                       {w.sessions.map((s) => {

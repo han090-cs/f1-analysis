@@ -32,7 +32,7 @@ const X = {
     recap: "Race recap (auto)",
     recapNote: "Generated from the selected race's Jolpica data — winner, podium, fastest lap, biggest gainer, pit stops, retirements. Safety-car periods are not in Jolpica data, so they are not claimed.",
     news: "F1 news headlines",
-    newsLive: "Live from free public RSS feeds (headlines + link out only).",
+    notYet: "Not raced yet this season",
     newsSnapshot: "Snapshot from free public RSS feeds (headlines + link out only). The feeds send no CORS headers, so browsers cannot fetch them live from this site — this dated snapshot is shown instead and refreshes when the app is rebuilt.",
     snapshotAt: "Snapshot taken",
     guide: "F1 beginner guide — Myanmar + English",
@@ -60,7 +60,7 @@ const X = {
     recap: "ပြိုင်ပွဲ recap (auto)",
     recapNote: "ရွေးထားသော race ၏ Jolpica data မှ ထုတ်ထားသည် — winner၊ podium၊ fastest lap၊ အတက်ဆုံး driver၊ pit stop၊ retirement များ။ Safety-car ကာလများက Jolpica data တွင် မပါသဖြင့် မဖော်ပြပါ။",
     news: "F1 သတင်း ခေါင်းစဉ်များ",
-    newsLive: "Free public RSS feed များမှ live (ခေါင်းစဉ် + link-out သာ)။",
+    notYet: "ဒီ season တွင် မပြိုင်ရသေးပါ",
     newsSnapshot: "Free public RSS feed များမှ snapshot (ခေါင်းစဉ် + link-out သာ)။ Feed များက CORS header မပို့သဖြင့် browser က ဒီ site မှ live ယူ၍ မရပါ — ရက်စွဲပါသော snapshot ကို ပြထားပြီး app ပြန် build လုပ်တိုင်း update ဖြစ်သည်။",
     snapshotAt: "Snapshot ယူချိန်",
     guide: "F1 beginner လမ်းညွှန် — မြန်မာ + English",
@@ -119,17 +119,24 @@ export function ExploreTab({
   const drivers = season.driverStandings;
   const [idA, setIdA] = useState<string | null>(null);
   const [idB, setIdB] = useState<string | null>(null);
-  const aId = idA ?? drivers[0]?.driver.driverId ?? null;
-  const bId = idB ?? drivers[1]?.driver.driverId ?? drivers[0]?.driver.driverId ?? null;
+  // Selections from a previous season (or a search entry) may not exist
+  // in this season's standings — fall back instead of a blank select.
+  const validId = (id: string | null) =>
+    id !== null && drivers.some((d) => d.driver.driverId === id) ? id : null;
+  const aId = validId(idA) ?? drivers[0]?.driver.driverId ?? null;
+  const bRaw = validId(idB) ?? drivers[1]?.driver.driverId ?? drivers[0]?.driver.driverId ?? null;
+  const bId = bRaw === aId ? (drivers.find((d) => d.driver.driverId !== aId)?.driver.driverId ?? bRaw) : bRaw;
+  const pickA = (v: string) => { if (v === bId) setIdB(aId); setIdA(v); };
+  const pickB = (v: string) => { if (v === aId) setIdA(bId); setIdB(v); };
   const profA = useQuery({
     queryKey: ["driver-profile", aId],
     queryFn: () => api.getDriverProfile({ driverId: aId as string, force: false }),
-    enabled: aId !== null, staleTime: Infinity,
+    enabled: aId !== null, staleTime: Infinity, retry: false,
   });
   const profB = useQuery({
     queryKey: ["driver-profile", bId],
     queryFn: () => api.getDriverProfile({ driverId: bId as string, force: false }),
-    enabled: bId !== null, staleTime: Infinity,
+    enabled: bId !== null, staleTime: Infinity, retry: false,
   });
   const eloOf = (id: string | null) => ELO_RATINGS.find((e) => e.driverId === id)?.elo;
   const standingOf = (id: string | null) => drivers.find((d) => d.driver.driverId === id);
@@ -162,18 +169,32 @@ export function ExploreTab({
 
   // ---- circuit guide ----
   const circuitRaces = season.races;
-  const [circuitId, setCircuitId] = useState<string | null>(null);
-  useEffect(() => { if (initialCircuitId) setCircuitId(initialCircuitId); }, [initialCircuitId]);
-  const activeCircuitId = circuitId ?? race.race.circuitId;
-  const circuitRace = circuitRaces.find((r) => r.circuitId === activeCircuitId);
+  const [circuitRound, setCircuitRound] = useState<number | null>(null);
+  useEffect(() => {
+    if (initialCircuitId) {
+      const hit = circuitRaces.find((r) => r.circuitId === initialCircuitId);
+      if (hit) setCircuitRound(hit.round);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialCircuitId]);
+  const circuitRace =
+    circuitRaces.find((r) => r.round === circuitRound) ??
+    circuitRaces.find((r) => r.circuitId === race.race.circuitId) ??
+    circuitRaces[0];
+  const activeCircuitId = circuitRace?.circuitId ?? race.race.circuitId;
   const outline = CIRCUITS[CIRCUIT_OUTLINE[activeCircuitId] ?? ""];
   const circuitRaceQ = useQuery({
     queryKey: ["race", season.season, circuitRace?.round],
     queryFn: () => api.getRace({ season: season.season, round: circuitRace?.round as number, force: false }),
     enabled: Boolean(circuitRace?.completed),
-    staleTime: Infinity,
+    staleTime: Infinity, retry: false,
   });
   const cr = circuitRaceQ.data;
+  const raceState = !circuitRace?.completed
+    ? t.notYet
+    : circuitRaceQ.isPending
+      ? t.loading
+      : t.unknown;
   const estCorners = useMemo(() => {
     if (!outline) return null;
     const pts = outline.pts;
@@ -204,31 +225,26 @@ export function ExploreTab({
   // ---- recap ----
   const recap = useMemo(() => buildRecap(race), [race]);
 
-  // ---- news: live attempt, snapshot fallback ----
-  const [news, setNews] = useState<{ live: boolean; feeds: typeof NEWS_SNAPSHOT.feeds }>({
-    live: false, feeds: NEWS_SNAPSHOT.feeds,
-  });
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      const feeds: typeof NEWS_SNAPSHOT.feeds = [];
-      for (const f of NEWS_SNAPSHOT.feeds) {
-        try {
-          const res = await fetch(f.feed);
-          if (!res.ok) continue;
-          const xml = new DOMParser().parseFromString(await res.text(), "text/xml");
-          const items = [...xml.querySelectorAll("item")].slice(0, 8).map((it) => ({
-            title: it.querySelector("title")?.textContent?.trim() ?? "",
-            link: it.querySelector("link")?.textContent?.trim() ?? "",
-            date: it.querySelector("pubDate")?.textContent?.trim() ?? "",
-          })).filter((i) => i.title && i.link);
-          if (items.length) feeds.push({ source: f.source, feed: f.feed, items });
-        } catch { /* CORS blocked -> snapshot */ }
-      }
-      if (!cancelled && feeds.length) setNews({ live: true, feeds });
-    })();
-    return () => { cancelled = true; };
-  }, []);
+  // ---- news: dated snapshot only ----
+  // BBC/Autosport RSS send no CORS headers (verified 2026-12-25), so a
+  // live browser fetch always fails and spams the console on every
+  // mount. Show the dated snapshot directly; it refreshes on rebuild.
+  const newsFeeds = useMemo(
+    () =>
+      NEWS_SNAPSHOT.feeds.map((f) => ({
+        ...f,
+        items: [...new Map(f.items.map((i) => [i.link, i])).values()].sort(
+          (x, y) => (Date.parse(y.date) || 0) - (Date.parse(x.date) || 0),
+        ),
+      })),
+    [],
+  );
+  const fmtNewsDate = (raw: string) => {
+    const d = new Date(raw);
+    return Number.isNaN(d.getTime())
+      ? raw
+      : d.toLocaleDateString(lang === "my" ? "my-MM" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
+  };
 
   const driverSelect = (label: string, value: string | null, onChange: (v: string) => void) => (
     <label className="flex min-w-0 flex-1 flex-col">
@@ -249,10 +265,10 @@ export function ExploreTab({
 
       <Section title={t.compare} note={t.compareNote}>
         <div className="flex flex-wrap gap-4">
-          {driverSelect(t.driverA, aId, setIdA)}
-          {driverSelect(t.driverB, bId, setIdB)}
+          {driverSelect(t.driverA, aId, pickA)}
+          {driverSelect(t.driverB, bId, pickB)}
         </div>
-        {(profA.isPending || profB.isPending) && (
+        {aId !== null && bId !== null && (profA.isPending || profB.isPending) && (
           <div className="py-6" role="status" aria-label={t.loading}>
             <p className="text-[var(--dim)]">{t.loading}</p>
             <div className="mt-3 space-y-3" aria-hidden="true">
@@ -269,8 +285,8 @@ export function ExploreTab({
           <>
             <div className="mt-4 grid grid-cols-[1fr_auto_auto] items-baseline gap-x-4 gap-y-2 sm:gap-x-8">
               <span />
-              {[profA.data, profB.data].map((d) => (
-                <span key={d.driverId} className="text-right">
+              {[profA.data, profB.data].map((d, di) => (
+                <span key={`${d.driverId}-${di}`} className="text-right">
                   <span className="team-bar mr-2 inline-block" style={{ background: teamColor(standingOf(d.driverId)?.driver.constructorId ?? "") }} />
                   <span className="serif text-xl font-bold sm:text-2xl">{d.code}</span>
                   <span className="block text-sm text-[var(--dim)]">{d.name}</span>
@@ -299,9 +315,9 @@ export function ExploreTab({
       <Section title={t.circuit} note={t.circuitNote}>
         <label className="flex max-w-md flex-col">
           <span className="eyebrow">{t.circuit} — {season.season}</span>
-          <select className="u-select text-lg font-bold" aria-label={t.circuit} value={activeCircuitId} onChange={(e) => setCircuitId(e.target.value)}>
+          <select className="u-select text-lg font-bold" aria-label={t.circuit} value={circuitRace?.round ?? ""} onChange={(e) => setCircuitRound(Number(e.target.value))}>
             {circuitRaces.map((r) => (
-              <option key={`${r.round}-${r.circuitId}`} value={r.circuitId}>
+              <option key={`${r.round}-${r.circuitId}`} value={r.round}>
                 R{r.round} {r.circuitName} — {r.raceName}
               </option>
             ))}
@@ -320,9 +336,9 @@ export function ExploreTab({
               [t.location, circuitRace ? `${circuitRace.locality}, ${circuitRace.country}` : t.unknown],
               [t.raceDate, circuitRace?.date ?? t.unknown],
               [t.length, outline?.lengthM ? `${(outline.lengthM / 1000).toFixed(3)} km` : t.unknown],
-              [t.laps, cr ? String(Math.max(0, ...cr.results.map((r) => r.laps))) : t.unknown],
-              [t.winner, cr?.results[0] ? `${cr.results[0].driver.name} (${cr.results[0].driver.code})` : t.unknown],
-              [t.fastestLapRace, (() => { const f = cr?.results.find((r) => r.fastestLapRank === 1); return f ? `${f.driver.code} ${f.fastestLapTime ?? ""}` : t.unknown; })()],
+              [t.laps, cr ? String(Math.max(0, ...cr.results.map((r) => r.laps))) : raceState],
+              [t.winner, cr?.results[0] ? `${cr.results[0].driver.name} (${cr.results[0].driver.code})` : raceState],
+              [t.fastestLapRace, (() => { const f = cr?.results.find((r) => r.fastestLapRank === 1); return f ? `${f.driver.code} ${f.fastestLapTime ?? ""}` : raceState; })()],
               [t.lapRecord, t.unknown],
               [t.drsZones, t.unknown],
               [t.estCorners, estCorners !== null ? String(estCorners) : t.unknown],
@@ -335,6 +351,11 @@ export function ExploreTab({
             ))}
           </dl>
         </div>
+        {circuitRace?.completed && circuitRaceQ.isError && (
+          <p className="mt-3 text-[var(--dim)]">{t.loadError}{" "}
+            <button type="button" className="text-link font-bold" onClick={() => void circuitRaceQ.refetch()}>{t.retry}</button>
+          </p>
+        )}
       </Section>
 
       <Section title={`${t.recap} — ${race.race.season} ${race.race.raceName}`} note={t.recapNote}>
@@ -350,9 +371,9 @@ export function ExploreTab({
         </div>
       </Section>
 
-      <Section title={t.news} note={news.live ? t.newsLive : `${t.newsSnapshot} ${t.snapshotAt}: ${NEWS_SNAPSHOT.fetchedAt.slice(0, 10)}`}>
+      <Section title={t.news} note={`${t.newsSnapshot} ${t.snapshotAt}: ${NEWS_SNAPSHOT.fetchedAt.slice(0, 10)}`}>
         <div className="grid gap-8 md:grid-cols-2">
-          {news.feeds.map((f) => (
+          {newsFeeds.map((f) => (
             <div key={f.source}>
               <div className="eyebrow">{f.source}</div>
               <ul className="mt-2 space-y-3">
@@ -361,7 +382,7 @@ export function ExploreTab({
                     <a href={i.link} target="_blank" rel="noreferrer" className="font-bold hover:underline" style={{ color: "var(--text)" }}>
                       {i.title}
                     </a>
-                    <div className="tnum text-xs text-[var(--dim)]">{i.date}</div>
+                    <div className="tnum text-xs text-[var(--dim)]">{fmtNewsDate(i.date)}</div>
                   </li>
                 ))}
               </ul>
@@ -421,7 +442,11 @@ function buildRecap(race: RaceData): { en: string[]; my: string[] } {
     [
       fastest ? `Fastest lap went to ${fastest.driver.name} (${fastest.fastestLapTime ?? "—"}${fastest.fastestLapLap ? ` on lap ${fastest.fastestLapLap}` : ""}).` : "",
       gainer && gainer.gain > 0 ? `Biggest gainer: ${gainer.r.driver.name}, from P${gainer.r.grid} on the grid to P${gainer.r.position} (+${gainer.gain}).` : "",
-      leadChanges > 0 ? `The lead changed hands ${leadChanges} time${leadChanges === 1 ? "" : "s"} in the lap data.` : "The winner led every lap recorded in the lap data.",
+      race.laps.length === 0
+        ? "Lap-by-lap leader data is not in the free data for this race."
+        : leadChanges > 0
+          ? `The lead changed hands ${leadChanges} time${leadChanges === 1 ? "" : "s"} in the lap data.`
+          : "The same driver led every lap recorded in the lap data.",
     ].filter(Boolean).join(" "),
     [
       pitCount ? `${pitCount} pit stops were recorded${fastestStop ? `; the fastest was ${codeOf(fastestStop.driverId)} at ${(fastestStop.durationSec as number).toFixed(1)}s on lap ${fastestStop.lap}` : ""}.` : "No pit stops are recorded in the data.",
@@ -436,7 +461,11 @@ function buildRecap(race: RaceData): { en: string[]; my: string[] } {
     [
       fastest ? `Fastest lap ကို ${fastest.driver.name} (${fastest.fastestLapTime ?? "—"}${fastest.fastestLapLap ? `၊ lap ${fastest.fastestLapLap}` : ""}) ရခဲ့သည်။` : "",
       gainer && gainer.gain > 0 ? `အတက်ဆုံး driver: ${gainer.r.driver.name} — grid P${gainer.r.grid} မှ P${gainer.r.position} သို့ (+${gainer.gain})။` : "",
-      leadChanges > 0 ? `Lap data အရ ဦးဆောင်သူ ${leadChanges} ကြိမ် ပြောင်းခဲ့သည်။` : "Winner က lap data တွင် မှတ်တမ်းရှိသော lap တိုင်း ဦးဆောင်ခဲ့သည်။",
+      race.laps.length === 0
+        ? "Lap အလိုက် ဦးဆောင်သူ data က ဒီပြိုင်ပွဲအတွက် free data တွင် မပါ။"
+        : leadChanges > 0
+          ? `Lap data အရ ဦးဆောင်သူ ${leadChanges} ကြိမ် ပြောင်းခဲ့သည်။`
+          : "Driver တစ်ဦးတည်းက lap data တွင် မှတ်တမ်းရှိသော lap တိုင်း ဦးဆောင်ခဲ့သည်။",
     ].filter(Boolean).join(" "),
     [
       pitCount ? `Pit stop ${pitCount} ကြိမ် မှတ်တမ်းရှိသည်${fastestStop ? `။ အမြန်ဆုံး stop က ${codeOf(fastestStop.driverId)} — lap ${fastestStop.lap} တွင် ${(fastestStop.durationSec as number).toFixed(1)}s` : ""}။` : "Pit stop မှတ်တမ်း မရှိပါ။",
@@ -472,8 +501,8 @@ const GUIDE_TOPICS: { myTitle: string; enTitle: string; my: string; en: string }
   },
   {
     myTitle: "Qualifying", enTitle: "Qualifying",
-    my: "ပြိုင်ပွဲမတိုင်မီ အမြန်ဆုံး lap ဖြင့် grid အစဉ် သတ်မှတ်သည်။ Q1 တွင် အနှေးဆုံး ၅ ဦး ထွက်၊ Q2 တွင် နောက်ထပ် ၅ ဦး ထွက်၊ Q3 တွင် ကျန် ၁၀ ဦး pole position (P1) အတွက် ပြိုင်သည်။ ရှေ့က စရလျှင် အားသာချက် ကြီးသည်။",
-    en: "Before the race, fastest laps set the grid. Q1 eliminates the slowest 5, Q2 eliminates 5 more, and the last 10 fight for pole position (P1) in Q3. Starting at the front is a big advantage.",
+    my: "ပြိုင်ပွဲမတိုင်မီ အမြန်ဆုံး lap ဖြင့် grid အစဉ် သတ်မှတ်သည်။ Q1 နှင့် Q2 တွင် အနှေးဆုံး driver များ ထွက်ရပြီး (ကား ၂၂ စီး grid တွင် တစ်ဆင့်လျှင် ၆ ဦး) Q3 တွင် ကျန် ၁၀ ဦး pole position (P1) အတွက် ပြိုင်သည်။ ရှေ့က စရလျှင် အားသာချက် ကြီးသည်။",
+    en: "Before the race, fastest laps set the grid. Q1 and Q2 eliminate the slowest drivers (six per session on the current 22-car grid), and the last 10 fight for pole position (P1) in Q3. Starting at the front is a big advantage.",
   },
   {
     myTitle: "Pit stop", enTitle: "Pit stop",

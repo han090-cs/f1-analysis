@@ -149,11 +149,28 @@ function tracePoints(data: Of1CarData[], pick: (d: Of1CarData) => number) {
 
 interface DistPoint { pct: number; distM: number; timeSec: number; speed: number; throttle: number; brake: number; gear: number; rpm: number }
 
-/** Integrate speed over time to get distance around the lap. */
-function distancePoints(data: Of1CarData[]): DistPoint[] {
+/**
+ * Integrate speed over time to get distance around the lap.
+ * Samples start/end mid-lap (first sample up to ~0.3 s after lap start,
+ * differing per driver), so anchor to the lap's real start/duration:
+ * add the missing head/tail distance and synthetic 0%/100% endpoints.
+ * Without this the two drivers' "% of lap" scales drifted ~1% apart,
+ * braking zones misaligned by ~50 m and the delta trace peaked at
+ * +1.0 s in braking zones while the true lap delta was -0.939 s.
+ */
+function distancePoints(data: Of1CarData[], lap: Of1Lap | null): DistPoint[] {
   if (data.length === 0) return [];
-  const t0 = new Date(data[0]?.date ?? "").getTime();
-  let dist = 0;
+  const lapStartMs = lap?.date_start ? new Date(lap.date_start).getTime() : NaN;
+  const t0 = Number.isFinite(lapStartMs)
+    ? lapStartMs
+    : new Date(data[0]?.date ?? "").getTime();
+  const lapDuration = lap?.lap_duration ?? null;
+  const first = data[0] as Of1CarData;
+  const last = data[data.length - 1] as Of1CarData;
+  const headSec = Math.max(0, (new Date(first.date).getTime() - t0) / 1000);
+  const lastSec = (new Date(last.date).getTime() - t0) / 1000;
+  const tailSec = lapDuration !== null ? Math.max(0, lapDuration - lastSec) : 0;
+  let dist = (first.speed / 3.6) * headSec;
   const raw = data.map((d, i) => {
     const timeSec = (new Date(d.date).getTime() - t0) / 1000;
     if (i > 0) {
@@ -163,8 +180,13 @@ function distancePoints(data: Of1CarData[]): DistPoint[] {
     }
     return { distM: dist, timeSec, speed: d.speed, throttle: d.throttle, brake: d.brake, gear: d.n_gear, rpm: d.rpm };
   });
-  const total = raw[raw.length - 1]?.distM ?? 0;
-  return raw.map((r) => ({ ...r, pct: total > 0 ? (r.distM / total) * 100 : 0 }));
+  const total = dist + (last.speed / 3.6) * tailSec;
+  const points = raw.map((r) => ({ ...r, pct: total > 0 ? (r.distM / total) * 100 : 0 }));
+  if (lapDuration !== null && total > 0) {
+    points.unshift({ pct: 0, distM: 0, timeSec: 0, speed: first.speed, throttle: first.throttle, brake: first.brake, gear: first.n_gear, rpm: first.rpm });
+    points.push({ pct: 100, distM: total, timeSec: lapDuration, speed: last.speed, throttle: last.throttle, brake: last.brake, gear: last.n_gear, rpm: last.rpm });
+  }
+  return points;
 }
 
 function timeAtPct(points: DistPoint[], pct: number): number | null {
@@ -375,8 +397,8 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
     return out;
   };
   const topSpeed = Math.max(0, ...(carQ.data ?? []).map((d) => d.speed));
-  const distA = distancePoints(carQ.data ?? []);
-  const distB = distancePoints(compareCarQ.data ?? []);
+  const distA = distancePoints(carQ.data ?? [], activeLap);
+  const distB = distancePoints(compareCarQ.data ?? [], compareLap);
   const deltaPoints =
     distA.length > 0 && distB.length > 0
       ? Array.from({ length: 101 }, (_, pct) => {

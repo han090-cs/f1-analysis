@@ -59,6 +59,11 @@ const S = {
     weight: "Weight",
     power: "Power",
     ptw: "Power/weight",
+    otherTeams: "Other teams are fixed at 0 — only the four above are adjustable.",
+    topShown: "Top 12 of 22 drivers shown.",
+    staleInputs: "Inputs changed since this run — re-run to update.",
+    noTeam: "No 5-driver team fits this budget — raise it.",
+    simsWord: "sims",
   },
   my: {
     mcTitle: "Championship Monte Carlo simulator",
@@ -103,6 +108,11 @@ const S = {
     weight: "အလေးချိန်",
     power: "Power",
     ptw: "Power/weight",
+    otherTeams: "အခြား team များ 0 တွင် ပုံသေထားသည် — အထက်ပါ လေးသင်းသာ ချိန်ညှိနိုင်သည်။",
+    topShown: "Driver ၂၂ ဦးအနက် ထိပ်ဆုံး ၁၂ ဦး ပြထားသည်။",
+    staleInputs: "ဒီ run နောက်ပိုင်း input များ ပြောင်းသွားသည် — update ရန် ပြန် run ပါ။",
+    noTeam: "ဒီ budget နှင့် ကိုက်သော 5-driver team မရှိပါ — budget တိုးပါ။",
+    simsWord: "sim",
   },
 } as const;
 
@@ -121,6 +131,8 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
   const [results, setResults] = useState<McResult[] | null>(null);
   const [running, setRunning] = useState(false);
   const [ranWith, setRanWith] = useState<string | null>(null);
+  const [ranKey, setRanKey] = useState<string | null>(null);
+  const inputKey = JSON.stringify({ sims, dnfPct, carFactor });
 
   const run = () => {
     setRunning(true);
@@ -129,9 +141,10 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
       const out = runMonteCarlo({ sims, carFactor, dnfPct, races: 23, sprints: 6 });
       setResults(out);
       setRanWith(
-        `${sims.toLocaleString()} sims · DNF ${dnfPct}% · car ` +
+        `${sims.toLocaleString()} ${t.simsWord} · DNF ${dnfPct}% · car ` +
           TEAMS.map(([id, label]) => `${label} ${carFactor[id] ?? 0}`).join(", "),
       );
+      setRanKey(inputKey);
       setRunning(false);
     }, 30);
   };
@@ -221,9 +234,13 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
             </label>
           ))}
         </div>
+        <p className="mt-1 text-sm text-[var(--dim)]">{t.otherTeams}</p>
         {results && (
           <>
-            <p className="tnum mt-4 text-sm text-[var(--dim)]">{ranWith}</p>
+            <p className="tnum mt-4 text-sm text-[var(--dim)]">
+              {ranWith} · {t.topShown}
+              {ranKey !== null && ranKey !== inputKey ? ` ${t.staleInputs}` : ""}
+            </p>
             <div className="overflow-x-auto">
               <table className="timing-table mt-1 text-sm sm:text-base">
                 <thead>
@@ -287,6 +304,7 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
           />
           <span className="tnum font-bold">${budget.toFixed(1)}m</span>
         </label>
+        {!team && <p className="mt-4 text-[var(--dim)]">{t.noTeam}</p>}
         {team && (
           <div className="rule-strong mt-4 px-3 py-4" style={{ background: "var(--panel)" }}>
             <p className="eyebrow">{t.optimal}</p>

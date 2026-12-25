@@ -252,7 +252,9 @@ export interface PitStats {
   durationMean: number | null;
   durationMax: number | null;
   durationHistogram: { fromSec: number; count: number }[];
-  /** Estimated total time loss per driver (pit-lap time − median clean lap). */
+  /** Estimated total time loss per driver: (in-lap + out-lap) − 2× median
+   * clean lap. The stop itself falls between those two timed laps, so
+   * counting only the pit lap understated loss to ~3 s per stop. */
   lossRows: {
     code: string;
     constructorId: string;
@@ -306,11 +308,14 @@ export function pitStats(race: RaceData, series: Map<string, DriverSeries>): Pit
     if (stops.length === 0) continue;
     const s = series.get(r.driver.driverId);
     if (!s || s.medianClean === null) continue;
+    const medianClean = s.medianClean;
     const estLoss = stops.reduce((acc, p) => {
-      const lapTime = s.lapTimes.get(p.lap);
-      return lapTime === undefined
-        ? acc
-        : acc + Math.max(0, lapTime - (s.medianClean ?? lapTime));
+      let loss = 0;
+      for (const lap of [p.lap, p.lap + 1]) {
+        const lapTime = s.lapTimes.get(lap);
+        if (lapTime !== undefined) loss += Math.max(0, lapTime - medianClean);
+      }
+      return acc + loss;
     }, 0);
     lossRows.push({
       code: r.driver.code,
@@ -353,7 +358,11 @@ export function qualiRows(race: RaceData): QualiRow[] {
     (q): q is typeof q & { bestSec: number } => q.bestSec !== null,
   );
   if (withBest.length === 0) return [];
-  const pole = Math.min(...withBest.map((q) => q.bestSec));
+  // Official qualifying order, gap to the P1 driver's time. Sorting by
+  // best-of-Q1/Q2/Q3 mixed sessions and could reorder vs the grid.
+  const pole =
+    withBest.find((q) => q.position === 1)?.bestSec ??
+    Math.min(...withBest.map((q) => q.bestSec));
   return withBest
     .map((q) => ({
       code: q.driver.code,
@@ -364,7 +373,7 @@ export function qualiRows(race: RaceData): QualiRow[] {
       gapToPole: q.bestSec - pole,
       gapPct: ((q.bestSec - pole) / pole) * 100,
     }))
-    .sort((a, b) => a.bestSec - b.bestSec);
+    .sort((a, b) => a.position - b.position);
 }
 
 export function gridFinish(race: RaceData): {

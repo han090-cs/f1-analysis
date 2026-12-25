@@ -29,6 +29,7 @@ const P = {
     carEntries: "Car entries",
     carPodiums: "Car podiums",
     winRate: "Win rate",
+    unknown: "Not in free data",
   },
   my: {
     title: "Driver နှင့် team profile များ",
@@ -52,6 +53,7 @@ const P = {
     carEntries: "Car entry",
     carPodiums: "Car podium",
     winRate: "နိုင်နှုန်း",
+    unknown: "Free data တွင် မပါ",
   },
 } as const;
 
@@ -71,21 +73,26 @@ export function ProfilesTab({ season, lang, initialDriverId, initialConstructorI
   const teams = season.constructorStandings;
   const [driverId, setDriverId] = useState<string | null>(initialDriverId ?? null);
   const [constructorId, setConstructorId] = useState<string | null>(initialConstructorId ?? null);
-  const activeDriver = driverId ?? drivers[0]?.driverId ?? null;
-  const activeTeam = constructorId ?? teams[0]?.constructorId ?? null;
+  // A selection carried over from another season may not exist here.
+  const activeDriver =
+    (driverId !== null && drivers.some((d) => d.driverId === driverId) ? driverId : null) ??
+    drivers[0]?.driverId ?? null;
+  const activeTeam =
+    (constructorId !== null && teams.some((tm) => tm.constructorId === constructorId) ? constructorId : null) ??
+    teams[0]?.constructorId ?? null;
 
   const driverQ = useQuery({
     queryKey: ["driver-profile", activeDriver],
     queryFn: () => api.getDriverProfile({ driverId: activeDriver as string, force: false }),
     enabled: activeDriver !== null,
-    staleTime: Infinity,
+    staleTime: Infinity, retry: false,
   });
   const teamQ = useQuery({
     queryKey: ["constructor-profile", activeTeam],
     queryFn: () =>
       api.getConstructorProfile({ constructorId: activeTeam as string, force: false }),
     enabled: activeTeam !== null,
-    staleTime: Infinity,
+    staleTime: Infinity, retry: false,
   });
 
   const d = driverQ.data;
@@ -118,7 +125,7 @@ export function ProfilesTab({ season, lang, initialDriverId, initialConstructorI
           </select>
         </label>
 
-        {driverQ.isPending && (
+        {activeDriver !== null && driverQ.isPending && (
           <div className="py-6" role="status" aria-label={t.loading}>
             <p className="text-[var(--dim)]">{t.loading}</p>
             <div className="mt-3 space-y-3" aria-hidden="true">
@@ -145,7 +152,7 @@ export function ProfilesTab({ season, lang, initialDriverId, initialConstructorI
               <span className="tnum text-lg font-bold text-[var(--dim)]">{d.code}</span>
             </p>
             <p className="mt-1 text-[var(--dim)]">
-              {t.nationality}: {d.nationality} · {t.born}: <span className="tnum">{d.dateOfBirth}</span> ·{" "}
+              {t.nationality}: {d.nationality || "—"} · {t.born}: <span className="tnum">{d.dateOfBirth || "—"}</span> ·{" "}
               {t.seasons}: <span className="tnum">{seasonRange.driver}</span>
             </p>
             <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
@@ -163,7 +170,7 @@ export function ProfilesTab({ season, lang, initialDriverId, initialConstructorI
               />
               <Stat label={t.fastestLaps} value={String(d.fastestLaps)} />
               <Stat label={t.p1Starts} value={String(d.p1Starts)} />
-              <Stat label={t.sprintWins} value={String(d.sprintWins)} />
+              <Stat label={t.sprintWins} value="—" sub={t.unknown} />
               <Stat label={t.teams} value={String(d.teams.length)} sub={d.teams.map((x) => x.name).join(" · ")} />
             </div>
           </div>
@@ -186,7 +193,7 @@ export function ProfilesTab({ season, lang, initialDriverId, initialConstructorI
             ))}
           </select>
         </label>
-        {teamQ.isPending && <p className="py-6 text-[var(--dim)]">{t.loading}</p>}
+        {activeTeam !== null && teamQ.isPending && <p className="py-6 text-[var(--dim)]">{t.loading}</p>}
         {teamQ.isError && (
           <div className="py-6">
             <p className="text-[var(--dim)]">{t.loadError}</p>
@@ -202,7 +209,7 @@ export function ProfilesTab({ season, lang, initialDriverId, initialConstructorI
               <span className="serif text-3xl font-bold">{c.name}</span>
             </p>
             <p className="mt-1 text-[var(--dim)]">
-              {t.nationality}: {c.nationality} · {t.seasons}: <span className="tnum">{seasonRange.team}</span>
+              {t.nationality}: {c.nationality || "—"} · {t.seasons}: <span className="tnum">{seasonRange.team}</span>
             </p>
             <div className="mt-5 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
               <Stat label={t.carEntries} value={String(c.carEntries)} />

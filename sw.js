@@ -15,7 +15,7 @@
 //  - API/data: network-first, only successful responses cached;
 //  - CACHE name is stamped by build.mjs with the entry hash, so every
 //    release purges the previous cache on activate.
-const CACHE = "f1-analysis-main-pyps5sf8";
+const CACHE = "f1-analysis-main-p96mygmq";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) =>

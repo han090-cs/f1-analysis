@@ -58,13 +58,150 @@ function parseTimeSec(text: string): number | null {
   return parts.reduce((acc, p) => acc * 60 + p, 0);
 }
 
-async function fetchJson(path: string, signal: AbortSignal): Promise<Json> {
-  const res = await fetch(`${API}/${path}`, {
-    signal,
-    headers: { accept: "application/json" },
+// --- Jolpica rate-limit gate -------------------------------------------
+// Jolpica is a free shared API and answers bursts with HTTP 429 (seen in
+// the 2026-12-25 audit: profile/compare views fired dozens of parallel
+// requests and most failed). Every request therefore goes through one
+// gate: at most 2 in flight, starts spaced >=260 ms apart, identical
+// in-flight paths deduped, successes cached for 60 s (absorbs tab
+// switches / re-renders), and 429/5xx/network failures retried with
+// exponential backoff + jitter honouring Retry-After. A 429 also sets a
+// global cooldown so queued requests wait instead of hammering. If a
+// refresh ultimately fails but a stale copy exists, the stale copy is
+// served rather than erroring the tab.
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const MAX_CONCURRENT = 2;
+const MIN_START_GAP_MS = 260;
+const JSON_CACHE_TTL_MS = 60_000;
+const MAX_ATTEMPTS = 4;
+
+let activeRequests = 0;
+let nextStartAt = 0;
+let cooldownUntil = 0;
+interface SlotWaiter {
+  signal: AbortSignal;
+  resolve: (release: () => void) => void;
+  reject: (err: Error) => void;
+  onAbort: () => void;
+}
+const slotQueue: SlotWaiter[] = [];
+let pumpTimer: ReturnType<typeof setTimeout> | null = null;
+
+function pumpQueue(): void {
+  while (activeRequests < MAX_CONCURRENT && slotQueue.length > 0) {
+    const earliest = Math.max(nextStartAt, cooldownUntil);
+    const wait = earliest - Date.now();
+    if (wait > 0) {
+      if (pumpTimer === null) {
+        pumpTimer = setTimeout(() => {
+          pumpTimer = null;
+          pumpQueue();
+        }, wait);
+      }
+      return;
+    }
+    const waiter = slotQueue.shift() as SlotWaiter;
+    waiter.signal.removeEventListener("abort", waiter.onAbort);
+    if (waiter.signal.aborted) {
+      waiter.reject(new DOMException("Aborted", "AbortError"));
+      continue;
+    }
+    activeRequests += 1;
+    nextStartAt = Date.now() + MIN_START_GAP_MS;
+    let released = false;
+    waiter.resolve(() => {
+      if (released) return;
+      released = true;
+      activeRequests -= 1;
+      pumpQueue();
+    });
+  }
+}
+
+function acquireSlot(signal: AbortSignal): Promise<() => void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const waiter: SlotWaiter = {
+      signal,
+      resolve,
+      reject,
+      onAbort: () => {
+        const i = slotQueue.indexOf(waiter);
+        if (i >= 0) slotQueue.splice(i, 1);
+        reject(new DOMException("Aborted", "AbortError"));
+      },
+    };
+    signal.addEventListener("abort", waiter.onAbort, { once: true });
+    slotQueue.push(waiter);
+    pumpQueue();
   });
-  if (!res.ok) throw new Error(`Jolpica API ${res.status} for ${path}`);
-  return asObj(await res.json());
+}
+
+function retryAfterMs(res: Response): number | null {
+  const raw = res.headers.get("retry-after");
+  if (!raw) return null;
+  const secs = Number(raw);
+  if (Number.isFinite(secs)) return Math.max(0, secs * 1000);
+  const when = Date.parse(raw);
+  return Number.isFinite(when) ? Math.max(0, when - Date.now()) : null;
+}
+
+const jsonCache = new Map<string, { data: Json; at: number }>();
+const jsonInFlight = new Map<string, Promise<Json>>();
+
+async function fetchJson(path: string, signal: AbortSignal): Promise<Json> {
+  const hit = jsonCache.get(path);
+  if (hit && Date.now() - hit.at < JSON_CACHE_TTL_MS) return hit.data;
+  const flying = jsonInFlight.get(path);
+  if (flying) return flying; // dedupe: one network request per path
+  const promise = (async (): Promise<Json> => {
+    try {
+      let lastErr: Error = new Error(`Jolpica API request failed for ${path}`);
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        const release = await acquireSlot(signal);
+        let retryWaitMs: number | null = null;
+        try {
+          const res = await fetch(`${API}/${path}`, {
+            signal,
+            headers: { accept: "application/json" },
+          });
+          if (res.ok) {
+            const data = asObj(await res.json());
+            jsonCache.set(path, { data, at: Date.now() });
+            return data;
+          }
+          lastErr = new Error(`Jolpica API ${res.status} for ${path}`);
+          if (res.status === 429 || res.status >= 500) {
+            const backoff = 1000 * 2 ** attempt + Math.random() * 400;
+            retryWaitMs = Math.min(20_000, Math.max(retryAfterMs(res) ?? 0, backoff));
+          } else {
+            throw lastErr; // other 4xx: retrying cannot help
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") throw err;
+          if (err === lastErr) throw err;
+          // Network failure: brief global cooldown, then retry.
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          retryWaitMs = Math.min(8_000, 600 * 2 ** attempt + Math.random() * 300);
+        } finally {
+          release();
+        }
+        if (attempt === MAX_ATTEMPTS - 1 || retryWaitMs === null) break;
+        // Cooldown gates every queued request, not just this retry; the
+        // next acquireSlot() call waits it out, so no extra sleep here.
+        cooldownUntil = Math.max(cooldownUntil, Date.now() + retryWaitMs);
+      }
+      if (hit) return hit.data; // stale copy beats a dead tab
+      throw lastErr;
+    } finally {
+      jsonInFlight.delete(path);
+    }
+  })();
+  jsonInFlight.set(path, promise);
+  return promise;
 }
 
 /**
@@ -83,9 +220,10 @@ async function fetchAllPages(
   const pages: Json[] = [first];
   const offsets: number[] = [];
   for (let o = 100; o < total; o += 100) offsets.push(o);
-  // Small parallel batches: polite to a free API, still fast for laps.
-  for (let i = 0; i < offsets.length; i += 4) {
-    const batch = offsets.slice(i, i + 4);
+  // Pairs only; the rate-limit gate in fetchJson caps real concurrency
+  // and spacing regardless of how many callers run in parallel.
+  for (let i = 0; i < offsets.length; i += 2) {
+    const batch = offsets.slice(i, i + 2);
     const got = await Promise.all(
       batch.map((o) => fetchJson(`${basePath}${sep}limit=100&offset=${o}`, signal)),
     );
@@ -646,11 +784,13 @@ async function fetchCalendar(season: number, signal: AbortSignal): Promise<Calen
       const slot = asObj(race[key]);
       const date = asStr(slot.date);
       const time = asStr(slot.time);
-      if (date) sessions.push({ name, startUtc: `${date}T${time || "00:00:00Z"}` });
+      // Date-only entries (most pre-2000s sessions) have no real start
+      // time; inventing midnight UTC showed a fake 06:30 Myanmar start.
+      if (date && time) sessions.push({ name, startUtc: `${date}T${time}` });
     }
     const raceDate = asStr(race.date);
     const raceTime = asStr(race.time);
-    if (raceDate) sessions.push({ name: "Race", startUtc: `${raceDate}T${raceTime || "00:00:00Z"}` });
+    if (raceDate && raceTime) sessions.push({ name: "Race", startUtc: `${raceDate}T${raceTime}` });
     sessions.sort((a, b) => a.startUtc.localeCompare(b.startUtc));
     return { ...raceMetaOf(race), sessions };
   });
@@ -659,21 +799,16 @@ async function fetchCalendar(season: number, signal: AbortSignal): Promise<Calen
 
 /** MRData.total for a list endpoint (limit=1 keeps payloads tiny). */
 async function totalOf(path: string, signal: AbortSignal): Promise<number> {
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const page = await fetchJson(`${path}?limit=1`, signal);
-      return asNum(asObj(page.MRData).total);
-    } catch (err) {
-      // 404 = endpoint does not exist (e.g. sprint/1 totals) — no retry.
-      if (String(err).includes("404")) return 0;
-      // Jolpica rate-limits bursts; back off and retry before giving up.
-      await sleep(800 * (attempt + 1));
-    }
+  // fetchJson already queues, backs off on 429 and retries; a second
+  // retry loop here would multiply requests against the rate limit.
+  // 404 = endpoint does not exist (e.g. sprint/1 totals).
+  try {
+    const page = await fetchJson(`${path}?limit=1`, signal);
+    return asNum(asObj(page.MRData).total);
+  } catch {
+    return 0;
   }
-  return 0;
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function fetchDriverProfile(
   driverId: string,
@@ -807,25 +942,45 @@ const lapsKey = "f1-laps-v1";
 // ---------- client api (same shape the UI used against the server) ----------
 
 const cache = new Map<string, { data: unknown; fetchedAt: string }>();
+const loadInFlight = new Map<string, Promise<unknown>>();
 
-async function load<T>(key: string, force: boolean, fetcher: () => Promise<T>) {
+type Loaded<T> = T & { fetchedAt: string; status: RefreshStatus };
+
+async function load<T>(
+  key: string,
+  force: boolean,
+  fetcher: () => Promise<T>,
+): Promise<Loaded<T>> {
   const hit = cache.get(key);
   if (hit && !force) {
     return { ...(hit.data as object), fetchedAt: hit.fetchedAt,
-      status: { state: "ok", lastSuccessAt: hit.fetchedAt } as RefreshStatus } as T & { fetchedAt: string; status: RefreshStatus };
+      status: { state: "ok", lastSuccessAt: hit.fetchedAt } as RefreshStatus } as Loaded<T>;
   }
-  try {
-    const data = await fetcher();
-    const fetchedAt = new Date().toISOString();
-    cache.set(key, { data, fetchedAt });
-    return { ...(data as object), fetchedAt,
-      status: { state: "ok", lastSuccessAt: fetchedAt } as RefreshStatus } as T & { fetchedAt: string; status: RefreshStatus };
-  } catch (err) {
-    if (hit) {
-      return { ...(hit.data as object), fetchedAt: hit.fetchedAt,
-        status: { state: "ok", lastSuccessAt: hit.fetchedAt } as RefreshStatus } as T & { fetchedAt: string; status: RefreshStatus };
+  // Dedupe concurrent identical bundle loads (several tabs ask for the
+  // same season/race bundle at once; each duplicate used to refetch).
+  if (force) jsonCache.clear(); // explicit refresh must really refetch
+  const flying = loadInFlight.get(key) as Promise<Loaded<T>> | undefined;
+  if (flying) return flying;
+  const promise = (async (): Promise<Loaded<T>> => {
+    try {
+      const data = await fetcher();
+      const fetchedAt = new Date().toISOString();
+      cache.set(key, { data, fetchedAt });
+      return { ...(data as object), fetchedAt,
+        status: { state: "ok", lastSuccessAt: fetchedAt } as RefreshStatus } as Loaded<T>;
+    } catch (err) {
+      if (hit) {
+        return { ...(hit.data as object), fetchedAt: hit.fetchedAt,
+          status: { state: "ok", lastSuccessAt: hit.fetchedAt } as RefreshStatus } as Loaded<T>;
+      }
+      throw err;
     }
-    throw err;
+  })();
+  loadInFlight.set(key, promise);
+  try {
+    return await promise;
+  } finally {
+    loadInFlight.delete(key);
   }
 }
 

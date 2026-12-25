@@ -47,17 +47,25 @@ const clampNum = (v: unknown, lo: number, hi: number, fallback: number): number 
   typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
 
 function sanitize(s: F1Settings): F1Settings {
+  const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
   return {
-    ...s,
+    units: s.units === "mph" ? "mph" : "kmh",
+    sound: bool(s.sound, DEFAULTS.sound),
+    quality: ["auto", "high", "medium", "low"].includes(s.quality) ? s.quality : DEFAULTS.quality,
+    mirror: s.mirror === true || s.mirror === false ? s.mirror : null,
+    coach: bool(s.coach, DEFAULTS.coach),
+    coachVoice: bool(s.coachVoice, DEFAULTS.coachVoice),
+    racingLine: bool(s.racingLine, DEFAULTS.racingLine),
+    fovEffect: bool(s.fovEffect, DEFAULTS.fovEffect),
     volume: clampNum(s.volume, 0, 1, DEFAULTS.volume),
     racingLineLevel: ["full", "braking", "minimal"].includes(s.racingLineLevel)
       ? s.racingLineLevel
       : DEFAULTS.racingLineLevel,
-    steerSensitivity: clampNum(s.steerSensitivity, 0.6, 1.6, 1),
-    throttleCurve: clampNum(s.throttleCurve, 0.6, 1.8, 1),
-    brakeCurve: clampNum(s.brakeCurve, 0.6, 1.8, 1),
-    cameraHeight: clampNum(s.cameraHeight, 0.7, 1.6, 1),
-    cameraDistance: clampNum(s.cameraDistance, 0.7, 1.5, 1),
+    steerSensitivity: clampNum(s.steerSensitivity, 0.6, 1.6, DEFAULTS.steerSensitivity),
+    throttleCurve: clampNum(s.throttleCurve, 0.6, 1.8, DEFAULTS.throttleCurve),
+    brakeCurve: clampNum(s.brakeCurve, 0.6, 1.8, DEFAULTS.brakeCurve),
+    cameraHeight: clampNum(s.cameraHeight, 0.7, 1.6, DEFAULTS.cameraHeight),
+    cameraDistance: clampNum(s.cameraDistance, 0.7, 1.5, DEFAULTS.cameraDistance),
   };
 }
 
@@ -95,6 +103,9 @@ export function saveSettings(patch: Partial<F1Settings>): F1Settings {
     window.localStorage.setItem(KEY, JSON.stringify(next));
     if (patch.mirror !== undefined && patch.mirror !== null) {
       window.localStorage.setItem("f1-mirror", patch.mirror ? "1" : "0");
+    } else if (patch.mirror === null) {
+      // Auto: clear the legacy key so migration cannot resurrect it.
+      window.localStorage.removeItem("f1-mirror");
     }
     if (patch.coach !== undefined) window.localStorage.setItem("f1-coach", patch.coach ? "1" : "0");
     if (patch.coachVoice !== undefined) {

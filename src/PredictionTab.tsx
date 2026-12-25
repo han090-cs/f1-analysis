@@ -584,7 +584,7 @@ function WeatherEloSection({ lang }: { lang: Lang }) {
 const PO = {
   en: {
     title: "Pit strategy optimizer",
-    note: "Simulation from this race's real lap times: tyre degradation is the pooled slope of clean lap time against tyre age, pit loss is the median real pit-lane time. The model is compound-neutral (soft/medium/hard pace differences are not in the lap-time feed), so when two strategies land within about a second it is a toss-up, not a verdict. Traffic, safety cars and undercut battles are not simulated.",
+    note: "Simulation from this race's real lap times: tyre degradation is the pooled slope of clean lap time against tyre age plus an assumed 0.04 s/lap fuel-burn correction (same assumption as the Analysis tab — without it fuel burn masks tyre wear and the model wrongly prefers 0 stops), pit loss is the median real pit-lane time. The model is compound-neutral (soft/medium/hard pace differences are not in the lap-time feed), so when two strategies land within about a second it is a toss-up, not a verdict. Traffic, safety cars and undercut battles are not simulated.",
     noData: "Not enough lap/pit data in this race to simulate strategies.",
     degradation: "Degradation",
     pitLoss: "Pit loss (median lane time)",
@@ -597,11 +597,12 @@ const PO = {
     stops1: "1 stop",
     stops2: "2 stops",
     caveat:
-      "Reference check, Abu Dhabi 2026: degradation +0.084 s/lap (R² 0.84), pit loss 23.3s; best 1-stop lap 30, best 2-stop laps 19 & 36 — but compound-neutral the gap was only 0.33s, a toss-up. Piastri finished 2nd on a 1-stop.",
+      "0 stops is shown only as a model comparison — a dry race requires two tyre compounds, so the best legal strategy is 1 or 2 stops.",
+    notAllowed: "not allowed",
   },
   my: {
     title: "Pit strategy optimizer",
-    note: "ဒီပြိုင်ပွဲ lap time အစစ်များမှ simulation ဖြစ်သည် — tyre degradation က clean lap time နှင့် tyre age ၏ pooled slope၊ pit loss က pit-lane အချိန် အစစ် median ဖြစ်သည်။ Model က compound-neutral ဖြစ်သည် (soft/medium/hard pace ကွာခြားချက်က lap-time feed တွင် မပါ)၊ ထို့ကြောင့် strategy နှစ်ခု တစ်စက္ကန့်ခန့်အတွင်း ကွာလျှင် အဖြေမဟုတ်ဘဲ toss-up ဖြစ်သည်။ Traffic၊ safety car နှင့် undercut တိုက်ပွဲများ မပါပါ။",
+    note: "ဒီပြိုင်ပွဲ lap time အစစ်များမှ simulation ဖြစ်သည် — tyre degradation က clean lap time နှင့် tyre age ၏ pooled slope ကို fuel-burn correction 0.04 s/lap ပေါင်းထားသည် (Analysis tab နှင့် တူညီသော ယူဆချက်)၊ pit loss က pit-lane အချိန် အစစ် median ဖြစ်သည်။ Model က compound-neutral ဖြစ်သည် (soft/medium/hard pace ကွာခြားချက်က lap-time feed တွင် မပါ)၊ ထို့ကြောင့် strategy နှစ်ခု တစ်စက္ကန့်ခန့်အတွင်း ကွာလျှင် အဖြေမဟုတ်ဘဲ toss-up ဖြစ်သည်။ Traffic၊ safety car နှင့် undercut တိုက်ပွဲများ မပါပါ။",
     noData: "Strategy simulation အတွက် ဒီပြိုင်ပွဲတွင် lap/pit data မလုံလောက်ပါ။",
     degradation: "Degradation",
     pitLoss: "Pit loss (lane time median)",
@@ -614,7 +615,8 @@ const PO = {
     stops1: "1 stop",
     stops2: "2 stop",
     caveat:
-      "Reference စစ်ဆေးမှု Abu Dhabi 2026: degradation +0.084 s/lap (R² 0.84), pit loss 23.3s; အကောင်းဆုံး 1-stop lap 30, 2-stop lap 19 & 36 — သို့သော် compound-neutral ကွာခြားချက်က 0.33s သာ ဖြစ်ပြီး toss-up ဖြစ်သည်။ Piastri က 1-stop ဖြင့် P2 ပြီးခဲ့သည်။",
+      "0 stop က model နှိုင်းယှဉ်ရန်အတွက်သာ ပြထားသည် — dry race တွင် compound နှစ်မျိုး သုံးရသဖြင့် တရားဝင် အကောင်းဆုံးက 1 stop သို့မဟုတ် 2 stop ဖြစ်သည်။",
+    notAllowed: "မရပါ",
   },
 } as const;
 
@@ -649,7 +651,11 @@ function PitOptimizerSection({
     }
     const reg = regress(ages, deltas);
     if (totalLaps < 20 || pitLoss === null || !reg) return null;
-    const deg = Math.max(0, reg.slope);
+    // Observed slope = tyre wear - fuel-burn benefit; add the assumed
+    // fuel rate back (fuel effect depends on lap, not stops, so it
+    // cancels between strategies). Uncorrected Abu Dhabi 2026 slope was
+    // +0.022 s/lap and the model wrongly crowned 0 stops.
+    const deg = Math.max(0, reg.slope + 0.04);
     const base = median(
       [...series.values()].map((s) => s.medianClean).filter((v): v is number => v !== null),
     ) ?? 90;
@@ -688,7 +694,11 @@ function PitOptimizerSection({
       return { best: best as { stops: number[]; total: number }, all };
     };
     const strategies = [0, 1, 2].map((n) => ({ n, ...bestOf(n) }));
-    const bestTotal = Math.min(...strategies.map((s) => s.best.total));
+    // Best *legal* strategy: dry races require two compounds (0 stops
+    // stays in the table only as a model comparison).
+    const bestTotal = Math.min(
+      ...strategies.filter((s) => s.n >= 1).map((s) => s.best.total),
+    );
     return { totalLaps, pitLoss, deg, r2: reg.r2, strategies, bestTotal };
   }, [race, series]);
 
@@ -727,12 +737,16 @@ function PitOptimizerSection({
                       : "—";
                   const delta = best.total - result.bestTotal;
                   return (
-                    <tr key={n} style={delta === 0 ? { background: "var(--panel-2)" } : undefined}>
+                    <tr key={n} style={delta === 0 && n >= 1 ? { background: "var(--panel-2)" } : undefined}>
                       <td className="font-bold">{n === 0 ? t.stops0 : n === 1 ? t.stops1 : t.stops2}</td>
                       <td className="tnum">{best.stops.length > 0 ? best.stops.join(" & ") : "—"}</td>
                       <td className="tnum hidden text-[var(--dim)] sm:table-cell">{window}</td>
-                      <td className="tnum text-right font-bold" style={{ color: delta === 0 ? "var(--good)" : undefined }}>
-                        {delta === 0 ? "best" : `+${delta.toFixed(2)}s`}
+                      <td className="tnum text-right font-bold" style={{ color: delta === 0 && n >= 1 ? "var(--good)" : undefined }}>
+                        {n === 0
+                          ? `${delta >= 0 ? "+" : "−"}${Math.abs(delta).toFixed(2)}s (${t.notAllowed})`
+                          : delta === 0
+                            ? "best"
+                            : `+${delta.toFixed(2)}s`}
                       </td>
                     </tr>
                   );

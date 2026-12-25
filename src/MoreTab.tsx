@@ -12,7 +12,7 @@ const M = {
     settingsNote: "Saved on this device only. Drive mode uses the same settings.",
     units: "Speed units", kmh: "km/h", mph: "mph",
     sound: "Engine sound", volume: "Sound volume",
-    quality: "Graphics quality (Drive 3D)",
+    quality: "Graphics quality (Drive 3D)", qAuto: "Auto", qHigh: "High", qMed: "Med", qLow: "Low",
     language: "Language",
     mirror: "Rear mirror (Drive)", mirrorAuto: "Auto (off on phones)",
     coach: "Driving coach", coachVoice: "Coach voice",
@@ -40,7 +40,7 @@ const M = {
     settingsNote: "ဒီ device တွင်သာ သိမ်းသည်။ Drive mode က settings အတူတူ သုံးသည်။",
     units: "အရှိန် unit", kmh: "km/h", mph: "mph",
     sound: "Engine အသံ", volume: "အသံ volume",
-    quality: "Graphics quality (Drive 3D)",
+    quality: "Graphics quality (Drive 3D)", qAuto: "Auto", qHigh: "အမြင့်", qMed: "အလတ်", qLow: "အနိမ့်",
     language: "ဘာသာစကား",
     mirror: "နောက်ကြည့်မှန် (Drive)", mirrorAuto: "Auto (ဖုန်းတွင် ပိတ်)",
     coach: "Driving coach (နည်းပြ)", coachVoice: "Coach အသံ",
@@ -70,11 +70,10 @@ const SHORTCUTS: [string, string, string][] = [
   ["?", "Open Settings & more (shortcuts list)", "Settings & more ဖွင့် (shortcut စာရင်း)"],
   ["W A S D / Arrow keys", "Drive: throttle, steer, brake", "Drive: throttle၊ steer၊ brake"],
   ["P or Esc", "Drive: pause / resume", "Drive: pause / resume"],
-  ["C", "Drive: cockpit camera", "Drive: cockpit camera"],
+  ["C", "Drive: cycle camera (chase / cockpit)", "Drive: camera ပြောင်း (chase / cockpit)"],
   ["F", "Drive: fullscreen", "Drive: fullscreen"],
   ["M", "Drive: rear mirror on/off", "Drive: နောက်ကြည့်မှန် ဖွင့်/ပိတ်"],
   ["O", "Drive: photo mode (orbit camera, save PNG)", "Drive: photo mode (orbit camera၊ PNG သိမ်း)"],
-  ["Space", "Track map: play / pause replay", "Track map: replay play / pause"],
 ];
 
 const CREDITS: [string, string, string][] = [
@@ -101,13 +100,12 @@ const CHANGELOG: [string, string, string][] = [
 
 const PERF: [string, string][] = [
   ["index.html", "~3 KB"],
-  ["First-load JS (track map + race shell)", "~430 KB"],
-  ["First-load CSS", "~36 KB"],
-  ["Drive 3D chunk (Three.js + game, lazy)", "~620 KB"],
-  ["3D models (17 GLB, lazy with Drive 3D)", "~418 KB total"],
-  ["Prediction / ML chunks (lazy)", "~450 KB + data"],
-  ["Explore / Settings chunks (lazy)", "~40 KB"],
-  ["Total assets/ (all chunks + models)", "~2.55 MB"],
+  ["First-load JS (track map + race shell)", "~434 KB"],
+  ["First-load CSS", "~38 KB"],
+  ["Largest lazy chunk (Drive 3D / Three.js)", "~749 KB"],
+  ["3D models (11 GLB, lazy with Drive 3D)", "~161 KB total"],
+  ["All JS chunks (16 files, mostly lazy)", "~2.17 MB"],
+  ["Total assets/ (all chunks + models)", "~2.37 MB"],
 ];
 
 export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => void }) {
@@ -152,7 +150,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
             />
             <span className="tnum font-bold">{Math.round(settings.volume * 100)}%</span>
           </div>
-          {choice(t.quality, settings.quality, [["auto", "Auto"], ["high", "High"], ["medium", "Med"], ["low", "Low"]], (v) => update({ quality: v }))}
+          {choice(t.quality, settings.quality, [["auto", t.qAuto], ["high", t.qHigh], ["medium", t.qMed], ["low", t.qLow]], (v) => update({ quality: v }))}
           {choice(t.language, lang, [["en", "English"], ["my", "မြန်မာ"]], (v) => setLang(v))}
           <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
             <span className="min-w-52 font-bold">{t.mirror}</span>
