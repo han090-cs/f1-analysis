@@ -125,7 +125,7 @@ interface Props {
   };
 }
 
-const COMPOUND_RING: Record<string, string> = { soft: "#e10600", medium: "#ffd12e", hard: "#f2f0ea", wet: "#3671c6" };
+const COMPOUND_RING: Record<string, string> = { soft: "#e10600", medium: "#ffd12e", hard: "#f2f0ea", wet: "#3671c6", inter: "#43b02a", intermediate: "#43b02a" };
 
 interface CarRig {
   group: THREE.Group;

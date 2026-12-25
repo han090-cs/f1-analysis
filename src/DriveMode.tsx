@@ -2889,7 +2889,7 @@ export function DriveMode({
             })}
           </span>
           <span className="tnum"><span className="eyebrow hud-label mr-2">{t.compound}</span><span className="font-bold" style={{ color: COMPOUND_COLOR[car.compound] }}>{COMPOUND_LETTER[car.compound]}</span></span>
-          <span className="tnum hud-optional" title={`${t.tyreTemp}: ${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}`}>
+          <span className="tnum" title={`${t.tyreTemp}: ${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}`}>
             <span className="eyebrow mr-2">{t.tyreTemp}</span>
             <span className="font-bold" style={{ color: car.tyreTemp < 82 ? "#7aa7c7" : car.tyreTemp > 114 ? "var(--accent)" : "var(--good)" }}>
               {Math.round(car.tyreTemp)}°C
