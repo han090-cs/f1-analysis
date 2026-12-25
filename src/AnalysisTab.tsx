@@ -594,11 +594,11 @@ export function AnalysisTab({
             {quali.map((q) => {
               const maxGap = quali[quali.length - 1]?.gapToPole ?? 1;
               return (
-                <div key={q.code} className="flex items-center gap-3">
-                  <span className="w-24 flex-none">
+                <div key={q.code} className="flex items-center gap-2 sm:gap-3">
+                  <span className="w-14 flex-none sm:w-24">
                     <TeamCode code={q.code} constructorId={q.constructorId} />
                   </span>
-                  <span className="tnum w-24 flex-none text-sm">{fmtLap(q.bestSec)}</span>
+                  <span className="tnum w-[4.5rem] flex-none text-sm sm:w-24">{fmtLap(q.bestSec)}</span>
                   <span className="relative h-4 flex-1">
                     <span
                       className="absolute top-0 h-full"
@@ -610,7 +610,7 @@ export function AnalysisTab({
                       }}
                     />
                   </span>
-                  <span className="tnum w-28 flex-none text-right text-sm">
+                  <span className="tnum w-24 flex-none text-right text-sm sm:w-28">
                     {q.gapToPole === 0 ? "POLE" : `+${q.gapToPole.toFixed(3)}s`}
                     <span className="text-[var(--dim)]"> ({q.gapPct.toFixed(2)}%)</span>
                   </span>
@@ -642,8 +642,8 @@ export function AnalysisTab({
             <p className="mt-1 max-w-3xl text-sm text-[var(--dim)]">{t.overtakesNote}</p>
             <div className="mt-4 space-y-1">
               {story.gainsByDriver.slice(0, 8).map((g) => (
-                <div key={g.code} className="flex items-center gap-3">
-                  <span className="w-24 flex-none">
+                <div key={g.code} className="flex items-center gap-2 sm:gap-3">
+                  <span className="w-14 flex-none sm:w-24">
                     <TeamCode code={g.code} constructorId={g.constructorId} />
                   </span>
                   <span className="relative h-4 flex-1">
@@ -657,7 +657,7 @@ export function AnalysisTab({
                       }}
                     />
                   </span>
-                  <span className="tnum w-24 flex-none text-right text-sm">
+                  <span className="tnum w-20 flex-none text-right text-sm sm:w-24">
                     {g.gains} {t.gains}
                   </span>
                 </div>

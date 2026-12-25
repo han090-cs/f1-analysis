@@ -33,7 +33,7 @@ export function exportSvgPng(svg: SVGSVGElement, name: string): void {
   clone.setAttribute("width", String(w));
   clone.setAttribute("height", String(h));
   const bg =
-    getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || "#121110";
+    getComputedStyle(document.documentElement).getPropertyValue("--bg").trim() || "#0e0e12";
   const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
   rect.setAttribute("x", String(vb[0] ?? 0));
   rect.setAttribute("y", String(vb[1] ?? 0));
@@ -267,23 +267,23 @@ export function LineChart({
       >
         {yTicks.map((v) => (
           <g key={v}>
-            <line x1={m.l} x2={width - m.r} y1={sy(v)} y2={sy(v)} stroke="#8d887a" strokeOpacity={0.35} strokeWidth={1} />
-            <text x={m.l - 8} y={sy(v) + 4} textAnchor="end" fontSize={11} fill="#8d887a" className="tnum">
+            <line x1={m.l} x2={width - m.r} y1={sy(v)} y2={sy(v)} stroke="#8a8578" strokeOpacity={0.35} strokeWidth={1} />
+            <text x={m.l - 8} y={sy(v) + 4} textAnchor="end" fontSize={11} fill="#8a8578" className="tnum">
               {yFormat(v)}
             </text>
           </g>
         ))}
-        <line x1={m.l} x2={width - m.r} y1={height - m.b} y2={height - m.b} stroke="#8d887a" strokeOpacity={0.7} strokeWidth={1} />
+        <line x1={m.l} x2={width - m.r} y1={height - m.b} y2={height - m.b} stroke="#8a8578" strokeOpacity={0.7} strokeWidth={1} />
         {xTicks.map((v) => (
-          <text key={v} x={sx(v)} y={height - 8} textAnchor="middle" fontSize={11} fill="#8d887a" className="tnum">
+          <text key={v} x={sx(v)} y={height - 8} textAnchor="middle" fontSize={11} fill="#8a8578" className="tnum">
             {Math.round(v)}
           </text>
         ))}
-        <text x={width - m.r} y={height - 8} textAnchor="end" fontSize={11} fill="#8d887a" dy={0} dx={44}>
+        <text x={width - m.r} y={height - 8} textAnchor="end" fontSize={11} fill="#8a8578" dy={0} dx={44}>
           {xLabel}
         </text>
         {hoverX !== null && (
-          <line x1={sx(hoverX)} x2={sx(hoverX)} y1={m.t} y2={height - m.b} stroke="#d63c22" strokeOpacity={0.6} strokeWidth={1} />
+          <line x1={sx(hoverX)} x2={sx(hoverX)} y1={m.t} y2={height - m.b} stroke="#b4552d" strokeOpacity={0.6} strokeWidth={1} />
         )}
         {series.map((s) => {
           // Split into contiguous non-null segments: missing data is a gap.

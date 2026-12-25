@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=Padauk:wght@400;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Titillium+Web:wght@400;600;700&family=Padauk:wght@400;700&display=swap');
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
 
@@ -21,27 +21,21 @@
 
 /* Broadcast timing-screen palette: near-black charcoal, off-white type,
    one sparing F1 red. Dark in both system modes, like a timing tower. */
-/* De-AI design system (2026-12-25): warm charcoal timing sheet, flat
-   panels, hairline rules, one signal red. Colour is reserved for data:
-   team bars, flags, tyre compounds, status. No gradients/glass/glow in
-   the chrome; numerals are tabular mono like a timing tower. */
 :root {
   color-scheme: dark;
-  --bg: #121110;
-  --panel: #1a1917;
-  --panel-2: #22211d;
-  --surface: #1a1917;
-  --text: #ede9df;
-  --dim: #a8a294;
-  --faint: #8d887a;
-  --border: #35332c;
-  --accent: #d63c22;
-  --clay: #d63c22;
+  --bg: #0e0e12;
+  --panel: #16161d;
+  --panel-2: #1c1c24;
+  --surface: #16161d;
+  --text: #f2f0ea;
+  --dim: #9b978c;
+  --faint: #8a867c;
+  --border: #2c2c35;
+  --accent: #e10600;
+  --clay: #e10600;
   --on-accent: #ffffff;
-  --good: #43a673;
-  --warn: #d9a400;
-  --info: #5b8db8;
-  --radius: 2px;
+  --good: #2fbf71;
+  --radius: 0px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface);
   --space-muted: var(--dim);
@@ -50,34 +44,30 @@
 }
 
 body {
-  font-family: "Archivo", "Padauk", "Myanmar Text", system-ui, sans-serif;
+  font-family: "Titillium Web", "Padauk", "Myanmar Text", system-ui, sans-serif;
   background: var(--bg);
   color: var(--text);
-  font-variant-numeric: tabular-nums;
-  -webkit-font-smoothing: antialiased;
 }
-::selection { background: var(--accent); color: var(--on-accent); }
 
-/* Headings: tight grotesque caps, like a printed timing sheet header.
+/* Condensed uppercase display type for headings (broadcast graphic style).
    The legacy .serif class name is kept so every section heading picks it up. */
 .serif, .display {
-  font-family: "Archivo", "Padauk", "Myanmar Text", sans-serif;
-  font-weight: 700;
+  font-family: "Barlow Condensed", "Titillium Web", "Padauk", sans-serif;
   text-transform: uppercase;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.02em;
 }
 
 .tnum {
-  font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
 }
 
 .eyebrow {
-  font-family: "Archivo", "Padauk", "Myanmar Text", sans-serif;
-  font-size: 11px;
+  font-family: "Barlow Condensed", "Titillium Web", "Padauk", sans-serif;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.13em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--dim);
 }
@@ -85,11 +75,16 @@ body {
 .rule { border-top: 1px solid var(--border); }
 .rule-strong { border-top: 3px solid var(--accent); }
 
-/* Masthead rule: signal-red bar over a hairline, flat. */
+/* Checkered-flag strip (start/finish accent), used sparingly */
 .checker {
-  height: 3px;
-  background: var(--accent);
-  border-bottom: 1px solid var(--border);
+  height: 8px;
+  background-image:
+    linear-gradient(45deg, #d8d5cc 25%, transparent 25%, transparent 75%, #d8d5cc 75%),
+    linear-gradient(45deg, #d8d5cc 25%, #101014 25%, #101014 75%, #d8d5cc 75%);
+  background-color: #101014;
+  background-size: 8px 8px;
+  background-position: 0 0, 4px 4px;
+  opacity: 0.85;
 }
 
 .tabbar {
@@ -107,10 +102,10 @@ body {
 .text-tab {
   min-height: 44px;
   padding: 8px 12px;
-  font-family: "Archivo", "Padauk", "Myanmar Text", sans-serif;
-  font-size: 13px;
+  font-family: "Barlow Condensed", "Titillium Web", "Padauk", sans-serif;
+  font-size: 17px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   background: none;
   border: 0;
@@ -122,18 +117,8 @@ body {
 .text-tab:hover { color: var(--text); }
 .text-tab[aria-selected="true"] {
   color: var(--text);
-  background: var(--panel-2);
   border-bottom-color: var(--accent);
 }
-.tab-index {
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--faint);
-  margin-right: 6px;
-  letter-spacing: 0;
-}
-.text-tab[aria-selected="true"] .tab-index { color: var(--accent); }
 
 .u-select {
   appearance: none;
@@ -178,7 +163,7 @@ body {
   padding: 6px 10px 6px 8px;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 2px;
+  border-radius: 0;
   font: inherit;
   font-weight: 600;
   color: var(--dim);
@@ -186,8 +171,7 @@ body {
 }
 .driver-toggle[aria-pressed="true"] {
   color: var(--text);
-  border-color: var(--border);
-  box-shadow: inset 0 -3px 0 var(--accent);
+  border-color: var(--text);
   background: var(--panel-2);
 }
 .team-bar {
@@ -199,8 +183,8 @@ body {
 
 .timing-table { width: 100%; border-collapse: collapse; text-align: left; }
 .timing-table th {
-  font-family: "Archivo", "Padauk", "Myanmar Text", sans-serif;
-  font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+  font-family: "Barlow Condensed", "Titillium Web", "Padauk", sans-serif;
+  font-size: 13px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--dim); padding: 8px 8px 6px 0; border-bottom: 2px solid var(--border);
 }
 .timing-table td { padding: 7px 8px 7px 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
@@ -292,12 +276,12 @@ input[type="range"].scrub::-moz-range-thumb {
   height: min(19vw, 84px);
   min-height: 56px;
   min-width: 56px;
-  border-radius: 6px;
+  border-radius: 14px;
 }
 .drive-pad-small { width: 58px; min-width: 52px; }
 .drive-pad-on {
-  background: rgba(237, 233, 223, 0.85) !important;
-  color: #1a1917 !important;
+  background: rgba(242, 240, 234, 0.85) !important;
+  color: #16161d !important;
   transform: scale(0.96);
 }
 .drive-rst-alert { animation: drive-rst-pulse 1s ease-in-out infinite alternate; }
@@ -325,7 +309,7 @@ input[type="range"].scrub::-moz-range-thumb {
   width: 14px;
   height: 34px;
   border-radius: 7px 7px 3px 3px;
-  border: 1px solid rgba(237, 233, 223, 0.35);
+  border: 1px solid rgba(242, 240, 234, 0.35);
   animation: pit-crew-bob 0.42s ease-in-out infinite alternate;
 }
 @keyframes pit-crew-bob {
@@ -444,12 +428,13 @@ select.u-select { max-width: 100%; }
 /* Loading skeletons (never a blank page while data loads). */
 .skeleton-bar {
   height: 14px;
-  background: var(--panel-2);
+  background: linear-gradient(90deg, var(--panel-2) 25%, #26262f 50%, var(--panel-2) 75%);
+  background-size: 200% 100%;
   animation: skeleton-slide 1.3s ease-in-out infinite;
 }
 @keyframes skeleton-slide {
-  from { opacity: 0.45; }
-  to { opacity: 1; }
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .skeleton-bar { animation: none; }
@@ -492,7 +477,7 @@ select.u-select { max-width: 100%; }
 .tabbar::-webkit-scrollbar { display: none; }
 @media (max-width: 1023px) {
   .tabbar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
-  .text-tab { flex: 0 0 auto; padding: 8px 10px; font-size: 13px; }
+  .text-tab { flex: 0 0 auto; padding: 8px 10px; font-size: 16px; }
 }
 
 /* ---- Data tables on phones (2026-12-25 audit: columns crushed /
@@ -514,8 +499,8 @@ div.overflow-x-auto:has(> table) {
   background:
     linear-gradient(to right, var(--bg) 30%, transparent) left center / 36px 100% no-repeat local,
     linear-gradient(to left, var(--bg) 30%, transparent) right center / 36px 100% no-repeat local,
-    linear-gradient(to right, rgba(237, 233, 223, 0.14), transparent) left center / 10px 100% no-repeat scroll,
-    linear-gradient(to left, rgba(237, 233, 223, 0.14), transparent) right center / 10px 100% no-repeat scroll;
+    radial-gradient(farthest-side at left center, rgba(242, 240, 234, 0.22), transparent) left center / 14px 100% no-repeat scroll,
+    radial-gradient(farthest-side at right center, rgba(242, 240, 234, 0.22), transparent) right center / 14px 100% no-repeat scroll;
 }
 .table-scroll::-webkit-scrollbar,
 div.overflow-x-auto:has(> table)::-webkit-scrollbar { height: 6px; }
@@ -537,7 +522,7 @@ div.overflow-x-auto:has(> table) td:first-child {
   left: 0;
   z-index: 1;
   background: var(--bg);
-  box-shadow: inset -1px 0 0 var(--border);
+  box-shadow: inset -1px 0 0 var(--border), 6px 0 8px -6px rgba(0, 0, 0, 0.65);
 }
 .table-scroll thead th:first-child,
 div.overflow-x-auto:has(> table) thead th:first-child { z-index: 2; }
@@ -653,111 +638,60 @@ div.overflow-x-auto:has(> table) tbody tr:hover td:first-child { background: var
   .drive-coach { bottom:84px !important; }
 }
 
-/* ---- De-AI design system (2026-12-25) ----
-   Mechanics borrowed from broadcast timing towers / printed timing
-   sheets: dense tabular numerals, team colour bars, flat panels,
-   hairline dividers, uppercase micro-labels, one accent. Own style,
-   no series branding. */
-.masthead { padding-top: 14px; }
-.masthead-top {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 10px;
-}
-.masthead .eyebrow { white-space: nowrap; }
-.masthead-title {
-  font-size: 30px;
-  line-height: 1.05;
-  white-space: nowrap;
-}
-.masthead-actions { display: flex; align-items: center; gap: 2px; flex: none; }
-.masthead-actions .text-link {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 6px 8px;
-}
-.race-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 4px 28px;
-  padding: 10px 0 12px;
-  border-bottom: 1px solid var(--border);
-}
-.race-controls .eyebrow { display: block; margin-bottom: 2px; }
-.race-controls .u-select { font-size: 16px; }
+/* ---- Phone tidy (2026-12-26, Ko Han: original design good, tidy a
+   bit — no redesign). Guards against stray horizontal page scroll,
+   sticky tab bar so switching sections never needs a scroll back to
+   the top, one-row chip scrollers instead of 3-5 wrapped rows, and
+   Myanmar text without Latin letter-spacing (it breaks shaping). -- */
+html, body { overflow-x: clip; }
+body { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+img, svg, canvas { max-width: 100%; }
+button, [role="tab"] { touch-action: manipulation; }
+label { min-width: 0; }
+label > .u-select { width: 100%; min-width: 0; }
+:lang(my) .eyebrow,
+:lang(my) .text-tab { letter-spacing: normal; text-transform: none; }
+:lang(my) .serif, :lang(my) .display { letter-spacing: normal; }
 
-/* Tab bar sticks so sections stay reachable on a long phone page. */
-.tabbar {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  margin-top: 0;
-  border-top: 0;
-}
-
-/* Section headings sit on a hairline, not in a card. */
-main section > h2.serif,
-main section > h3.serif {
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 6px;
-}
-
-/* Tables: timing-sheet rows — hairlines, faint alternate row, mono data. */
-main table { font-variant-numeric: tabular-nums; }
-main tbody tr:nth-child(even) td { background: rgba(237, 233, 223, 0.025); }
-main tbody tr:hover td { background: var(--panel); }
-
-/* Flat controls everywhere: 2px radius max in the chrome. */
-button, input, select, textarea { border-radius: 2px; }
-input[type="search"].u-select { border-bottom: 2px solid var(--border); }
-input[type="search"].u-select:focus-visible { border-bottom-color: var(--accent); outline: none; }
-
-/* Key figures / stat blocks read as a timing strip. */
-main dl { border-top: 1px solid var(--border); }
-main dl > div { border-bottom: 1px solid var(--border); padding: 8px 0; }
-
-footer, .credits { font-size: 12px; line-height: 1.6; color: var(--faint); }
-
-@media (max-width: 639px) {
-  /* Phone masthead: one title line, actions on the same baseline,
-     season+race share a row, search full width under them. The old
-     masthead ate ~40% of the first screen before any content. */
-  .masthead { padding-top: 10px; }
-  .masthead-title { font-size: 23px; }
-  .masthead-top { align-items: flex-end; gap: 8px; padding-bottom: 8px; }
-  .masthead-actions .text-link { padding: 6px 5px; font-size: 11px; }
-  .race-controls { gap: 2px 18px; padding: 8px 0 10px; }
-  .race-controls > label:first-child { flex: 0 0 auto; }
-  .race-controls > label:nth-child(2) { flex: 1 1 140px; min-width: 0; }
-  .race-controls > div { flex: 1 1 100%; }
-  .race-controls .u-select { min-height: 40px; font-size: 15px; }
-  main.mx-auto { padding-left: 14px; padding-right: 14px; }
-}
-
-@media (max-width: 639px) {
-  /* Race headline strip: title + 5 key figures in ~half the old height
-     so the tab content starts on the first phone screen. */
-  main section.rule-strong { margin-top: 12px; padding: 10px 12px 4px; }
-  main section.rule-strong h2.serif { font-size: 20px; border-bottom: 0; padding-bottom: 0; }
-  main section.rule-strong dl {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0 14px;
-    margin-top: 8px;
+@media (max-width: 1023px) {
+  .tabbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    box-shadow: 0 6px 14px -10px rgba(0, 0, 0, 0.8);
   }
-  main section.rule-strong dl dd { font-size: 15px; }
-  main section.rule-strong dl > div { padding: 5px 0; }
 }
-.race-controls > label:nth-child(2) .u-select { max-width: 230px; }
+/* Chip groups (drivers / eras / lab rooms): one swipeable row on
+   phones, the original wrapped rows on larger screens. */
 @media (max-width: 639px) {
-  .race-controls > label:nth-child(2) { flex: 0 1 auto; }
-  .race-controls > label:nth-child(2) .u-select { max-width: 200px; }
+  .chip-row-phone {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .chip-row-phone::-webkit-scrollbar { display: none; }
+  .chip-row-phone > * { flex: 0 0 auto; }
+  .driver-toggle { padding: 6px 8px; }
+  /* Track-map live tower: 20 rows at 44px was most of a phone screen. */
+  .tower-row { min-height: 40px; }
 }
-/* Sticky tab bar must not cover the drive HUD when scrolled to Drive. */
-.drive-immersive { position: relative; z-index: 41; }
-.driver-toggle[aria-pressed="true"] { box-shadow: inset 0 -2px 0 var(--accent); }
+/* Tables in plain overflow wrappers get the same no-crush treatment
+   as .table-scroll (cells were still wrapping/crushing). */
+div.overflow-x-auto:has(> table) td { white-space: nowrap; }
+/* Collapsible titles must shrink before the hint pushes off-screen. */
+.collapsible-section > summary > *:first-child { min-width: 0; }
+.collapsible-section .collapsible-hint { flex: none; }
+@media (max-width: 400px) {
+  .collapsible-section .collapsible-hint { display: none; }
+}
+/* Landscape phones: keep content clear of the notch. */
+@media (orientation: landscape) and (max-height: 500px) {
+  main {
+    padding-left: max(1rem, env(safe-area-inset-left));
+    padding-right: max(1rem, env(safe-area-inset-right));
+  }
+}

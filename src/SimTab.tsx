@@ -202,7 +202,7 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
             <span className="eyebrow">{t.dnf}: <span className="tnum">{dnfPct}%</span></span>
             <input
               type="range"
-              className="scrub w-36"
+              className="scrub w-32 sm:w-36"
               aria-label={t.dnf}
               min={0}
               max={15}
@@ -220,7 +220,7 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
           {TEAMS.map(([id, label]) => (
             <label key={id} className="flex items-center gap-3">
               <span className="team-bar" style={{ background: teamColor(id) }} />
-              <span className="w-24 font-bold">{label}</span>
+              <span className="w-20 flex-none font-bold sm:w-24">{label}</span>
               <input
                 type="range"
                 className="scrub flex-1"
@@ -231,7 +231,7 @@ export function SimTab({ season, lang }: { season: SeasonData; lang: Lang }) {
                 value={carFactor[id] ?? 0}
                 onChange={(e) => setCarFactor((prev) => ({ ...prev, [id]: Number(e.target.value) }))}
               />
-              <span className="tnum w-12 text-right font-bold">
+              <span className="tnum w-10 flex-none text-right font-bold sm:w-12">
                 {(carFactor[id] ?? 0) >= 0 ? "+" : ""}{carFactor[id] ?? 0}
               </span>
             </label>

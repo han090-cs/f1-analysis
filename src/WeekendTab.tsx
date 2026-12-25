@@ -224,6 +224,7 @@ function Calendar2027({ lang, t }: { lang: Lang; t: Record<keyof (typeof W)["en"
                   </span>
                 )}
               </p>
+              <div className="overflow-x-auto">
               <table className="timing-table mt-2 text-sm sm:text-base">
                 <tbody>
                   {mine.map((s) => (
@@ -237,6 +238,7 @@ function Calendar2027({ lang, t }: { lang: Lang; t: Record<keyof (typeof W)["en"
                   ))}
                 </tbody>
               </table>
+              </div>
               <span className="hidden">{i}</span>
             </div>
           );
@@ -365,7 +367,7 @@ export function WeekendTab({ season, lang }: { season: SeasonData; lang: Lang })
                   ) : (
                     <p className="tnum mt-2">
                       <span className="eyebrow mr-2">{t.countdown}</span>
-                      <span className="text-3xl font-bold">{countdown}</span>
+                      <span className="text-2xl font-bold sm:text-3xl">{countdown}</span>
                     </p>
                   )}
                 </>
@@ -453,7 +455,8 @@ export function WeekendTab({ season, lang }: { season: SeasonData; lang: Lang })
                       {t.dateOnly}: <span className="font-bold text-[var(--text)]">{w.date}</span>
                     </p>
                   )}
-                  <table className="timing-table mt-2 text-sm sm:text-base">
+                  <div className="overflow-x-auto">
+              <table className="timing-table mt-2 text-sm sm:text-base">
                     <tbody>
                       {w.sessions.map((s) => {
                         const start = new Date(s.startUtc).getTime();
@@ -482,6 +485,7 @@ export function WeekendTab({ season, lang }: { season: SeasonData; lang: Lang })
                       })}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               ))}
             </div>
@@ -531,7 +535,7 @@ export function WeekendTab({ season, lang }: { season: SeasonData; lang: Lang })
                     <span className="flex items-center gap-2">
                       <span className="team-bar" style={{ background: teamColor(r.constructorId) }} />
                       <span className="font-bold">{r.code}</span>
-                      <span className="text-[var(--dim)]">{r.name}</span>
+                      <span className="hidden text-[var(--dim)] sm:inline">{r.name}</span>
                     </span>
                   </td>
                   <td className="tnum text-right font-bold">{r.elo.toFixed(1)}</td>

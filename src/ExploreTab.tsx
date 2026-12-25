@@ -283,7 +283,7 @@ export function ExploreTab({
         )}
         {profA.data && profB.data && (
           <>
-            <div className="mt-4 grid grid-cols-[1fr_auto_auto] items-baseline gap-x-4 gap-y-2 sm:gap-x-8">
+            <div className="mt-4 grid grid-cols-[1fr_auto_auto] items-baseline gap-x-3 gap-y-2 sm:gap-x-8">
               <span />
               {[profA.data, profB.data].map((d, di) => (
                 <span key={`${d.driverId}-${di}`} className="text-right">
@@ -323,15 +323,15 @@ export function ExploreTab({
             ))}
           </select>
         </label>
-        <div className="mt-4 flex flex-wrap gap-6">
+        <div className="mt-4 flex flex-wrap gap-4 sm:gap-6">
           {outline && (
-            <svg viewBox="0 0 280 280" className="h-56 w-56 flex-none border" style={{ borderColor: "var(--border)", background: "var(--panel)" }} role="img" aria-label={outline.name}>
-              <path d={outlinePath} fill="none" stroke="#a8a294" strokeWidth="7" strokeLinejoin="round" />
+            <svg viewBox="0 0 280 280" className="mx-auto h-48 w-48 flex-none border sm:mx-0 sm:h-56 sm:w-56" style={{ borderColor: "var(--border)", background: "var(--panel)" }} role="img" aria-label={outline.name}>
+              <path d={outlinePath} fill="none" stroke="#9b978c" strokeWidth="7" strokeLinejoin="round" />
               <path d={outlinePath} fill="none" stroke="#2b2b31" strokeWidth="4.5" strokeLinejoin="round" />
               <path d={outlinePath} fill="none" stroke="#e8e4da" strokeWidth="1" strokeDasharray="5 5" />
             </svg>
           )}
-          <dl className="grid min-w-64 flex-1 grid-cols-2 gap-x-6 gap-y-4">
+          <dl className="grid min-w-0 flex-1 basis-60 grid-cols-2 gap-x-4 gap-y-4 sm:gap-x-6">
             {[
               [t.location, circuitRace ? `${circuitRace.locality}, ${circuitRace.country}` : t.unknown],
               [t.raceDate, circuitRace?.date ?? t.unknown],

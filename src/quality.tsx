@@ -334,18 +334,18 @@ export function downloadShareCard(opts: {
   canvas.height = H;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  ctx.fillStyle = "#121110";
+  ctx.fillStyle = "#0e0e12";
   ctx.fillRect(0, 0, W, H);
   // Checker strip
   for (let x = 0; x < W; x += 30) {
-    ctx.fillStyle = (x / 30) % 2 === 0 ? "#ede9df" : "#121110";
+    ctx.fillStyle = (x / 30) % 2 === 0 ? "#f2f0ea" : "#0e0e12";
     ctx.fillRect(x, 0, 30, 15);
-    ctx.fillStyle = (x / 30) % 2 === 0 ? "#121110" : "#ede9df";
+    ctx.fillStyle = (x / 30) % 2 === 0 ? "#0e0e12" : "#f2f0ea";
     ctx.fillRect(x, 15, 30, 15);
   }
-  ctx.fillStyle = "#d63c22";
+  ctx.fillStyle = "#e10600";
   ctx.fillRect(0, 30, W, 6);
-  ctx.fillStyle = "#ede9df";
+  ctx.fillStyle = "#f2f0ea";
   ctx.font = "bold 54px Georgia, serif";
   ctx.fillText(opts.title, 60, 120);
   ctx.font = "30px system-ui, sans-serif";
@@ -356,14 +356,14 @@ export function downloadShareCard(opts: {
     const y = 235 + i * 68;
     ctx.fillStyle = teamColor(r.constructorId);
     ctx.fillRect(60, y - 34, 10, 44);
-    ctx.fillStyle = "#ede9df";
+    ctx.fillStyle = "#f2f0ea";
     ctx.font = "bold 38px system-ui, sans-serif";
     ctx.fillText(`${i + 1}. ${r.code}`, 92, y);
     ctx.font = "30px system-ui, sans-serif";
     ctx.fillStyle = "#c9ccd1";
     ctx.fillText(r.name, 300, y);
     ctx.textAlign = "right";
-    ctx.fillStyle = "#ede9df";
+    ctx.fillStyle = "#f2f0ea";
     ctx.font = "bold 38px system-ui, sans-serif";
     ctx.fillText(`${(r.winP * 100).toFixed(1)}%`, 1010, y);
     ctx.font = "26px system-ui, sans-serif";
@@ -373,7 +373,7 @@ export function downloadShareCard(opts: {
     // Win bar
     ctx.fillStyle = "#26262e";
     ctx.fillRect(92, y + 12, 1048, 8);
-    ctx.fillStyle = "#d63c22";
+    ctx.fillStyle = "#e10600";
     ctx.fillRect(92, y + 12, Math.max(4, 1048 * Math.min(1, r.winP)), 8);
   });
   ctx.font = "24px system-ui, sans-serif";

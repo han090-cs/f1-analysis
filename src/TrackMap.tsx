@@ -333,6 +333,8 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
     if (!playing) return;
     let raf = 0;
     let last: number | null = null;
+    let lastRender = 0;
+    let pending = 0;
     const tick = (now: number) => {
       // Clamp both ways: rAF timestamps and performance.now() can disagree
       // in some webviews, and a negative dt must never rewind the race.
@@ -340,7 +342,16 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
       last = now;
       const st = stateRef.current;
       const rate = (totalTime / 60) * st.speedMul; // 1x = full race ~1 min
-      const next = Math.min(totalTime, Math.max(0, st.raceTime + dt * rate));
+      pending += dt * rate;
+      // ~30fps render cap (phone heat): accumulate race time between
+      // renders instead of re-rendering map + tower every frame.
+      if (now - lastRender < 33 && st.raceTime + pending < totalTime) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      lastRender = now;
+      const next = Math.min(totalTime, Math.max(0, st.raceTime + pending));
+      pending = 0;
       setRaceTime(next);
       if (next >= totalTime) {
         setPlaying(false);
@@ -522,7 +533,7 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
           <div className="serif tnum text-3xl leading-tight">
             LAP {leaderLap}
             <span className="text-[var(--dim)]"> / {totalLaps}</span>
-            <span className="ml-4 text-xl text-[var(--dim)]">{fmtClock(raceTime)}</span>
+            <span className="ml-2 text-lg text-[var(--dim)] sm:ml-4 sm:text-xl">{fmtClock(raceTime)}</span>
           </div>
         </div>
         <div className="text-sm text-[var(--dim)]">
@@ -698,6 +709,107 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
               </span>
             </div>
           )}
+        <div className="rule mt-4 pt-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-5">
+            <button
+              type="button"
+              className="text-link font-bold"
+              aria-label={playing ? t.pause : t.play}
+              onClick={() => {
+                if (!playing && raceTime >= totalTime) setRaceTime(0);
+                setPlaying(!playing);
+              }}
+            >
+              {playing ? t.pause : t.play}
+            </button>
+            <button
+              type="button"
+              className="text-link"
+              onClick={() => {
+                setRaceTime(0);
+                setPlaying(true);
+              }}
+            >
+              {t.restart}
+            </button>
+            <span className="flex flex-wrap items-center gap-1" role="group" aria-label={t.speed}>
+              <span className="eyebrow mr-1">{t.slowMo}</span>
+              {[0.25, 0.5].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className="text-link tnum"
+                  aria-pressed={speedMul === m}
+                  aria-label={`${t.slowMo} ${m}x`}
+                  onClick={() => setSpeedMul(m)}
+                >
+                  {m}x
+                </button>
+              ))}
+              {[1, 2, 4, 8].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className="text-link tnum"
+                  aria-pressed={speedMul === m}
+                  aria-label={`${t.speed} ${m}x`}
+                  onClick={() => setSpeedMul(m)}
+                >
+                  {m}x
+                </button>
+              ))}
+              <span className="ml-1 hidden text-sm text-[var(--dim)] sm:inline">({t.speedNote})</span>
+            </span>
+            <span className="flex items-center gap-1" role="group" aria-label={t.camera}>
+              <button
+                type="button"
+                className="text-link"
+                aria-pressed={!followCam}
+                onClick={() => setFollowCam(false)}
+              >
+                {t.cameraFull}
+              </button>
+              <button
+                type="button"
+                className="text-link"
+                aria-pressed={followCam}
+                onClick={() => setFollowCam(true)}
+              >
+                {t.cameraFollow}
+              </button>
+            </span>
+            <button
+              type="button"
+              className="text-link text-sm"
+              aria-label={`${t.exportPng} — ${race.race.circuitName}`}
+              onClick={() => {
+                if (svgRef.current)
+                  exportSvgPng(svgRef.current, `f1-track-${race.race.season}-${race.race.round}`);
+              }}
+            >
+              {t.exportPng}
+            </button>
+            <button
+              type="button"
+              className="text-link ml-auto font-bold"
+              aria-pressed={soundOn}
+              aria-label={`အသံ / Sound ${soundOn ? t.soundOn : t.soundOff}`}
+              onClick={() => onSoundChange(!soundOn)}
+            >
+              အသံ / Sound — {soundOn ? t.soundOn : t.soundOff}
+            </button>
+          </div>
+          <input
+            type="range"
+            className="scrub"
+            aria-label={t.lap}
+            min={0}
+            max={totalTime}
+            step={0.5}
+            value={raceTime}
+            onChange={(e) => setRaceTime(Number(e.target.value))}
+          />
+        </div>
         </div>
 
         <div aria-label="Live order">
@@ -711,7 +823,7 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
                 aria-pressed={selected}
                 aria-label={`${i + 1} ${st.series.ref.code} ${st.series.ref.name}`}
                 onClick={() => setSelectedId(selected ? null : st.series.ref.driverId)}
-                className="flex w-full items-center gap-2 border-b py-1 text-left"
+                className="tower-row flex w-full items-center gap-2 border-b py-1 text-left"
                 style={{
                   borderColor: "var(--border)",
                   opacity: st.state === "out" ? 0.45 : 1,
@@ -720,19 +832,19 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
               >
                 <span className="tnum w-7 text-[var(--dim)]">{i + 1}</span>
                 <span className="team-bar" style={{ background: teamColor(st.series.ref.constructorId) }} />
-                <span className="w-12 font-bold">{st.series.ref.code}</span>
-                <span className="tnum ml-auto w-20 whitespace-nowrap text-right text-sm text-[var(--dim)]">{interval}</span>
-                <span className="tnum w-20 whitespace-nowrap text-right">{gap}</span>
-                <span className="w-12 text-right text-sm font-bold" style={{ color: "var(--clay)" }}>
+                <span className="w-11 flex-none font-bold sm:w-12">{st.series.ref.code}</span>
+                <span className="tnum ml-auto w-16 whitespace-nowrap text-right text-sm text-[var(--dim)] sm:w-20">{interval}</span>
+                <span className="tnum w-16 whitespace-nowrap text-right sm:w-20">{gap}</span>
+                <span className="w-10 flex-none text-right text-sm font-bold sm:w-12" style={{ color: "var(--clay)" }}>
                   {st.state === "pit" ? t.pit : st.state === "out" ? t.out : ""}
                 </span>
               </button>
             );
           })}
           <div className="mt-1 flex gap-2 text-xs text-[var(--dim)]">
-            <span className="ml-auto w-20 text-right">{t.interval}</span>
-            <span className="w-20 text-right">{t.gapToLeader}</span>
-            <span className="w-12" />
+            <span className="ml-auto w-16 text-right sm:w-20">{t.interval}</span>
+            <span className="w-16 text-right sm:w-20">{t.gapToLeader}</span>
+            <span className="w-10 flex-none sm:w-12" />
           </div>
         </div>
       </div>
@@ -774,108 +886,6 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
             </p>
           )}
         </div>
-      </div>
-
-      <div className="rule mt-4 pt-2">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-          <button
-            type="button"
-            className="text-link font-bold"
-            aria-label={playing ? t.pause : t.play}
-            onClick={() => {
-              if (!playing && raceTime >= totalTime) setRaceTime(0);
-              setPlaying(!playing);
-            }}
-          >
-            {playing ? t.pause : t.play}
-          </button>
-          <button
-            type="button"
-            className="text-link"
-            onClick={() => {
-              setRaceTime(0);
-              setPlaying(true);
-            }}
-          >
-            {t.restart}
-          </button>
-          <span className="flex flex-wrap items-center gap-1" role="group" aria-label={t.speed}>
-            <span className="eyebrow mr-1">{t.slowMo}</span>
-            {[0.25, 0.5].map((m) => (
-              <button
-                key={m}
-                type="button"
-                className="text-link tnum"
-                aria-pressed={speedMul === m}
-                aria-label={`${t.slowMo} ${m}x`}
-                onClick={() => setSpeedMul(m)}
-              >
-                {m}x
-              </button>
-            ))}
-            {[1, 2, 4, 8].map((m) => (
-              <button
-                key={m}
-                type="button"
-                className="text-link tnum"
-                aria-pressed={speedMul === m}
-                aria-label={`${t.speed} ${m}x`}
-                onClick={() => setSpeedMul(m)}
-              >
-                {m}x
-              </button>
-            ))}
-            <span className="ml-1 text-sm text-[var(--dim)]">({t.speedNote})</span>
-          </span>
-          <span className="flex items-center gap-1" role="group" aria-label={t.camera}>
-            <button
-              type="button"
-              className="text-link"
-              aria-pressed={!followCam}
-              onClick={() => setFollowCam(false)}
-            >
-              {t.cameraFull}
-            </button>
-            <button
-              type="button"
-              className="text-link"
-              aria-pressed={followCam}
-              onClick={() => setFollowCam(true)}
-            >
-              {t.cameraFollow}
-            </button>
-          </span>
-          <button
-            type="button"
-            className="text-link text-sm"
-            aria-label={`${t.exportPng} — ${race.race.circuitName}`}
-            onClick={() => {
-              if (svgRef.current)
-                exportSvgPng(svgRef.current, `f1-track-${race.race.season}-${race.race.round}`);
-            }}
-          >
-            {t.exportPng}
-          </button>
-          <button
-            type="button"
-            className="text-link ml-auto font-bold"
-            aria-pressed={soundOn}
-            aria-label={`အသံ / Sound ${soundOn ? t.soundOn : t.soundOff}`}
-            onClick={() => onSoundChange(!soundOn)}
-          >
-            အသံ / Sound — {soundOn ? t.soundOn : t.soundOff}
-          </button>
-        </div>
-        <input
-          type="range"
-          className="scrub"
-          aria-label={t.lap}
-          min={0}
-          max={totalTime}
-          step={0.5}
-          value={raceTime}
-          onChange={(e) => setRaceTime(Number(e.target.value))}
-        />
       </div>
 
       <div className="mt-3 space-y-1 text-sm text-[var(--dim)]">

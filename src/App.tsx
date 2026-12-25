@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { LineChart, type ChartSeries } from "./charts";
@@ -53,6 +53,9 @@ export function App() {
     try { window.localStorage.setItem("f1-lang", next); } catch { /* ignore */ }
   };
   const t: Strings = STR[lang];
+  useEffect(() => {
+    document.documentElement.lang = lang === "my" ? "my" : "en";
+  }, [lang]);
   const [tab, setTab] = useState<Tab>("track");
   const [searchQ, setSearchQ] = useState("");
   const [profileDriver, setProfileDriver] = useState<string | null>(null);
@@ -320,8 +323,28 @@ export function App() {
     fetchedAt: new Date(0).toISOString(),
     status: { state: "idle", lastSuccessAt: null },
   };
+  const tabBarRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // Keep the selected tab visible inside the swipeable row without
+    // scrolling the page itself (scrollIntoView would jump on load).
+    const bar = tabBarRef.current;
+    const btn = bar?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!bar || !btn) return;
+    const left = btn.offsetLeft - bar.clientWidth / 2 + btn.clientWidth / 2;
+    bar.scrollTo({ left: Math.max(0, left) });
+  }, [tab]);
+  const pickTab = (id: Tab) => {
+    setTab(id);
+    // Sticky phone tab bar: if the user switched from deep in a long
+    // tab, bring the new tab's start up under the bar instead of
+    // leaving them mid-page. At the top of the page, don't jump.
+    const bar = tabBarRef.current;
+    if (bar && bar.getBoundingClientRect().top <= 0 && window.scrollY > bar.offsetTop) {
+      window.scrollTo({ top: bar.offsetTop });
+    }
+  };
   const tabBar = (
-    <nav className="tabbar" role="tablist" aria-label="Sections">
+    <nav ref={tabBarRef} className="tabbar mt-3" role="tablist" aria-label="Sections">
       {tabs.map((tb) => (
         <button
           key={tb.id}
@@ -330,9 +353,9 @@ export function App() {
           aria-selected={tab === tb.id}
           aria-current={tab === tb.id ? "page" : undefined}
           className="text-tab"
-          onClick={() => setTab(tb.id)}
+          onClick={() => pickTab(tb.id)}
         >
-          <span className="tab-index" aria-hidden="true">{String(tabs.indexOf(tb) + 1).padStart(2, "0")}</span>{tb.label}
+          {tb.label}
         </button>
       ))}
     </nav>
@@ -343,13 +366,13 @@ export function App() {
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6">
         {/* Masthead */}
         <div className="checker" aria-hidden="true" />
-        <header className="masthead">
-          <div className="masthead-top">
+        <header className="pt-4">
+          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
             <div>
               <div className="eyebrow">{t.eyebrow}</div>
-              <h1 className="serif masthead-title">{t.title}<span style={{ color: "var(--accent)" }}>.</span></h1>
+              <h1 className="serif whitespace-nowrap text-[24px] font-bold leading-none tracking-wide min-[400px]:text-[27px] sm:text-3xl">{t.title}<span style={{ color: "var(--accent)" }}>.</span></h1>
             </div>
-            <div className="masthead-actions">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-x-1 gap-y-0 sm:gap-2">
               <button
                 type="button"
                 className="text-link whitespace-nowrap"
@@ -389,7 +412,7 @@ export function App() {
             </div>
           </div>
 
-          <div className="race-controls">
+          <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-2">
             <label className="flex flex-col">
               <span className="eyebrow">{t.season}</span>
               <select
@@ -408,7 +431,7 @@ export function App() {
                 ))}
               </select>
             </label>
-            <label className="flex min-w-0 flex-col">
+            <label className="flex min-w-0 flex-1 basis-44 flex-col">
               <span className="eyebrow">{t.race}</span>
               <select
                 className="u-select text-lg font-bold"
@@ -424,7 +447,7 @@ export function App() {
                 ))}
               </select>
             </label>
-            <div className="relative flex min-w-48 flex-col">
+            <div className="relative flex min-w-0 flex-1 basis-52 flex-col">
               <span className="eyebrow">{lang === "my" ? "ရှာဖွေရန် (driver/team/circuit)" : "Search driver / team / circuit"}</span>
               <input
                 type="search"
@@ -432,7 +455,7 @@ export function App() {
                 placeholder={lang === "my" ? "ဥပမာ Verstappen, McLaren, Spa…" : "e.g. Verstappen, McLaren, Spa…"}
                 value={searchQ}
                 onChange={(e) => setSearchQ(e.target.value)}
-                className="u-select font-bold"
+                className="u-select w-full font-bold"
                 style={{ minHeight: 44 }}
               />
               {searchQ.trim().length >= 2 && seasonData && (
@@ -510,7 +533,7 @@ export function App() {
               <p className="mt-1">
                 <HighlightsLink season={race.race.season} raceName={race.race.raceName} lang={lang} />
               </p>
-              <dl className="mt-4 grid grid-cols-2 gap-x-6 sm:grid-cols-5">
+              <dl className="mt-4 grid grid-cols-2 gap-x-4 sm:grid-cols-5 sm:gap-x-6 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
                 <KeyFigure
                   label={t.winner}
                   value={winner ? winner.driver.name : "—"}
@@ -674,11 +697,11 @@ function KeyFigure({
   color?: string;
 }) {
   return (
-    <div className="rule py-2">
+    <div className="rule min-w-0 py-2">
       <dt className="eyebrow">{label}</dt>
-      <dd className="mt-1 flex items-center gap-2 text-lg font-bold leading-snug">
+      <dd className="mt-1 flex items-center gap-2 text-base font-bold leading-snug sm:text-lg">
         {color && <span className="team-bar" style={{ background: color }} />}
-        <span className="tnum">{value}</span>
+        <span className="tnum min-w-0 break-words">{value}</span>
       </dd>
       {sub && <dd className="text-sm text-[var(--dim)]">{sub}</dd>}
     </div>
@@ -746,19 +769,25 @@ function RaceTab({
     return arr;
   }, [series, maxLap]);
 
-  const lapSeries = chartSeries((s, lap) => {
-    const v = s.lapTimes.get(lap);
-    if (v === undefined) return null;
-    if (!clean) return v;
-    const cleanSet = new Set(s.cleanLaps.map((c) => c.lap));
-    return cleanSet.has(lap) ? v : null;
-  });
-  const gapSeries = chartSeries((s, lap) => {
-    const c = s.cumulative[lap - 1];
-    const lead = leaderCum[lap - 1];
-    return c === undefined || lead === null || lead === undefined ? null : c - lead;
-  });
-  const posSeries = chartSeries((s, lap) => s.positions.get(lap) ?? null);
+  const { lapSeries, gapSeries, posSeries } = useMemo(() => {
+    const cleanSets = new Map(
+      selected.map((id) => [id, new Set(series.get(id)?.cleanLaps.map((c) => c.lap) ?? [])]),
+    );
+    return {
+      lapSeries: chartSeries((s, lap) => {
+        const v = s.lapTimes.get(lap);
+        if (v === undefined) return null;
+        return !clean || cleanSets.get(s.ref.driverId)?.has(lap) ? v : null;
+      }),
+      gapSeries: chartSeries((s, lap) => {
+        const c = s.cumulative[lap - 1];
+        const lead = leaderCum[lap - 1];
+        return c === undefined || lead === null || lead === undefined ? null : c - lead;
+      }),
+      posSeries: chartSeries((s, lap) => s.positions.get(lap) ?? null),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [series, selected, clean, leaderCum, maxLap]);
 
   return (
     <div className="space-y-12">
@@ -783,7 +812,7 @@ function RaceTab({
           <p className="max-w-md text-sm text-[var(--dim)]">{t.favouriteNote}</p>
         </div>
         <div className="eyebrow mb-2">{t.selectDrivers}</div>
-        <div className="flex flex-wrap gap-2">
+        <div className="chip-row-phone flex flex-wrap gap-2">
           {race.results.map((r) => (
             <button
               key={r.driver.driverId}
@@ -986,7 +1015,7 @@ function Stints({ race, series, t }: { race: RaceData; series: Map<string, Drive
           const color = teamColor(r.driver.constructorId);
           return (
             <div key={r.driver.driverId} className="flex items-center gap-3">
-              <span className="w-12 flex-none font-bold">{r.driver.code}</span>
+              <span className="w-11 flex-none font-bold sm:w-12">{r.driver.code}</span>
               <div className="flex h-6 flex-1" style={{ width: `${(r.laps / totalLaps) * 100}%` }}>
                 {ranges.map(([a, b], i) => (
                   <div
@@ -1005,7 +1034,7 @@ function Stints({ race, series, t }: { race: RaceData; series: Map<string, Drive
                   </div>
                 ))}
               </div>
-              <span className="tnum w-14 flex-none text-right text-sm text-[var(--dim)]">
+              <span className="tnum w-12 flex-none text-right text-xs text-[var(--dim)] sm:w-14 sm:text-sm">
                 {r.laps} {t.lap}
               </span>
             </div>
@@ -1350,11 +1379,11 @@ function SeasonTab({
               <span className="tnum w-7 text-[var(--dim)]">{s.position}</span>
               <span className="team-bar" style={{ background: teamColor(s.driver.constructorId) }} />
               <span className="font-bold">{s.driver.code}</span>
-              <span className="truncate text-[var(--dim)]">{s.driver.name}</span>
+              <span className="min-w-0 flex-1 truncate text-[var(--dim)]">{s.driver.name}</span>
               <span className="tnum ml-auto text-sm text-[var(--dim)]">
                 {s.wins} {t.wins}
               </span>
-              <span className="tnum w-16 text-right text-lg font-bold">{s.points}</span>
+              <span className="tnum w-14 flex-none text-right text-lg font-bold sm:w-16">{s.points}</span>
             </div>
           ))}
         </section>
@@ -1368,11 +1397,11 @@ function SeasonTab({
             >
               <span className="tnum w-7 text-[var(--dim)]">{s.position}</span>
               <span className="team-bar" style={{ background: teamColor(s.constructorId) }} />
-              <span className="font-bold">{s.constructorName}</span>
+              <span className="min-w-0 flex-1 truncate font-bold">{s.constructorName}</span>
               <span className="tnum ml-auto text-sm text-[var(--dim)]">
                 {s.wins} {t.wins}
               </span>
-              <span className="tnum w-16 text-right text-lg font-bold">{s.points}</span>
+              <span className="tnum w-14 flex-none text-right text-lg font-bold sm:w-16">{s.points}</span>
             </div>
           ))}
         </section>
@@ -1409,17 +1438,17 @@ function SeasonTab({
               aria-label={`${r.round}. ${r.raceName}`}
             >
               <span className="tnum w-8 flex-none text-[var(--dim)]">{r.round}</span>
-              <span className="tnum w-24 flex-none text-sm text-[var(--dim)]">{r.date}</span>
-              <span className="min-w-0">
+              <span className="tnum w-[5.5rem] flex-none text-xs text-[var(--dim)] sm:w-24 sm:text-sm">{r.date}</span>
+              <span className="min-w-0 flex-1">
                 <span className="font-bold">{r.raceName}</span>{" "}
-                <span className="text-sm text-[var(--dim)]">
+                <span className="hidden text-sm text-[var(--dim)] min-[480px]:inline">
                   {r.circuitName} · {r.locality}, {r.country}
                 </span>
               </span>
               <span className="ml-auto flex-none text-sm">
                 {r.completed ? (
                   <>
-                    <span className="text-[var(--dim)]">{t.winner} </span>
+                    <span className="hidden text-[var(--dim)] sm:inline">{t.winner} </span>
                     <span className="font-bold">{r.winnerCode}</span>
                   </>
                 ) : (
@@ -1468,8 +1497,8 @@ function FastestLaps({ race, t }: { race: RaceData; t: Strings }) {
             <span className="tnum ml-auto text-sm text-[var(--dim)]">
               {t.lap} {r.fastestLapLap ?? "—"}
             </span>
-            <span className="tnum w-24 text-right font-bold">{r.fastestLapTime}</span>
-            <span className="tnum w-20 text-right text-sm text-[var(--dim)]">
+            <span className="tnum w-20 flex-none text-right font-bold sm:w-24">{r.fastestLapTime}</span>
+            <span className="tnum w-16 flex-none text-right text-sm text-[var(--dim)] sm:w-20">
               {i === 0 ? "—" : `+${(sec - best).toFixed(3)}`}
             </span>
           </div>
@@ -1493,11 +1522,11 @@ function GainLoss({ race, t }: { race: RaceData; t: Strings }) {
       <div className="space-y-1">
         {rows.map(({ r, delta }) => (
           <div key={r.driver.driverId} className="flex items-center gap-3">
-            <span className="flex w-24 flex-none items-center gap-2">
+            <span className="flex w-16 flex-none items-center gap-2 sm:w-24">
               <span className="team-bar" style={{ background: teamColor(r.driver.constructorId) }} />
               <span className="font-bold">{r.driver.code}</span>
             </span>
-            <span className="tnum w-20 flex-none text-sm text-[var(--dim)]">
+            <span className="tnum w-16 flex-none text-sm text-[var(--dim)] sm:w-20">
               {r.grid === 0 ? "PL" : `P${r.grid}`} → P{r.position}
             </span>
             <span className="relative h-4 flex-1">
@@ -1515,7 +1544,7 @@ function GainLoss({ race, t }: { race: RaceData; t: Strings }) {
                 style={{ left: "50%", background: "var(--dim)" }}
               />
             </span>
-            <span className="tnum w-24 flex-none text-right text-sm">
+            <span className="tnum w-[4.5rem] flex-none text-right text-sm sm:w-24">
               {delta === null
                 ? "PL"
                 : delta > 0
@@ -1562,7 +1591,7 @@ function PitRanking({ race, t }: { race: RaceData; t: Strings }) {
               <span className="tnum ml-auto text-sm text-[var(--dim)]">
                 {t.lap} {p.lap} · {t.stop} {p.stop}
               </span>
-              <span className="tnum w-20 text-right font-bold">
+              <span className="tnum w-16 flex-none text-right font-bold sm:w-20">
                 {p.durationSec?.toFixed(3)}s
               </span>
             </div>
@@ -1611,7 +1640,7 @@ function HeadToHead({
   const medB = series.get(bId)?.medianClean ?? null;
   const codeOf = (id: string) => series.get(id)?.ref.code ?? id;
   const picker = (value: string, set: (v: string) => void, label: string) => (
-    <label className="flex flex-col">
+    <label className="flex min-w-0 flex-1 basis-36 flex-col">
       <span className="eyebrow">{label}</span>
       <select
         className="u-select font-bold"

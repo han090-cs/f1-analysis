@@ -134,10 +134,10 @@ const T = {
 } as const;
 
 const COMPOUND_COLORS: Record<string, string> = {
-  SOFT: "#d63c22",
+  SOFT: "#e10600",
   MEDIUM: "#ffd12e",
-  HARD: "#ede9df",
-  INTERMEDIATE: "#43a673",
+  HARD: "#f2f0ea",
+  INTERMEDIATE: "#2fbf71",
   WET: "#3671c6",
 };
 
@@ -377,7 +377,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
 
   const colorOf = (num: number | null) => {
     const c = num !== null ? driverByNum.get(num)?.team_colour : undefined;
-    return c ? `#${c}` : "#ede9df";
+    return c ? `#${c}` : "#f2f0ea";
   };
   const codeOf = (num: number | null) =>
     (num !== null ? driverByNum.get(num)?.name_acronym : undefined) ?? "—";
@@ -390,7 +390,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
       out.push({
         id: "b",
         code: codeOf(effectiveCompareNum),
-        color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#ede9df" : colorOf(effectiveCompareNum),
+        color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#f2f0ea" : colorOf(effectiveCompareNum),
         points: tracePoints(compareCarQ.data ?? [], pick),
       });
     }
@@ -503,18 +503,18 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
             </select>
           </label>
           {activeLap && (
-            <p className="tnum pb-1">
+            <p className="tnum flex flex-wrap items-baseline gap-x-4 gap-y-1 pb-1">
               <span className="eyebrow mr-2">{codeOf(activeDriver)} {t.lap} {activeLap.lap_number}</span>
               <span className="text-xl font-bold">
                 {activeLap.lap_duration !== null ? fmtLap(activeLap.lap_duration) : "—"}
               </span>
               {topSpeed > 0 && (
-                <span className="ml-4 text-[var(--dim)]">
+                <span className="text-[var(--dim)]">
                   {t.topSpeed} <span className="font-bold text-[var(--text)]">{topSpeed} km/h</span>
                 </span>
               )}
               {compareLap && (
-                <span className="ml-4 text-[var(--dim)]">
+                <span className="text-[var(--dim)]">
                   {codeOf(effectiveCompareNum)} {t.lap} {compareLap.lap_number}{" "}
                   <span className="font-bold text-[var(--text)]">
                     {compareLap.lap_duration !== null ? fmtLap(compareLap.lap_duration) : "—"}
@@ -538,7 +538,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
               <LineChart
                 series={[
                   ...mkSeries((d) => d.throttle),
-                  { id: "brake", code: "BRK", color: "#d63c22", points: tracePoints(carQ.data ?? [], (d) => d.brake) },
+                  { id: "brake", code: "BRK", color: "#e10600", points: tracePoints(carQ.data ?? [], (d) => d.brake) },
                 ]}
                 yFormat={(v) => `${Math.round(v)}%`}
                 xLabel={t.xLap}
@@ -622,7 +622,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
                   <LineChart
                     series={[
                       { id: "da", code: codeOf(activeDriver), color: colorOf(activeDriver), points: distA.map((d) => ({ x: d.pct, y: d.speed })) },
-                      { id: "db", code: codeOf(effectiveCompareNum), color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#ede9df" : colorOf(effectiveCompareNum), points: distB.map((d) => ({ x: d.pct, y: d.speed })) },
+                      { id: "db", code: codeOf(effectiveCompareNum), color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#f2f0ea" : colorOf(effectiveCompareNum), points: distB.map((d) => ({ x: d.pct, y: d.speed })) },
                     ]}
                     yFormat={(v) => `${Math.round(v)}`}
                     xLabel="% lap"
@@ -633,7 +633,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
                 <div>
                   <div className="eyebrow">{t.deltaTrace}</div>
                   <LineChart
-                    series={[{ id: "delta", code: `${codeOf(activeDriver)}−${codeOf(effectiveCompareNum)}`, color: "#d63c22", points: deltaPoints }]}
+                    series={[{ id: "delta", code: `${codeOf(activeDriver)}−${codeOf(effectiveCompareNum)}`, color: "#e10600", points: deltaPoints }]}
                     yFormat={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}s`}
                     xLabel="% lap"
                     ariaLabel={t.deltaTrace}
@@ -647,6 +647,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
                   ].map(({ code, zones }) => (
                     <div key={code}>
                       <div className="eyebrow">{t.brakingZones} — {code} ({zones.length})</div>
+                      <div className="overflow-x-auto">
                       <table className="timing-table mt-1 text-sm">
                         <thead>
                           <tr><th>{t.zone}</th><th className="text-right">% lap</th><th className="text-right">{t.entrySpeed}</th><th className="text-right">Min</th></tr>
@@ -662,6 +663,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
                           ))}
                         </tbody>
                       </table>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -740,6 +742,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
         <div>
           <h3 className="serif text-2xl font-bold">{t.stints} — {codeOf(activeDriver)}</h3>
           <p className="mt-1 text-sm text-[var(--dim)]">{t.stintsNote}</p>
+          <div className="overflow-x-auto">
           <table className="timing-table mt-3 text-sm sm:text-base">
             <thead>
               <tr>
@@ -768,9 +771,11 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
               ))}
             </tbody>
           </table>
+          </div>
           {pitRows.length > 0 && (
             <>
               <div className="eyebrow mt-6">{t.pit}</div>
+              <div className="overflow-x-auto">
               <table className="timing-table mt-2 text-sm sm:text-base">
                 <thead>
                   <tr>
@@ -789,6 +794,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
                   ))}
                 </tbody>
               </table>
+              </div>
             </>
           )}
         </div>
@@ -805,7 +811,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt className="eyebrow">{label}</dt>
-                  <dd className="tnum text-2xl font-bold">{value}</dd>
+                  <dd className="tnum text-xl font-bold sm:text-2xl">{value}</dd>
                 </div>
               ))}
             </dl>

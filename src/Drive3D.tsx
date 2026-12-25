@@ -377,7 +377,10 @@ function carCanvas(key: string, w: number, h: number, draw: (ctx: CanvasRenderin
     c.width = w; c.height = h;
     draw(c.getContext("2d") as CanvasRenderingContext2D);
     tex = new THREE.CanvasTexture(c);
-    tex.anisotropy = 4;
+    tex.anisotropy = 8;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     tex.colorSpace = THREE.SRGBColorSpace;
     texCache.set(key, tex);
   }
@@ -387,7 +390,8 @@ function carCanvas(key: string, w: number, h: number, draw: (ctx: CanvasRenderin
  *  (u = around, v = across the profile: sidewalls near v .14/.86,
  *  tread band near v .43-.57; canvas top is v=1). */
 function tyreTexture(kind: EraCfg["tyre"]): THREE.CanvasTexture {
-  return carCanvas(`tyre-${kind}`, 512, 128, (ctx) => {
+  return carCanvas(`tyre-${kind}`, 1024, 256, (ctx) => {
+    ctx.scale(2, 2);
     ctx.fillStyle = "#1d1d22";
     ctx.fillRect(0, 0, 512, 128);
     for (let i = 0; i < 2600; i++) {
@@ -432,7 +436,8 @@ function tyreTexture(kind: EraCfg["tyre"]): THREE.CanvasTexture {
 }
 /** Number roundel: accent disc, body-colour ring, bold number/code. */
 function roundelTexture(label: string, bg: string, fg: string): THREE.CanvasTexture {
-  return carCanvas(`roundel-${label}-${bg}-${fg}`, 256, 256, (ctx) => {
+  return carCanvas(`roundel-${label}-${bg}-${fg}`, 512, 512, (ctx) => {
+    ctx.scale(2, 2);
     ctx.clearRect(0, 0, 256, 256);
     ctx.beginPath(); ctx.arc(128, 128, 122, 0, 7);
     ctx.fillStyle = bg; ctx.fill();
@@ -449,7 +454,8 @@ function roundelTexture(label: string, bg: string, fg: string): THREE.CanvasText
  *  Matte plastic read comes from roughness + these seams + real
  *  stud geometry on horizontal surfaces. No logos/branding. */
 function brickTexture(): THREE.CanvasTexture {
-  const tex = carCanvas("brick-seams", 256, 256, (ctx) => {
+  const tex = carCanvas("brick-seams", 512, 512, (ctx) => {
+    ctx.scale(2, 2);
     ctx.fillStyle = "#f5f5f5";
     ctx.fillRect(0, 0, 256, 256);
     const bh = 64, bw = 128;
@@ -905,6 +911,13 @@ function buildCar(
   const cockpitHole = box(0.82, 0.06, 0.44, hx + 0.08, E.openFace ? Math.min(0.8, E.helmetY - 0.14) : E.helmetY - 0.14, 0, carbon);
   cockpitHole.rotation.z = 0.03;
   box(0.34, 0.24, 0.44, hx - 0.4, E.helmetY - 0.12, 0, carbonGloss); // headrest
+  // Padded cockpit rim / side bolsters: gives the cockpit camera a
+  // framed foreground edge instead of a flat black slab.
+  for (const side of [-1, 1]) {
+    const bolster = box(0.66, 0.085, 0.09, hx + 0.06, E.helmetY - 0.155, side * 0.275, carbonGloss, proc, false);
+    bolster.rotation.z = 0.04;
+    bolster.rotation.x = side * -0.18;
+  }
   if (E.windscreen) {
     const screen = box(0.03, 0.2, 0.42, hx + 0.52, E.helmetY - 0.02, 0, glassMat, proc, false);
     screen.rotation.z = -0.5;
@@ -1014,7 +1027,7 @@ function buildCar(
   steering.rotation.z = -0.1; // slight column tilt toward the driver
   proc.add(steering);
   const rim = new THREE.Mesh(
-    cachedGeo(`steer-${wheelR}`, () => new THREE.TorusGeometry(wheelR, E.openFace ? 0.017 : 0.024, 10, 28)),
+    cachedGeo(`steer-${wheelR}`, () => new THREE.TorusGeometry(wheelR, E.openFace ? 0.017 : 0.021, 10, 32)),
     E.openFace ? flat("#5a3a22", 0.6) : carbon,
   );
   rim.rotation.y = Math.PI / 2;
@@ -1027,20 +1040,23 @@ function buildCar(
     // Spokes + hub plate.
     box(0.035, 0.045, wheelR * 1.72, 0, -0.01, 0, carbonGloss, steering, false);
     box(0.035, wheelR * 0.95, 0.05, 0, -wheelR * 0.42, 0, carbonGloss, steering, false);
-    box(0.05, 0.13, 0.21, 0.005, 0.01, 0, carbonGloss, steering, false);
+    box(0.05, 0.125, 0.2, 0.005, 0.01, 0, carbonGloss, steering, false);
     // Live dash screen on the hub, facing the driver (-x).
     const canvas = document.createElement("canvas");
-    canvas.width = 256; canvas.height = 160;
+    canvas.width = 384; canvas.height = 240; // drawn at 256x160 coords, scaled 1.5x in the loop
     const dctx = canvas.getContext("2d") as CanvasRenderingContext2D;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = 8;
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     dash = { canvas, ctx: dctx, tex, key: "" };
     const screen = new THREE.Mesh(
       unitPlane,
       new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }),
     );
-    screen.scale.set(0.21, 0.13, 1);
+    screen.scale.set(0.2, 0.125, 1);
     screen.position.set(-0.022, 0.012, 0);
     screen.rotation.y = -Math.PI / 2;
     steering.add(screen);
@@ -1051,7 +1067,7 @@ function buildCar(
         color: "#1c1c22", emissive: new THREE.Color(col), emissiveIntensity: 0.06, roughness: 0.4,
       });
       const led = new THREE.Mesh(unitSphere, mat);
-      led.scale.setScalar(0.0115);
+      led.scale.setScalar(0.0095);
       led.position.set(-0.038, 0.082, (i - 4.5) * 0.0195);
       steering.add(led);
       shiftLights.push(mat);
@@ -1061,7 +1077,7 @@ function buildCar(
     btnCols.forEach((c, i) => {
       const side = i % 2 === 0 ? -1 : 1;
       const btn = new THREE.Mesh(unitSphere, flat(c, 0.45));
-      btn.scale.set(0.012, 0.012, 0.016);
+      btn.scale.set(0.01, 0.01, 0.013);
       btn.position.set(-0.024, 0.045 - Math.floor(i / 2) * 0.042, side * 0.128);
       steering.add(btn);
     });
@@ -1081,14 +1097,15 @@ function buildCar(
     // Glove gripping the rim at 9-and-3 (child of the wheel group:
     // local +z is sideways, so gloves orbit as the wheel turns).
     const glove = new THREE.Mesh(unitSphere, E.openFace ? flat("#7a5a3a", 0.75) : gloveMat);
-    glove.scale.set(0.05, 0.06, 0.05);
+    glove.scale.set(0.044, 0.062, 0.054);
+    glove.rotation.x = side * 0.35;
     glove.position.set(-0.015, 0.035, side * wheelR * 0.94);
     glove.castShadow = !ghost;
     steering.add(glove);
     // Glove cuff in suit colour.
     const cuff = new THREE.Mesh(unitSphere, suitMat);
-    cuff.scale.set(0.034, 0.042, 0.036);
-    cuff.position.set(-0.075, 0.02, side * wheelR * 0.9);
+    cuff.scale.set(0.03, 0.038, 0.033);
+    cuff.position.set(-0.07, 0.022, side * wheelR * 0.9);
     steering.add(cuff);
   }
   // Halo with aero fairing blades (2018+ eras only).
@@ -1101,8 +1118,10 @@ function buildCar(
       new THREE.Vector3(-0.52, 0.84, 0.32),
     ];
     const halo = new THREE.Mesh(
-      cachedGeo("halo", () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 42, 0.024, 10)),
-      carbonGloss,
+      cachedGeo("halo", () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 42, 0.021, 10)),
+      // Body-colour halo: a black tube merged with the black wheel
+      // rim into one blob in cockpit view (Ko Han screenshot).
+      bodyMat,
     );
     halo.castShadow = !ghost;
     proc.add(halo);
@@ -1117,9 +1136,9 @@ function buildCar(
       const mir = ball(0.055, hx + 0.7, E.helmetY - 0.02, side * (mz + 0.02), chrome, 0.45, 1, 1);
       mir.castShadow = false;
     } else {
-      box(0.055, 0.095, 0.175, hx + 0.72, E.helmetY - 0.01, side * (mz + 0.02), bodyMat, proc, false);
+      box(0.05, 0.085, 0.16, hx + 0.72, E.helmetY - 0.01, side * (mz + 0.02), bodyMat, proc, false);
       // Mirror glass: bright blue-grey so it reads as a mirror in cockpit.
-      box(0.016, 0.078, 0.155, hx + 0.69, E.helmetY - 0.01, side * (mz + 0.02), flat("#a9c4d8", 0.08), proc, false);
+      box(0.016, 0.07, 0.14, hx + 0.69, E.helmetY - 0.01, side * (mz + 0.02), flat("#a9c4d8", 0.08), proc, false);
     }
   }
 
@@ -1658,6 +1677,9 @@ function canvasTexture(draw: (ctx: CanvasRenderingContext2D, s: number) => void,
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
   tex.anisotropy = 8;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -1730,6 +1752,9 @@ function textPanel(text: string, bg: string, fg: string, w: number, h: number): 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   return new THREE.Mesh(
     new THREE.PlaneGeometry(w, h),
     new THREE.MeshStandardMaterial({ map: tex, roughness: 0.55 }),
@@ -1881,8 +1906,8 @@ function orientCar(group: THREE.Group, heading: number, pitch: number, roll: num
 const SKY: Record<TimeOfDay, { bg: string; fog: [number, number]; hemi: number; sun: number; sunColor: string; exposure: number }> = {
   // Fog starts far enough out that the hill ring + tree line read as
   // hazed distance instead of a hard horizon cut.
-  day: { bg: "#7fb2dd", fog: [420, 2100], hemi: 1.12, sun: 2.6, sunColor: "#fff2dd", exposure: 1.08 },
-  sunset: { bg: "#3a2b3d", fog: [300, 1550], hemi: 0.58, sun: 1.65, sunColor: "#ff9a4d", exposure: 1.06 },
+  day: { bg: "#7fb2dd", fog: [270, 1550], hemi: 0.94, sun: 2.75, sunColor: "#fff2dd", exposure: 1.08 },
+  sunset: { bg: "#3a2b3d", fog: [240, 1300], hemi: 0.54, sun: 1.7, sunColor: "#ff9a4d", exposure: 1.06 },
   night: { bg: "#070a12", fog: [240, 1250], hemi: 0.32, sun: 0.4, sunColor: "#bcd2ff", exposure: 1.1 },
 };
 
@@ -2329,13 +2354,17 @@ export function Drive3D(props: Props) {
     const isPhone = window.matchMedia?.("(pointer: coarse)").matches === true
       && Math.min(window.screen.width, window.screen.height) <= 820;
     // Thermal/battery (2026-12-25, Ko Han: phone heats after a short
-    // session): the old loop rendered at panel rate — 120 fps on a
-    // Xiaomi 14 — and the auto-scaler then RAISED pixel ratio to
-    // 1.5x because fps looked great. Now: fps is capped (30 phone /
-    // battery saver, 60 elsewhere), phone pixel ratio starts at
-    // 1.0x, battery saver (default ON on phones) drops shadows and
-    // particles, and the scaler only steps DOWN under sustained low
-    // fps (never up on a phone / in battery saver).
+    // session): fps is capped (30 phone / battery saver, 60
+    // elsewhere), battery saver (default ON on phones) drops shadows
+    // and particles, and the scaler only steps DOWN under sustained
+    // low fps (never up on a phone / in battery saver). Sharpness
+    // (2026-12-26 screenshot): 1.0x pixel ratio + no MSAA on a
+    // ~2.4x-DPR phone panel read blurry/pixelated, so phones now
+    // start at 1.35x WITH MSAA at the 30 fps cap (1.5x explicit
+    // High non-saver, 1.15x Low); the thermal ladder steps ratio
+    // down 1.35 -> 1.18 -> 1.03 -> 0.85 if fps sags, and fewer /
+    // further-back near buildings + no shadow-casting walls,
+    // hoardings or buildings offset the extra fill.
     const batterySaver = stateRef.current.batterySaver ?? isPhone;
     const quality0 = qualityRaw === "auto" && isPhone ? "medium" : qualityRaw;
     // Shadows: off in battery saver (contact blob still grounds the
@@ -2345,14 +2374,18 @@ export function Drive3D(props: Props) {
     const shadowMapPx = quality0 === "high" && !batterySaver && !isPhone ? 2048
       : quality0 === "medium" && !isPhone ? 1024 : 512;
     let pixelRatioCap = batterySaver || isPhone
-      ? (quality0 === "high" && !batterySaver ? 1.25 : 1)
+      ? (quality0 === "low" ? 1.15 : quality0 === "high" && !batterySaver ? 1.5 : 1.35)
       : quality0 === "low" ? 1 : quality0 === "medium" ? 1.25 : quality0 === "high" ? 2 : 1.6;
     const pixelRatioBase = pixelRatioCap;
     const pixelRatioCeil = isPhone || batterySaver ? pixelRatioBase : 1.85;
     // Particle density scale (rain/spray/smoke/sparks pools + rates).
     const particleScale = batterySaver ? 0.25 : isPhone ? 0.5 : 1;
     const renderer = new THREE.WebGLRenderer({
-      antialias: quality0 !== "low" && !batterySaver, // MSAA is costly on phone GPU
+      // MSAA on even in battery saver (30 fps cap pays for it): halo,
+      // wheel and kerb edges were the pixelated part of the shot.
+      antialias: quality0 !== "low",
+      alpha: false,
+      stencil: false,
       powerPreference: batterySaver ? "low-power" : "high-performance",
     });
     renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
@@ -2593,6 +2626,11 @@ export function Drive3D(props: Props) {
       for (let i = 0; i <= 4; i++) { ctx.beginPath(); ctx.moveTo((i * s) / 4, 0); ctx.lineTo((i * s) / 4, s); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, (i * s) / 4); ctx.lineTo(s, (i * s) / 4); ctx.stroke(); }
       for (let i = 0; i < 26; i++) { const x = rand() * s; const g = ctx.createLinearGradient(0, 0, 0, s); g.addColorStop(0, "rgba(70,64,52,0.20)"); g.addColorStop(1, "rgba(70,64,52,0)"); ctx.fillStyle = g; ctx.fillRect(x, 0, 3 + rand() * 7, s * (0.3 + rand() * 0.7)); }
     }, 1, 512);
+    // Track surfaces are seen at a grazing angle from cockpit/chase:
+    // full anisotropy keeps kerb/asphalt detail from smearing away.
+    for (const t of [grassTex, asphaltTex, paintedRunoffTex, kerbTex, gravelTex, envConcreteTex]) {
+      t.anisotropy = 16;
+    }
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -2761,10 +2799,15 @@ export function Drive3D(props: Props) {
     // circuit sits in a place, not an empty field. Kept >= 150 m
     // from every centreline point and hazed by fog; windows glow
     // after dark (emissive driven in applySky). One draw call.
-    const skylineTex = canvasTexture((ctx, s) => {
+    const skylineTex = canvasTexture((ctx, s0) => {
       // Realistic city facade: rendered concrete, floor slabs,
-      // framed blue-grey windows (few warm-lit).
-      ctx.fillStyle = "#c7c0b2"; ctx.fillRect(0, 0, s, s);
+      // framed blue-grey windows (few warm-lit). Base is near-white
+      // neutral: the per-instance palette colour multiplies this
+      // texture, and a beige base x beige palette was the muddy
+      // repetitive blocks in Ko Han's cockpit screenshot.
+      ctx.scale(2, 2);
+      const s = s0 / 2;
+      ctx.fillStyle = "#e9e7e1"; ctx.fillRect(0, 0, s, s);
       for (let i = 0; i < 5000; i++) { ctx.fillStyle = "rgba(90,82,68,0.12)"; ctx.fillRect(rand() * s, rand() * s, 2, 1.6); }
       ctx.fillStyle = "rgba(80,72,60,0.4)";
       for (let r = 0; r <= 12; r++) ctx.fillRect(0, (r * s) / 12, s, 2);
@@ -2773,8 +2816,8 @@ export function Drive3D(props: Props) {
           const wx = 12 + c * 30, wy = 12 + r * 20;
           ctx.fillStyle = "#e8e2d4";
           ctx.fillRect(wx - 2, wy - 2, 18, 15);
-          const lit = rand() > 0.92;
-          ctx.fillStyle = lit ? "#e8c88a" : ["#5a7086", "#4c6276", "#667c90", "#546a7e"][Math.floor(rand() * 4)] as string;
+          const lit = rand() > 0.96;
+          ctx.fillStyle = lit ? "#e3c184" : ["#46586a", "#3c4e60", "#55697c", "#425466"][Math.floor(rand() * 4)] as string;
           ctx.fillRect(wx, wy, 14, 11);
           ctx.fillStyle = "rgba(255,255,255,0.28)";
           ctx.fillRect(wx, wy, 14, 3);
@@ -2786,11 +2829,12 @@ export function Drive3D(props: Props) {
       ctx.fillRect(0, 0, s, 8); // roofline
       ctx.fillStyle = "rgba(255,255,255,0.25)";
       ctx.fillRect(0, 8, s, 3);
-    });
+    }, 1, 512);
     const skylineMat = new THREE.MeshStandardMaterial({
       map: skylineTex, roughness: 0.92,
       emissive: new THREE.Color("#ffd98a"), emissiveMap: skylineTex, emissiveIntensity: 0.01,
     });
+    const nearBuildingMats: THREE.MeshStandardMaterial[] = [];
     {
       const skyCount = Math.round((quality0 === "low" ? 70 : 120) * theme.skylineMul);
       const skyline = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), skylineMat, skyCount);
@@ -2810,7 +2854,9 @@ export function Drive3D(props: Props) {
         sd.rotation.set(0, rand() * Math.PI, 0);
         sd.updateMatrix();
         skyline.setMatrixAt(placedSky, sd.matrix);
-        skyline.setColorAt(placedSky, new THREE.Color(skyPalette[placedSky % skyPalette.length] as string));
+        skyline.setColorAt(placedSky, new THREE.Color(
+          skyPalette[Math.floor(rand() * skyPalette.length)] as string,
+        ).multiplyScalar(0.86 + rand() * 0.2));
         placedSky++;
       }
       skyline.count = placedSky;
@@ -2827,7 +2873,7 @@ export function Drive3D(props: Props) {
         side: THREE.BackSide, depthWrite: false, fog: false,
         uniforms: skyUniforms,
         vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }",
-        fragmentShader: "uniform vec3 top; uniform vec3 horizon; varying vec3 vP; void main(){ float h = clamp(normalize(vP).y * 1.6 + 0.12, 0.0, 1.0); gl_FragColor = vec4(mix(horizon, top, pow(h, 0.72)), 1.0); }",
+        fragmentShader: "uniform vec3 top; uniform vec3 horizon; varying vec3 vP; void main(){ float y = normalize(vP).y; float h = clamp(y * 1.45 + 0.1, 0.0, 1.0); vec3 col = mix(horizon, top, pow(h, 0.62)); col = mix(col, horizon * 1.04, smoothstep(0.16, 0.0, abs(y - 0.015)) * 0.45); gl_FragColor = vec4(col, 1.0); }",
       }),
     );
     skyDome.position.set(cx, 0, cy);
@@ -2905,17 +2951,17 @@ export function Drive3D(props: Props) {
     scene.add(skirt);
     // Runoff (gravel) -> kerbs -> asphalt -> edge lines, all following
     // the estimated elevation profile.
-    const runoff = new THREE.Mesh(ribbonGeometry(pts, 13.6, -0.03, 0, 0.11, heights), new THREE.MeshStandardMaterial({ map: gravelTex, bumpMap: gravelTex, bumpScale: 0.25, roughness: 1, color: theme.runoffTint }));
+    const runoff = new THREE.Mesh(ribbonGeometry(pts, 13.6, -0.03, 0, 0.14, heights), new THREE.MeshStandardMaterial({ map: gravelTex, bumpMap: gravelTex, bumpScale: 0.25, roughness: 1, color: theme.runoffTint }));
     runoff.receiveShadow = true;
     scene.add(runoff);
-    const painted = new THREE.Mesh(ribbonGeometry(pts, 11.1, -0.005, 0, 0.07, heights), new THREE.MeshStandardMaterial({ map: paintedRunoffTex, bumpMap: paintedRunoffTex, bumpScale: 0.06, roughness: 0.94, color: theme.paintedTint }));
+    const painted = new THREE.Mesh(ribbonGeometry(pts, 11.1, -0.005, 0, 0.1, heights), new THREE.MeshStandardMaterial({ map: paintedRunoffTex, bumpMap: paintedRunoffTex, bumpScale: 0.06, roughness: 0.94, color: theme.paintedTint }));
     painted.receiveShadow = true;
     scene.add(painted);
-    const kerb = new THREE.Mesh(ribbonGeometry(pts, 8.55, 0.012, 0, 0.22, heights), new THREE.MeshStandardMaterial({ map: kerbTex, bumpMap: kerbTex, bumpScale: 0.08, roughness: 0.85 }));
+    const kerb = new THREE.Mesh(ribbonGeometry(pts, 8.55, 0.012, 0, 0.26, heights), new THREE.MeshStandardMaterial({ map: kerbTex, bumpMap: kerbTex, bumpScale: 0.08, roughness: 0.85 }));
     kerb.receiveShadow = true;
     scene.add(kerb);
     const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, bumpMap: asphaltTex, bumpScale: 0.12, roughness: 0.96, metalness: 0.02 });
-    const asphalt = new THREE.Mesh(ribbonGeometry(pts, 7.5, 0.03, 0, 0.09, heights), asphaltMat);
+    const asphalt = new THREE.Mesh(ribbonGeometry(pts, 7.5, 0.03, 0, 0.13, heights), asphaltMat);
     asphalt.receiveShadow = true;
     scene.add(asphalt);
     // Worn white edge lines: scuffed, rubber-marked, chipped paint.
@@ -3008,7 +3054,7 @@ export function Drive3D(props: Props) {
     const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.42, metalness: 0.72, side: THREE.DoubleSide });
     for (const side of [-14.3, 14.3]) {
       const wall = new THREE.Mesh(wallGeometry(pts, heights, side, 1.02, side < 0), wallMat);
-      wall.castShadow = true;
+      wall.castShadow = false; // long ribbon into the shadow map bought nothing visible
       wall.receiveShadow = true;
       scene.add(wall);
     }
@@ -3080,7 +3126,7 @@ export function Drive3D(props: Props) {
         hoardings.setColorAt(i, new THREE.Color(hoardPalette[(i + (pl.side > 0 ? 3 : 0)) % hoardPalette.length] as string));
       });
       hoardings.count = hoardPlaces.length;
-      hoardings.castShadow = quality0 !== "low";
+      hoardings.castShadow = false;
       hoardings.receiveShadow = true;
       scene.add(hoardings);
       const fencePosts = new THREE.InstancedMesh(
@@ -3097,7 +3143,7 @@ export function Drive3D(props: Props) {
         fencePosts.setMatrixAt(i, hd2.matrix);
       });
       fencePosts.count = postPlaces.length;
-      fencePosts.castShadow = quality0 !== "low";
+      fencePosts.castShadow = false;
       scene.add(fencePosts);
     }
     // Racing-line assist (vertex-coloured by braking zone). Two meshes:
@@ -3876,20 +3922,95 @@ export function Drive3D(props: Props) {
     }
 
     // Dense trackside buildings (street / harbour / city themes):
-    // one instanced draw, footprint-checked >= 20 m like the
-    // existing service blocks, out of stands, pit strip and water.
+    // three facade variants (window grid / vertical strips / glass
+    // curtain) as three instanced draws, footprint-checked >= 20 m
+    // like the existing service blocks, out of stands, pit strip
+    // and water. Set back further, lower, sparser and colour-varied
+    // than the first pass: one beige texture at 42 m filled the
+    // cockpit frame with repetitive blocks (Ko Han screenshot).
     if (theme.nearBuildings) {
       const nb = theme.nearBuildings;
+      const facadeTex = (kind: number) => canvasTexture((ctx, s) => {
+        // Near-white neutral base: instance colour supplies the tint.
+        ctx.fillStyle = kind === 2 ? "#dfe5ea" : "#ece9e2";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 7000; i++) {
+          ctx.fillStyle = i % 2 ? "rgba(90,84,72,0.10)" : "rgba(255,255,252,0.14)";
+          ctx.fillRect(rand() * s, rand() * s, 2.4, 2);
+        }
+        const pane = (x: number, y: number, w: number, h: number) => {
+          const lit = rand() > 0.96;
+          ctx.fillStyle = lit ? "#e3c184"
+            : ["#46586a", "#3c4e60", "#5a6e80", "#425466", "#6b7f8e"][Math.floor(rand() * 5)] as string;
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = "rgba(255,255,255,0.30)";
+          ctx.fillRect(x, y, w, Math.max(3, h * 0.16));
+          ctx.fillStyle = "rgba(24,32,42,0.45)";
+          ctx.fillRect(x + w / 2 - 1.5, y, 3, h);
+        };
+        if (kind === 0) {
+          // Window grid, 6 x 7, floor slabs between rows.
+          ctx.fillStyle = "rgba(96,90,78,0.35)";
+          for (let r = 0; r <= 7; r++) ctx.fillRect(0, (r * s) / 7.6, s, 3);
+          for (let r = 0; r < 7; r++) {
+            for (let c = 0; c < 6; c++) {
+              const x = 26 + c * 78, y = 24 + r * 64;
+              ctx.fillStyle = "#f4f1e8"; ctx.fillRect(x - 4, y - 4, 52, 42);
+              pane(x, y, 44, 34);
+            }
+          }
+        } else if (kind === 1) {
+          // Vertical window strips with balcony slabs.
+          for (let c = 0; c < 5; c++) {
+            const x = 30 + c * 96;
+            ctx.fillStyle = "rgba(96,90,78,0.30)";
+            ctx.fillRect(x - 10, 0, 5, s);
+            for (let r = 0; r < 7; r++) {
+              const y = 22 + r * 64;
+              pane(x, y, 58, 40);
+              ctx.fillStyle = "rgba(70,66,58,0.55)";
+              ctx.fillRect(x - 6, y + 44, 70, 6);
+            }
+          }
+        } else {
+          // Glass curtain: big panes, dark mullions.
+          for (let r = 0; r < 8; r++) {
+            for (let c = 0; c < 6; c++) {
+              pane(10 + c * 84, 12 + r * 58, 74, 48);
+            }
+          }
+          ctx.fillStyle = "rgba(38,44,52,0.65)";
+          for (let c = 0; c <= 6; c++) ctx.fillRect(6 + c * 84, 0, 5, s);
+          for (let r = 0; r <= 8; r++) ctx.fillRect(0, 8 + r * 58, s, 4);
+        }
+        // Roofline + darker ground-floor plinth with entrances, so
+        // blocks sit on the ground instead of floating as slabs.
+        ctx.fillStyle = "rgba(64,60,52,0.85)"; ctx.fillRect(0, 0, s, 12);
+        ctx.fillStyle = "rgba(255,255,255,0.28)"; ctx.fillRect(0, 12, s, 4);
+        ctx.fillStyle = "rgba(52,50,46,0.88)"; ctx.fillRect(0, s - 44, s, 44);
+        ctx.fillStyle = "rgba(190,205,218,0.75)";
+        for (let c = 0; c < 5; c++) ctx.fillRect(34 + c * 100, s - 36, 44, 30);
+      }, 1, 512);
+      const facadeMats = [0, 1, 2].map((kind) => {
+        const tex = facadeTex(kind);
+        const mat = new THREE.MeshStandardMaterial({
+          map: tex, roughness: kind === 2 ? 0.5 : 0.88,
+          metalness: kind === 2 ? 0.1 : 0,
+          emissive: new THREE.Color("#ffd98a"), emissiveMap: tex, emissiveIntensity: 0.01,
+        });
+        nearBuildingMats.push(mat);
+        return mat;
+      });
       const stepM = nb.stepM / qScale;
       const step = Math.max(2, Math.round((stepM / geom.total) * n));
-      const places: { x: number; y: number; base: number; rotY: number; w: number; h: number; d: number }[] = [];
+      const places: { x: number; y: number; base: number; rotY: number; w: number; h: number; d: number; kind: number }[] = [];
       for (let idx = 0; idx < n; idx += step) {
         for (const side of [-1, 1]) {
-          if (nearPitStripT(idx, side) || rand() > 0.82) continue;
-          const w = 15 + rand() * 15;
-          const d = 13 + rand() * 12;
-          const h = (nb.h[0] + rand() * (nb.h[1] - nb.h[0])) * 0.62;
-          for (const offAbs of [42, 50, 60, 72]) {
+          if (nearPitStripT(idx, side) || rand() > 0.68) continue;
+          const w = 13 + rand() * 14;
+          const d = 12 + rand() * 11;
+          const h = (nb.h[0] + rand() * (nb.h[1] - nb.h[0])) * (0.42 + rand() * 0.18);
+          for (const offAbs of [50, 60, 72, 86]) {
             const off = side * offAbs;
             const [x, y] = offsetPoint(idx, off);
             if (!footprintClear(idx, off, w / 2, -d / 2, d / 2, 20)) continue;
@@ -3897,37 +4018,67 @@ export function Drive3D(props: Props) {
             if (!clearOfStandsPad(x, y, Math.max(w, d) / 2)) continue;
             places.push({
               x, y, base: baseYAt(idx, offAbs, x, y),
-              rotY: -headingAt(idx) + (rand() - 0.5) * 0.12, w, h, d,
+              rotY: -headingAt(idx) + (rand() - 0.5) * 0.2, w, h, d,
+              kind: Math.floor(rand() * 3),
             });
             break;
           }
         }
       }
       if (places.length > 0) {
-        const blocks = new THREE.InstancedMesh(unitBox, skylineMat, places.length);
+        for (let kind = 0; kind < 3; kind++) {
+          const group = places.filter((pl) => pl.kind === kind);
+          if (group.length === 0) continue;
+          const blocks = new THREE.InstancedMesh(unitBox, facadeMats[kind] as THREE.MeshStandardMaterial, group.length);
+          group.forEach((pl, i) => {
+            tdummy.position.set(pl.x, pl.base + pl.h / 2, pl.y);
+            tdummy.rotation.set(0, pl.rotY, 0);
+            tdummy.scale.set(pl.w, pl.h, pl.d);
+            tdummy.updateMatrix();
+            blocks.setMatrixAt(i, tdummy.matrix);
+            const col = new THREE.Color(
+              nb.palette[Math.floor(rand() * nb.palette.length)] as string,
+            ).multiplyScalar(0.86 + rand() * 0.2);
+            // Occasional cool-grey block breaks up beige themes;
+            // glass-curtain blocks always lean cool.
+            if (kind === 2) col.lerp(new THREE.Color("#b9c9d6"), 0.55);
+            else if (rand() < 0.22) col.lerp(new THREE.Color("#c9d4de"), 0.5);
+            blocks.setColorAt(i, col);
+          });
+          blocks.castShadow = false; // big fill already; shadow pass buys little
+          blocks.receiveShadow = true;
+          scene.add(blocks);
+        }
+        // Parapet slab + rooftop plant box per building, one draw.
         const roofs = new THREE.InstancedMesh(
           unitBox,
-          new THREE.MeshStandardMaterial({ color: "#7a766c", roughness: 0.9 }),
-          places.length,
+          new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.92 }),
+          places.length * 2,
         );
         places.forEach((pl, i) => {
-          tdummy.position.set(pl.x, pl.base + pl.h / 2, pl.y);
+          const tone = 0.42 + ((i * 37) % 10) * 0.022;
           tdummy.rotation.set(0, pl.rotY, 0);
-          tdummy.scale.set(pl.w, pl.h, pl.d);
+          tdummy.position.set(pl.x, pl.base + pl.h + 0.28, pl.y);
+          tdummy.scale.set(pl.w * 1.01, 0.56, pl.d * 1.01);
           tdummy.updateMatrix();
-          blocks.setMatrixAt(i, tdummy.matrix);
-          blocks.setColorAt(i, new THREE.Color(nb.palette[i % nb.palette.length] as string));
-          tdummy.position.y = pl.base + pl.h + 0.5;
-          tdummy.scale.set(pl.w * 0.82, 1, pl.d * 0.82);
+          roofs.setMatrixAt(i * 2, tdummy.matrix);
+          roofs.setColorAt(i * 2, new THREE.Color(tone, tone * 0.98, tone * 0.94));
+          const ox = Math.sin(i * 12.9898) * pl.w * 0.22;
+          const oz = Math.cos(i * 7.233) * pl.d * 0.22;
+          tdummy.position.set(
+            pl.x + ox * Math.cos(pl.rotY) + oz * Math.sin(pl.rotY),
+            pl.base + pl.h + 1.1,
+            pl.y - ox * Math.sin(pl.rotY) + oz * Math.cos(pl.rotY),
+          );
+          tdummy.scale.set(pl.w * 0.34, 1.7, pl.d * 0.36);
           tdummy.updateMatrix();
-          roofs.setMatrixAt(i, tdummy.matrix);
+          roofs.setMatrixAt(i * 2 + 1, tdummy.matrix);
+          roofs.setColorAt(i * 2 + 1, new THREE.Color(tone * 1.12, tone * 1.1, tone * 1.05));
         });
-        blocks.castShadow = quality0 !== "low";
-        blocks.receiveShadow = true;
-        scene.add(blocks, roofs);
+        roofs.receiveShadow = true;
+        scene.add(roofs);
       }
     }
-
     // Landmarks.
     if (theme.landmark === "ferris") {
       const spot = findSpot([0.2, 0.42, 0.64, 0.84, 0.08], [72, 88, 104, 62], 34)
@@ -5139,7 +5290,10 @@ export function Drive3D(props: Props) {
       windowMat.emissiveIntensity = tod === "day" ? 0.15 : 0.9;
       svcWindowMat.emissiveIntensity = tod === "day" ? 0.15 : 0.85;
       skylineMat.emissiveIntensity = (tod === "night" ? 0.5 : tod === "sunset" ? 0.22 : 0.01) * theme.skylineGlow;
-      fill.intensity = tod === "day" ? (rain ? 0.15 : 0.3) : tod === "sunset" ? 0.16 : 0.07;
+      for (const bm of nearBuildingMats) {
+        bm.emissiveIntensity = (tod === "night" ? 0.42 : tod === "sunset" ? 0.18 : 0.008) * theme.skylineGlow;
+      }
+      fill.intensity = tod === "day" ? (rain ? 0.12 : 0.18) : tod === "sunset" ? 0.14 : 0.07;
       fill.color.set(tod === "sunset" ? "#e8b48f" : "#cfe0f4");
       flood.intensity = (tod === "night" ? 850 : tod === "sunset" ? 380 : 0) * theme.floodGlow;
       floodGlowMat.opacity = (tod === "night" ? 0.22 : tod === "sunset" ? 0.12 : 0) * Math.min(1.4, theme.floodGlow);
@@ -5194,8 +5348,8 @@ export function Drive3D(props: Props) {
     let lastThermalStepAt = 0;
     const applyThermal = (level: number) => {
       thermalLevel = level;
-      const ratios = [pixelRatioBase, Math.max(0.8, pixelRatioBase - 0.15),
-        Math.max(0.7, pixelRatioBase - 0.3), Math.max(0.62, pixelRatioBase - 0.45)];
+      const ratios = [pixelRatioBase, Math.max(1.05, pixelRatioBase - 0.17),
+        Math.max(0.9, pixelRatioBase - 0.32), Math.max(0.75, pixelRatioBase - 0.5)];
       pixelRatioCap = Math.min(pixelRatioCeil, ratios[level] ?? pixelRatioBase);
       renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
       resize();
@@ -5363,7 +5517,7 @@ export function Drive3D(props: Props) {
           );
           const dir = glove.clone().sub(fa.elbow);
           const len = Math.max(0.05, dir.length());
-          fa.mesh.scale.set(0.056, len, 0.056);
+          fa.mesh.scale.set(0.047, len, 0.047);
           fa.mesh.position.copy(fa.elbow).add(glove).multiplyScalar(0.5);
           fa.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
         }
@@ -5390,11 +5544,16 @@ export function Drive3D(props: Props) {
               lastDashGear = gearTxt;
               player.dash.key = key;
               const c = player.dash.ctx;
-              c.fillStyle = "#0a0c12"; c.fillRect(0, 0, 256, 160);
+              c.setTransform(1.5, 0, 0, 1.5, 0, 0);
+              c.fillStyle = "#0b0e14"; c.fillRect(0, 0, 256, 160);
+              c.strokeStyle = "rgba(150,165,185,0.35)"; c.lineWidth = 2;
+              c.strokeRect(1, 1, 254, 158);
+              c.strokeStyle = "rgba(150,165,185,0.22)"; c.lineWidth = 1.5;
+              c.beginPath(); c.moveTo(128, 34); c.lineTo(128, 146); c.stroke();
               // shift bar
               for (let i = 0; i < 10; i++) {
                 c.fillStyle = frac > 0.52 + i * 0.048 ? (i < 5 ? "#2fbf71" : i < 8 ? "#ffd12e" : "#e10600") : "#23232c";
-                c.fillRect(14 + i * 23.4, 10, 19, 13);
+                c.fillRect(14 + i * 23.4, 10, 19, 10);
               }
               c.textAlign = "center";
               c.fillStyle = "#f2f0ea";
@@ -5564,7 +5723,7 @@ export function Drive3D(props: Props) {
         camera.lookAt(lookTarget);
         const aspect = host.clientWidth / Math.max(1, host.clientHeight);
         const baseFov = tvCam ? 44 : aspect > 1.9 ? 52 : aspect > 1.35 ? 56 : 64;
-        const targetFov = st.fovEffect === false ? baseFov : baseFov + Math.min(6, speed * 0.07);
+        const targetFov = st.fovEffect === false ? baseFov : baseFov + Math.min(8, speed * 0.09);
         if (Math.abs(camera.fov - targetFov) > 0.05) {
           camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 2.2));
           camera.updateProjectionMatrix();
@@ -5611,9 +5770,9 @@ export function Drive3D(props: Props) {
                   lookSteer: 0.9, fov: portraitEye ? 66 : 58,
                 }
               : {
-                  fwd: -0.4, up: 1.34, lat: 0, latSteer: 0.03,
+                  fwd: -0.48, up: 1.36, lat: 0, latSteer: 0.03,
                   lookFwd: 16,
-                  lookUp: 1.34 + (aspectNow > 1.9 ? -1.9 : aspectNow > 1.35 ? -1.8 : -1.5),
+                  lookUp: 1.36 + (aspectNow > 1.9 ? -1.9 : aspectNow > 1.35 ? -1.8 : -1.5),
                   lookLat: 0, lookSteer: 4.2,
                   fov: aspectNow > 1.9 ? 52 : aspectNow > 1.35 ? 56 : 64,
                 };
@@ -5638,7 +5797,7 @@ export function Drive3D(props: Props) {
           camera.lookAt(eyeLookX, eyeLookY, eyeLookZ);
           camPos.copy(camera.position);
           lookTarget.set(eyeLookX, eyeLookY, eyeLookZ);
-          const eyeFov = st.fovEffect === false ? eye.fov : eye.fov + Math.min(5, speed * 0.06);
+          const eyeFov = st.fovEffect === false ? eye.fov : eye.fov + Math.min(7, speed * 0.09);
           if (Math.abs(camera.fov - eyeFov) > 0.05) {
             camera.fov += (eyeFov - camera.fov) * (1 - Math.exp(-dt * 2.2));
             camera.updateProjectionMatrix();

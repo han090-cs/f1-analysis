@@ -131,7 +131,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
   const update = (patch: Partial<F1Settings>) => setSettings(saveSettings(patch));
   const toggle = (label: string, value: boolean, onChange: (v: boolean) => void) => (
     <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
-      <span className="min-w-40 font-bold sm:min-w-52">{label}</span>
+      <span className="min-w-32 flex-1 basis-36 font-bold sm:min-w-52 sm:flex-none">{label}</span>
       <button type="button" className="driver-toggle" aria-pressed={value} aria-label={`${label} ${t.on}`} onClick={() => onChange(true)}>{t.on}</button>
       <button type="button" className="driver-toggle" aria-pressed={!value} aria-label={`${label} ${t.off}`} onClick={() => onChange(false)}>{t.off}</button>
     </div>
@@ -155,7 +155,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
   );
   const choice = <T extends string>(label: string, value: T, options: [T, string][], onChange: (v: T) => void) => (
     <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
-      <span className="min-w-40 font-bold sm:min-w-52">{label}</span>
+      <span className="min-w-32 flex-1 basis-36 font-bold sm:min-w-52 sm:flex-none">{label}</span>
       {options.map(([v, label2]) => (
         <button key={v} type="button" className="driver-toggle" aria-pressed={value === v} aria-label={`${label} ${label2}`} onClick={() => onChange(v)}>
           {label2}
@@ -184,7 +184,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
           </div>
           {choice(t.quality, settings.quality, [["auto", t.qAuto], ["high", t.qHigh], ["medium", t.qMed], ["low", t.qLow]], (v) => update({ quality: v }))}
           <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
-            <span className="min-w-40 font-bold sm:min-w-52">{t.fpsCap}</span>
+            <span className="min-w-32 flex-1 basis-36 font-bold sm:min-w-52 sm:flex-none">{t.fpsCap}</span>
             {(["auto", 30, 60] as const).map((f) => (
               <button key={String(f)} type="button" className="driver-toggle tnum" aria-pressed={settings.fpsCap === f}
                 aria-label={`${t.fpsCap} ${f === "auto" ? `${t.qAuto} (${effectiveFpsCap(settings)})` : f}`}
@@ -194,7 +194,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
-            <span className="min-w-40 font-bold sm:min-w-52">{t.batterySaver}</span>
+            <span className="min-w-32 flex-1 basis-36 font-bold sm:min-w-52 sm:flex-none">{t.batterySaver}</span>
             <button type="button" className="driver-toggle" aria-pressed={settings.batterySaver === null} onClick={() => update({ batterySaver: null })}>
               {t.saverAuto} · {effectiveBatterySaver(settings) ? t.on : t.off}
             </button>
@@ -204,7 +204,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
           <p className="border-t py-3 text-sm text-[var(--dim)]" style={{ borderColor: "var(--border)" }}>{t.heatNote}</p>
           {choice(t.language, lang, [["en", "English"], ["my", "မြန်မာ"]], (v) => setLang(v))}
           <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
-            <span className="min-w-40 font-bold sm:min-w-52">{t.mirror}</span>
+            <span className="min-w-32 flex-1 basis-36 font-bold sm:min-w-52 sm:flex-none">{t.mirror}</span>
             <button type="button" className="driver-toggle" aria-pressed={settings.mirror === null} onClick={() => update({ mirror: null })}>{t.mirrorAuto}</button>
             <button type="button" className="driver-toggle" aria-pressed={settings.mirror === true} aria-label={`${t.mirror} ${t.on}`} onClick={() => update({ mirror: true })}>{t.on}</button>
             <button type="button" className="driver-toggle" aria-pressed={settings.mirror === false} aria-label={`${t.mirror} ${t.off}`} onClick={() => update({ mirror: false })}>{t.off}</button>
@@ -212,7 +212,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
           {toggle(t.coach, settings.coach, (v) => update({ coach: v }))}
           {toggle(t.coachVoice, settings.coachVoice, (v) => update({ coachVoice: v }))}
           <button type="button" className="text-link font-bold" style={{minHeight:44}} onClick={() => { const ok = voiceQueue.speakTest(settings.coachVolume); if (!ok) window.alert(lang === "my" ? "ဒီ browser မှာ coach အသံ (TTS) မရပါ — Chrome မှာ ဖွင့်ကြည့်ပါ" : "Coach voice (TTS) unavailable in this browser — try Chrome"); }}>
-            {lang === "my" ? "Coach အသံ စမ်းရန်" : "Test coach voice"}
+            {lang === "my" ? "♪ Coach အသံ စမ်းရန်" : "♪ Test coach voice"}
           </button>
           {toggle(t.racingLine, settings.racingLine, (v) => update({ racingLine: v }))}
           {choice(t.lineLevel, settings.racingLineLevel, [["full", t.lineFull], ["braking", t.lineBraking], ["minimal", t.lineMinimal]], (v) => update({ racingLineLevel: v }))}
@@ -248,7 +248,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
         <dl className="mt-3 space-y-2">
           {SHORTCUTS.map(([keys, en, my]) => (
             <div key={keys} className="flex flex-wrap gap-x-4">
-              <dt className="tnum min-w-44 font-bold">{keys}</dt>
+              <dt className="tnum min-w-36 font-bold sm:min-w-44">{keys}</dt>
               <dd className="text-[var(--dim)]">{lang === "my" ? my : en}</dd>
             </div>
           ))}
@@ -307,7 +307,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
         <dl className="mt-3 space-y-2">
           {PERF.map(([label, size]) => (
             <div key={label} className="flex flex-wrap gap-x-4">
-              <dt className="min-w-72 text-[var(--dim)]">{label}</dt>
+              <dt className="min-w-0 flex-1 basis-56 text-[var(--dim)]">{label}</dt>
               <dd className="tnum font-bold">{size}</dd>
             </div>
           ))}

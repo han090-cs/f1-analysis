@@ -148,7 +148,7 @@ export function ProfilesTab({ season, lang, initialDriverId, initialConstructorI
                 className="team-bar"
                 style={{ background: teamColor(drivers.find((x) => x.driverId === d.driverId)?.constructorId ?? "") }}
               />
-              <span className="serif text-3xl font-bold">{d.name}</span>
+              <span className="serif min-w-0 break-words text-2xl font-bold leading-tight sm:text-3xl">{d.name}</span>
               <span className="tnum text-lg font-bold text-[var(--dim)]">{d.code}</span>
             </p>
             <p className="mt-1 text-[var(--dim)]">
@@ -206,7 +206,7 @@ export function ProfilesTab({ season, lang, initialDriverId, initialConstructorI
           <div className="mt-4">
             <p className="flex flex-wrap items-baseline gap-x-4">
               <span className="team-bar" style={{ background: teamColor(c.constructorId) }} />
-              <span className="serif text-3xl font-bold">{c.name}</span>
+              <span className="serif min-w-0 break-words text-2xl font-bold leading-tight sm:text-3xl">{c.name}</span>
             </p>
             <p className="mt-1 text-[var(--dim)]">
               {t.nationality}: {c.nationality || "—"} · {t.seasons}: <span className="tnum">{seasonRange.team}</span>

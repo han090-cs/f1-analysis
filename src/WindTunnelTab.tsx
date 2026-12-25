@@ -22,6 +22,20 @@ const ERAS: EraAero[] = [
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
+/* Lab canvases redrew the full brick room at 60fps even scrolled
+   off-screen (phone heat). Gate every room to ~30fps and skip frames
+   while the canvas is outside the viewport; dt-based rooms keep
+   their speed, they just draw half as often. */
+function makeLabFrameGate(canvas: HTMLCanvasElement) {
+  let last = -Infinity;
+  return (nowMs: number) => {
+    if (nowMs - last < 33) return false;
+    last = nowMs;
+    const r = canvas.getBoundingClientRect();
+    return r.bottom >= 0 && r.top <= window.innerHeight;
+  };
+}
+
 function Slider({ label, value, min, max, step = 1, unit, onChange }: {
   label: string; value: number; min: number; max: number; step?: number; unit: string;
   onChange: (n: number) => void;
@@ -30,26 +44,34 @@ function Slider({ label, value, min, max, step = 1, unit, onChange }: {
     <label className="flex flex-col gap-1">
       <span className="eyebrow">{label}: <span className="tnum font-bold">{value}{unit}</span></span>
       <input type="range" min={min} max={max} step={step} value={value} aria-label={label}
-        onChange={(ev) => onChange(Number(ev.target.value))} className="w-full" />
+        onChange={(ev) => onChange(Number(ev.target.value))} className="scrub w-full" />
     </label>
   );
 }
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="border p-3" style={{
-      borderColor: "var(--border)", borderRadius: 2, background: "var(--panel)",
+    <div className="min-w-0 border p-2.5 sm:p-3" style={{
+      borderColor: "var(--border)", borderRadius: 6,
+      backgroundImage: "linear-gradient(180deg, rgba(255,255,255,0.05), rgba(0,0,0,0.18))",
+      boxShadow: "inset 0 1px 0 rgba(255,255,255,0.08)",
     }}>
       <div className="eyebrow">{label}</div>
-      <div className="tnum mt-1 text-xl font-bold">{value}</div>
+      <div className="tnum mt-1 break-words text-base font-bold leading-snug sm:text-xl">{value}</div>
       {sub ? <div className="mt-0.5 text-xs text-[var(--dim)]">{sub}</div> : null}
     </div>
   );
 }
 
 function EraButtons({ eraId, setEraId }: { eraId: string; setEraId: (id: string) => void }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = rowRef.current;
+    const btn = row?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (row && btn) row.scrollTo({ left: Math.max(0, btn.offsetLeft - row.clientWidth / 2 + btn.clientWidth / 2) });
+  }, [eraId]);
   return (
-    <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Era">
+    <div ref={rowRef} className="chip-row-phone mt-3 flex flex-wrap gap-2" role="group" aria-label="Era">
       {ERAS.map((e) => (
         <button key={e.id} type="button" className="driver-toggle" aria-pressed={eraId === e.id}
           onClick={() => setEraId(e.id)}>{e.label}</button>
@@ -647,14 +669,18 @@ function drawBrickCar(ctx: Ctx2D, o: BrickCarOpts) {
 /** Steel panel background around SVG rooms. */
 const brickPanelStyle: CSSProperties = {
   borderColor: "var(--border)",
-  backgroundColor: "#1e1d1a",
-  borderRadius: 2,
+  backgroundColor: "#20262f",
+  backgroundImage:
+    "linear-gradient(180deg, rgba(255,255,255,0.06), rgba(0,0,0,0.22))",
+  borderRadius: 8,
+  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.14), 0 10px 24px rgba(0,0,0,0.35)",
 };
 
 const brickCanvasWrap: CSSProperties = {
   borderColor: "var(--border)",
-  background: "#171613",
-  borderRadius: 2,
+  background: "#14171d",
+  borderRadius: 8,
+  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12), 0 12px 28px rgba(0,0,0,0.4)",
 };
 
 /** HTML label chip over a canvas/SVG scene. x/y are % of the scene box
@@ -680,16 +706,16 @@ function LabTag({ x, y, text, dx = 0, dy = 0, tone = "dark", big = false, plain 
         <span aria-hidden="true" style={{
           position: "absolute", left: `${x}%`, top: `${y}%`, width: 7, height: 7,
           marginLeft: -3.5, marginTop: -3.5, borderRadius: "50%",
-          background: "#ede9df", border: "2px solid rgba(10,12,16,0.85)",
+          background: "#f2f0ea", border: "2px solid rgba(10,12,16,0.85)",
           pointerEvents: "none", zIndex: 2,
         }} />
       ) : null}
-      <span className={big ? "text-[13px] sm:text-sm" : "text-[11px] sm:text-xs"} style={{
+      <span className={big ? "text-xs sm:text-sm" : "text-[10px] sm:text-xs"} style={{
         position: "absolute", left: `calc(${x}% + ${dx}px)`, top: `calc(${y}% + ${dy}px)`,
         transform: "translate(-50%, -50%)", zIndex: 3, pointerEvents: "none",
         whiteSpace: "nowrap", fontWeight: 700, letterSpacing: "0.03em",
         padding: plain ? 0 : "2px 7px", borderRadius: 4,
-        color: plain ? "#d5dae2" : tone === "light" ? "#1c1e24" : "#ede9df",
+        color: plain ? "#d5dae2" : tone === "light" ? "#1c1e24" : "#f2f0ea",
         background: plain ? "transparent" : tone === "red" ? "rgba(200,30,10,0.92)" : tone === "light" ? "rgba(236,233,224,0.94)" : "rgba(10,13,18,0.82)",
         border: plain ? "none" : "1px solid rgba(255,255,255,0.38)",
         textShadow: plain ? "0 1px 3px rgba(0,0,0,0.9)" : "none",
@@ -790,6 +816,7 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     let raf = 0;
+    const frameGate = makeLabFrameGate(canvas);
     let t = 0;
     interface P { x: number; y: number; lane: number }
     const parts: P[] = Array.from({ length: 220 }, () => ({
@@ -797,12 +824,15 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
       y: 0.33 + Math.floor(Math.random() * 7) * 0.062 + (Math.random() - 0.5) * 0.014,
       lane: Math.random(),
     }));
-    const draw = () => {
+    let lastMs = 0;
+    const draw = (nowMs: number) => {
+      if (!frameGate(nowMs)) { raf = requestAnimationFrame(draw); return; }
       const st = stateRef.current;
       const e = ERAS.find((x) => x.id === st.eraId) ?? (ERAS[8] as EraAero);
       const W = canvas.width;
       const H = canvas.height;
-      t += 0.016;
+      t += lastMs ? Math.min(0.05, (nowMs - lastMs) / 1000) : 0.016;
+      lastMs = nowMs;
       const speedF = st.speedKmh / 250;
       /* ---- Brick test section -------------------------------------------
          Fan on the right blows left, into the car's nose; smoke rake sits
@@ -1120,6 +1150,7 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
               {ERAS.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
             </select>
           </div>
+          <div className="overflow-x-auto">
           <table className="mt-2 w-full text-sm">
             <thead>
               <tr>
@@ -1135,6 +1166,7 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
               {stat("L/D (downforce÷drag)", now.ld.toFixed(2), cmp.ld.toFixed(2))}
             </tbody>
           </table>
+          </div>
         </div>
         <p className="text-sm leading-relaxed text-[var(--dim)]">
           {my
@@ -1289,10 +1321,12 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     let raf = 0;
+    const frameGate = makeLabFrameGate(canvas);
     let last = performance.now();
     let spin = 0, fanA = 0, t = 0;
     const puffs = Array.from({ length: 14 }, (_, i) => ({ k: i / 14 }));
     const draw = (nowMs: number) => {
+      if (!frameGate(nowMs)) { raf = requestAnimationFrame(draw); return; }
       const st = dynoRef.current;
       const dt = Math.min(0.05, (nowMs - last) / 1000);
       last = nowMs;
@@ -1329,7 +1363,7 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
       }
       ctx.stroke();
       for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = i === 0 ? "#d63c22" : i < 1 + load * 3 ? "#57d98a" : "#39404d";
+        ctx.fillStyle = i === 0 ? "#e10600" : i < 1 + load * 3 ? "#57d98a" : "#39404d";
         ctx.beginPath(); ctx.arc(58 + i * 22, 292, 5, 0, Math.PI * 2); ctx.fill();
       }
       ctx.fillStyle = "rgba(0,0,0,0.45)";
@@ -1481,16 +1515,16 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
               <circle key={i} cx={14 + (i % 2) * 172} cy={14 + Math.floor(i / 2) * 142} r="3.5" fill="#2b3038" stroke="rgba(230,238,246,0.5)" />
             ))}
             <path d="M 25 145 A 82 82 0 1 1 175 145" fill="none" stroke="#39404d" strokeWidth="10" />
-            <path d="M 148 62 A 82 82 0 0 1 175 145" fill="none" stroke="#d63c22" strokeWidth="10" />
+            <path d="M 148 62 A 82 82 0 0 1 175 145" fill="none" stroke="#e10600" strokeWidth="10" />
             <g transform={`rotate(${needleA} 100 105)`}>
               <line x1="100" y1="105" x2="100" y2="38" stroke="#ffd12e" strokeWidth="4" />
             </g>
             <circle cx="100" cy="105" r="8" fill="#525b6b" />
-            <text x="100" y="140" textAnchor="middle" fill="#ede9df" fontSize="17" fontWeight="700">{Math.round(rpm).toLocaleString()}</text>
-            <text x="100" y="158" textAnchor="middle" fill="#a8a294" fontSize="12">rpm</text>
+            <text x="100" y="140" textAnchor="middle" fill="#f2f0ea" fontSize="17" fontWeight="700">{Math.round(rpm).toLocaleString()}</text>
+            <text x="100" y="158" textAnchor="middle" fill="#9b978c" fontSize="12">rpm</text>
           </svg>
           <div className="tnum text-sm">
-            <span className="font-bold text-[#d63c22]">{Math.round(live.hp)} hp</span>
+            <span className="font-bold text-[#e10600]">{Math.round(live.hp)} hp</span>
             {" · "}
             <span className="font-bold text-[#ffd12e]">{Math.round(live.nm)} Nm</span>
           </div>
@@ -1501,13 +1535,13 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
             aria-label={my ? "Power နဲ့ torque curve" : "Power and torque curves"}>
             <rect x="0" y="0" width={CW} height={CH} fill="#171c24" />
             {[0.25, 0.5, 0.75, 1].map((f) => (
-              <line key={f} x1={PL} x2={CW - PR} y1={CH - PB - f * (CH - PT - PB)} y2={CH - PB - f * (CH - PT - PB)} stroke="#35332c" strokeWidth="1" />
+              <line key={f} x1={PL} x2={CW - PR} y1={CH - PB - f * (CH - PT - PB)} y2={CH - PB - f * (CH - PT - PB)} stroke="#2c2c35" strokeWidth="1" />
             ))}
             <line x1={PL} x2={CW - PR} y1={CH - PB} y2={CH - PB} stroke="#525b6b" strokeWidth="1.5" />
             <path d={nmPath} fill="none" stroke="#ffd12e" strokeWidth="2.5" />
-            <path d={hpPath} fill="none" stroke="#d63c22" strokeWidth="3" />
-            <line x1={xFor(rpm)} x2={xFor(rpm)} y1={PT} y2={CH - PB} stroke="#ede9df" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
-            <circle cx={xFor(rpm)} cy={yHp(at(rpm).hp / (0.12 + 0.88 * (throttle / 100)))} r="5" fill="#d63c22" stroke="#fff" strokeWidth="1.5" />
+            <path d={hpPath} fill="none" stroke="#e10600" strokeWidth="3" />
+            <line x1={xFor(rpm)} x2={xFor(rpm)} y1={PT} y2={CH - PB} stroke="#f2f0ea" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
+            <circle cx={xFor(rpm)} cy={yHp(at(rpm).hp / (0.12 + 0.88 * (throttle / 100)))} r="5" fill="#e10600" stroke="#fff" strokeWidth="1.5" />
           </svg>
           <LabTag x={4} y={7} text="hp" plain />
           <LabTag x={96} y={7} text="Nm" plain />
@@ -1578,6 +1612,7 @@ function SuspensionRoom({ my }: { my: boolean }) {
     const gtx = graph.getContext("2d");
     if (!ctx || !gtx) return;
     let raf = 0;
+    const frameGate = makeLabFrameGate(canvas);
     let t = 0;
     let last = performance.now();
     let lastReadout = 0;
@@ -1586,6 +1621,7 @@ function SuspensionRoom({ my }: { my: boolean }) {
     const hist: { chassis: number; platform: number }[] = [];
     let maxTravel = 0;
     const draw = (nowMs: number) => {
+      if (!frameGate(nowMs)) { raf = requestAnimationFrame(draw); return; }
       const p = paramsRef.current;
       const dtReal = Math.min(0.05, (nowMs - last) / 1000);
       last = nowMs;
@@ -1659,7 +1695,7 @@ function SuspensionRoom({ my }: { my: boolean }) {
          Hydraulic power unit (right): tank, motor, pressure gauge. */
       steelPanel(ctx, 30, 178, 132, 252, "#424b58", 5);
       ctx.fillStyle = "#0d141c"; ctx.fillRect(44, 194, 104, 78);
-      ctx.strokeStyle = "#d63c22"; ctx.lineWidth = 2.2; ctx.beginPath();
+      ctx.strokeStyle = "#e10600"; ctx.lineWidth = 2.2; ctx.beginPath();
       hist.slice(-36).forEach((h, k) => {
         const gx = 48 + k * 2.8, gy = 233 - clamp(h.chassis, -30, 30) * 1.1;
         if (k === 0) ctx.moveTo(gx, gy); else ctx.lineTo(gx, gy);
@@ -1812,7 +1848,7 @@ function SuspensionRoom({ my }: { my: boolean }) {
         gtx.stroke();
       };
       plot("platform", "#8a8f9c");
-      plot("chassis", "#d63c22");
+      plot("chassis", "#e10600");
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -1839,7 +1875,7 @@ function SuspensionRoom({ my }: { my: boolean }) {
         ) : null}
       </div>
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs font-semibold">
-        <span><span aria-hidden="true" className="mr-1.5 inline-block h-1 w-5 align-middle" style={{ background: "#d63c22" }} />
+        <span><span aria-hidden="true" className="mr-1.5 inline-block h-1 w-5 align-middle" style={{ background: "#e10600" }} />
           {my ? "ကားကိုယ် လှုပ်မှု (mm)" : "Chassis movement (mm)"}</span>
         <span><span aria-hidden="true" className="mr-1.5 inline-block h-1 w-5 align-middle" style={{ background: "#8a8f9c" }} />
           Actuator (mm)</span>
@@ -1921,10 +1957,12 @@ function BrakeRoom({ my }: { my: boolean }) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     let raf = 0;
+    const frameGate = makeLabFrameGate(canvas);
     let last = performance.now();
     let lastHud = 0;
     const sim = simRef.current;
     const draw = (nowMs: number) => {
+      if (!frameGate(nowMs)) { raf = requestAnimationFrame(draw); return; }
       const p = paramsRef.current;
       const dtReal = Math.min(0.05, (nowMs - last) / 1000);
       last = nowMs;
@@ -2100,7 +2138,7 @@ function BrakeRoom({ my }: { my: boolean }) {
           role="img" aria-label={`${Math.round(hud.temp)} degrees Celsius`}>
           <div className="absolute inset-y-0 left-0" style={{ width: "31%", background: "#2e7fe1" }} />
           <div className="absolute inset-y-0" style={{ left: "31%", width: "36%", background: "#2ea84f" }} />
-          <div className="absolute inset-y-0" style={{ left: "67%", width: "33%", background: "#d63c22" }} />
+          <div className="absolute inset-y-0" style={{ left: "67%", width: "33%", background: "#e10600" }} />
           <div className="absolute inset-y-0 w-1 bg-white" style={{ left: `calc(${tempPct}% - 2px)` }} />
         </div>
         <div className="tnum mt-1 flex justify-between text-xs text-[var(--dim)]">
@@ -2141,9 +2179,9 @@ function BrakeRoom({ my }: { my: boolean }) {
 
 interface Compound { id: string; label: string; labelMy: string; color: string; optTemp: number; width: number; mu: number; optPsi: number }
 const COMPOUNDS: Compound[] = [
-  { id: "soft", label: "Soft", labelMy: "Soft (အပျော့)", color: "#d63c22", optTemp: 115, width: 27, mu: 1.62, optPsi: 22 },
+  { id: "soft", label: "Soft", labelMy: "Soft (အပျော့)", color: "#e10600", optTemp: 115, width: 27, mu: 1.62, optPsi: 22 },
   { id: "medium", label: "Medium", labelMy: "Medium (အလယ်)", color: "#ffd12e", optTemp: 110, width: 34, mu: 1.55, optPsi: 22 },
-  { id: "hard", label: "Hard", labelMy: "Hard (အမာ)", color: "#ede9df", optTemp: 105, width: 42, mu: 1.47, optPsi: 22.5 },
+  { id: "hard", label: "Hard", labelMy: "Hard (အမာ)", color: "#f2f0ea", optTemp: 105, width: 42, mu: 1.47, optPsi: 22.5 },
   { id: "inter", label: "Intermediate", labelMy: "Intermediate (မိုးနည်းနည်း)", color: "#2ea84f", optTemp: 85, width: 30, mu: 1.25, optPsi: 23 },
   { id: "wet", label: "Wet", labelMy: "Wet (မိုးများ)", color: "#2e7fe1", optTemp: 65, width: 28, mu: 1.05, optPsi: 24 },
 ];
@@ -2221,7 +2259,7 @@ function TyreRoom({ my }: { my: boolean }) {
                 <rect key={i} x="108" y="12" width="24" height="15" rx="3" fill="#24262c" stroke="rgba(0,0,0,0.6)"
                   transform={`rotate(${i * 15} 120 118)`} />
               ))}
-              <circle cx="120" cy="118" r="96" fill="#17181c" stroke="#35332c" strokeWidth="3" />
+              <circle cx="120" cy="118" r="96" fill="#17181c" stroke="#2c2c35" strokeWidth="3" />
               <circle cx="120" cy="118" r="96" fill="url(#tyreHeat)" />
               <circle cx="120" cy="118" r="80" fill="none" stroke={c.color} strokeWidth="7" />
               <circle cx="120" cy="118" r="52" fill="#1d2129" stroke="#39404d" strokeWidth="3" />
@@ -2229,7 +2267,7 @@ function TyreRoom({ my }: { my: boolean }) {
                 const a = (i / 5) * Math.PI * 2 + 0.5;
                 return <line key={i} x1="120" y1="118" x2={120 + Math.cos(a) * 48} y2={118 + Math.sin(a) * 48} stroke="#8a8f9c" strokeWidth="6" />;
               })}
-              <circle cx="120" cy="118" r="10" fill="#d63c22" />
+              <circle cx="120" cy="118" r="10" fill="#e10600" />
             </g>
             {[0, 1, 2, 3, 4, 5].map((i) => (
               <g key={i}>
@@ -2251,11 +2289,11 @@ function TyreRoom({ my }: { my: boolean }) {
             <rect x="0" y="0" width={CW} height={CH} fill="#171c24" />
             <rect x={winL} y={PT} width={Math.max(winR - winL, 0)} height={CH - PT - PB} fill="rgba(46,168,79,0.16)" />
             {[0.5, 1.0, 1.5].map((g) => (
-              <line key={g} x1={PL} x2={CW - PR} y1={yFor(g)} y2={yFor(g)} stroke="#35332c" strokeWidth="1" />
+              <line key={g} x1={PL} x2={CW - PR} y1={yFor(g)} y2={yFor(g)} stroke="#2c2c35" strokeWidth="1" />
             ))}
             <line x1={PL} x2={CW - PR} y1={CH - PB} y2={CH - PB} stroke="#525b6b" strokeWidth="1.5" />
             <path d={curvePath} fill="none" stroke={c.color} strokeWidth="3" />
-            <line x1={xFor(tempC)} x2={xFor(tempC)} y1={PT} y2={CH - PB} stroke="#ede9df" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
+            <line x1={xFor(tempC)} x2={xFor(tempC)} y1={PT} y2={CH - PB} stroke="#f2f0ea" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
             <circle cx={xFor(tempC)} cy={yFor(grip)} r="6" fill={c.color} stroke="#fff" strokeWidth="1.5" />
           </svg>
           <LabTag x={3.5} y={7} text="μ" plain />
@@ -2288,7 +2326,7 @@ function TyreRoom({ my }: { my: boolean }) {
 /* =========================== Garage Showroom =========================== */
 
 const CAR_COLOURS = [
-  { id: "red", label: "Racing Red", labelMy: "အနီ", hex: "#d63c22" },
+  { id: "red", label: "Racing Red", labelMy: "အနီ", hex: "#e10600" },
   { id: "blue", label: "Deep Blue", labelMy: "အပြာ", hex: "#1d4ed8" },
   { id: "green", label: "British Green", labelMy: "အစိမ်း", hex: "#0f7a4d" },
   { id: "orange", label: "Papaya Orange", labelMy: "လိမ္မော်", hex: "#ff7a1a" },
@@ -2334,9 +2372,11 @@ function GarageRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEr
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     let raf = 0;
+    const frameGate = makeLabFrameGate(canvas);
     let t = 0;
     let last = performance.now();
     const draw = (nowMs: number) => {
+      if (!frameGate(nowMs)) { raf = requestAnimationFrame(draw); return; }
       const st = stateRef.current;
       const e = ERAS.find((x) => x.id === st.eraId) ?? (ERAS[8] as EraAero);
       const col = (CAR_COLOURS.find((c) => c.id === st.colourId) ?? CAR_COLOURS[0] as (typeof CAR_COLOURS)[number]).hex;
@@ -2423,8 +2463,8 @@ function GarageRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEr
             {CAR_COLOURS.map((c) => (
               <button key={c.id} type="button" aria-label={c.label} aria-pressed={colourId === c.id}
                 onClick={() => setColourId(c.id)}
-                className="h-10 w-10 border-2"
-                style={{ background: c.hex, borderColor: colourId === c.id ? "#ede9df" : "var(--border)" }} />
+                className="h-11 w-11 border-2"
+                style={{ background: c.hex, borderColor: colourId === c.id ? "#f2f0ea" : "var(--border)" }} />
             ))}
           </div>
           <div className="eyebrow mt-4">{my ? "Pattern" : "Pattern"}</div>
@@ -2450,7 +2490,7 @@ function GarageRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEr
           {bar(my ? "အလေးချိန်" : "Weight", era.massKg, 850, `${era.massKg} kg`)}
           {bar("Downforce", era.downforce, 100, era.downforce === 0 ? (my ? "မရှိ (wing မပါ)" : "none (no wings)") : `${era.downforce}/100`)}
           {bar(my ? "Top speed" : "Top speed", headline.topKmh, 360, `~${headline.topKmh} km/h`)}
-          <div className="grid grid-cols-3 gap-3 text-center">
+          <div className="grid grid-cols-3 gap-2 text-center sm:gap-3">
             <Stat label="0–100 km/h" value={`~${headline.zero100.toFixed(1)}s`} />
             <Stat label={my ? "Gear" : "Gears"} value={headline.gears} />
             <Stat label={my ? "အင်ဂျင်" : "Engine"} value={my ? spec.nameMy : spec.name} />
@@ -2510,6 +2550,7 @@ function WeatherRoom({ my }: { my: boolean }) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     let raf = 0;
+    const frameGate = makeLabFrameGate(canvas);
     // Fixed rain cells; size/colour scale with intensity.
     const cells = Array.from({ length: 26 }, (_, i) => ({
       a: (i * 2.399) % (Math.PI * 2),
@@ -2517,6 +2558,7 @@ function WeatherRoom({ my }: { my: boolean }) {
       s: 0.5 + ((i * 53) % 50) / 50,
     }));
     const draw = (nowMs: number) => {
+      if (!frameGate(nowMs)) { raf = requestAnimationFrame(draw); return; }
       const p = paramsRef.current;
       const W = canvas.width, H = canvas.height;
       const cx = W / 2, cy = H * 0.47, R = Math.min(W, H) * 0.4;
@@ -2547,11 +2589,11 @@ function WeatherRoom({ my }: { my: boolean }) {
         ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, size, 0, Math.PI * 2); ctx.fill();
       }
       // Circuit marker at centre.
-      ctx.strokeStyle = "#ede9df"; ctx.lineWidth = 3;
+      ctx.strokeStyle = "#f2f0ea"; ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.ellipse(cx, cy, R * 0.2, R * 0.12, -0.4, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.fillStyle = "#d63c22"; ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#e10600"; ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
       // Radar sweep.
       const sweepA = (nowMs / 1400) % (Math.PI * 2);
       ctx.fillStyle = "rgba(120,255,170,0.10)";
@@ -2614,7 +2656,7 @@ function WeatherRoom({ my }: { my: boolean }) {
               <rect x={PL} y={PT} width={CW - PL - PR} height={Math.max(yFor(7.5) - PT, 0)} fill="rgba(225,60,40,0.10)" />
               <line x1={PL} x2={CW - PR} y1={CH - PB} y2={CH - PB} stroke="#525b6b" strokeWidth="1.5" />
               <path d={line} fill="none" stroke="#5aa0dc" strokeWidth="3" />
-              <line x1={xFor(minutesAhead)} x2={xFor(minutesAhead)} y1={PT} y2={CH - PB} stroke="#ede9df" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
+              <line x1={xFor(minutesAhead)} x2={xFor(minutesAhead)} y1={PT} y2={CH - PB} stroke="#f2f0ea" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
               <circle cx={xFor(minutesAhead)} cy={yFor(rainAtTime)} r="6" fill="#5aa0dc" stroke="#fff" strokeWidth="1.5" />
             </svg>
             <LabTag x={3} y={9} text="mm/h" plain />
@@ -2661,7 +2703,9 @@ function SimulatorRoom({ my }: { my: boolean }) {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     let raf = 0;
+    const frameGate = makeLabFrameGate(canvas);
     const draw = (nowMs: number) => {
+      if (!frameGate(nowMs)) { raf = requestAnimationFrame(draw); return; }
       const t = nowMs / 1000;
       const W = canvas.width, H = canvas.height;
       const floorY = brickRoom(ctx, W, H, { wall: "#323a47", floorY: H * 0.88, lights: 4 });
@@ -2685,11 +2729,11 @@ function SimulatorRoom({ my }: { my: boolean }) {
         sky.addColorStop(0, "#7db6e8"); sky.addColorStop(1, "#cfe6f7");
         ctx.fillStyle = sky; ctx.fillRect(0, 0, w, h * 0.55);
         ctx.fillStyle = "#3f7a3a"; ctx.fillRect(0, h * 0.55, w, h * 0.45);
-        ctx.fillStyle = "#35332c";
+        ctx.fillStyle = "#2c2c35";
         ctx.beginPath();
         ctx.moveTo(w * 0.42, h * 0.55); ctx.lineTo(w * 0.58, h * 0.55);
         ctx.lineTo(w * 0.92, h); ctx.lineTo(w * 0.08, h); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = "#ede9df";
+        ctx.fillStyle = "#f2f0ea";
         for (let i = 0; i < 6; i++) {
           const k = ((i / 6) + (t * 0.9) % (1 / 6)) % 1;
           const yy = h * 0.55 + k * k * h * 0.45;
@@ -2811,7 +2855,7 @@ function SimulatorRoom({ my }: { my: boolean }) {
                 <span key={i} className="inline-block h-9 w-9 rounded-full border"
                   style={{
                     borderColor: "var(--border)",
-                    background: phase === "lights" && i < lit ? "#d63c22" : "#23232b",
+                    background: phase === "lights" && i < lit ? "#e10600" : "#23232b",
                   }} />
               ))}
             </div>
@@ -2881,13 +2925,13 @@ export function WindTunnelTab({ lang }: { lang: Lang }) {
     <section className="rule pt-5">
       <h3 className="serif text-2xl font-bold">{my ? "အတွင်းပိုင်း စမ်းသပ်ခန်း (Indoor Lab)" : "Indoor Lab"}</h3>
       <div aria-hidden="true" className="mt-2 h-[3px] max-w-md"
-        style={{ background: "var(--accent)" }} />
+        style={{ background: "linear-gradient(90deg, #c81e0a, #f0b400 55%, #59636f)" }} />
       <p className="mt-1 max-w-3xl text-[var(--dim)]">
         {my
           ? "ပြိုင်ပွဲကွင်း မဟုတ်ပါ — အဆောက်အအုံထဲက စမ်းသပ်ခန်း ၈ ခန်း (lab က အစစ်ပုံစံ၊ ကားနဲ့ driver ကတော့ brick ပုံစံ)။ အခန်းရွေးပြီး စမ်းကြည့်ပါ။ ဂဏန်းအားလုံး simplified estimate သာ ဖြစ်ပြီး အဖွဲ့အစစ်ရဲ့ data မဟုတ်ပါ။"
           : "Not the circuit — eight indoor test rooms: a realistic lab, with a brick-built car and driver. Pick a room and experiment. All numbers are simplified estimates, not real team data."}
       </p>
-      <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label={my ? "စမ်းသပ်ခန်းများ" : "Lab rooms"}>
+      <div className="chip-row-phone mt-3 flex flex-wrap gap-2" role="tablist" aria-label={my ? "စမ်းသပ်ခန်းများ" : "Lab rooms"}>
         {ROOMS.map((r) => (
           <button key={r.id} type="button" role="tab" aria-selected={room === r.id}
             className="driver-toggle" aria-pressed={room === r.id} onClick={() => setRoom(r.id)}>
