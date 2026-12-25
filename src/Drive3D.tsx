@@ -2350,9 +2350,9 @@ export function Drive3D(props: Props) {
     const pixelRatioBase = pixelRatioCap;
     const pixelRatioCeil = isPhone || batterySaver ? pixelRatioBase : 1.85;
     // Particle density scale (rain/spray/smoke/sparks pools + rates).
-    const particleScale = batterySaver ? 0.4 : isPhone ? 0.65 : 1;
+    const particleScale = batterySaver ? 0.25 : isPhone ? 0.5 : 1;
     const renderer = new THREE.WebGLRenderer({
-      antialias: quality0 !== "low",
+      antialias: quality0 !== "low" && !batterySaver, // MSAA is costly on phone GPU
       powerPreference: batterySaver ? "low-power" : "high-performance",
     });
     renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
@@ -4275,7 +4275,7 @@ export function Drive3D(props: Props) {
 
     // Realistic trees: bark-textured trunks + irregular foliage
     // canopies (displaced icosahedrons, leaf-speckle texture).
-    const treeCount = Math.round((quality0 === "low" ? 170 : quality0 === "medium" ? 300 : 430) * theme.treeDensity);
+    const treeCount = Math.round((quality0 === "low" ? 170 : quality0 === "medium" ? 300 : 430) * theme.treeDensity * (batterySaver ? 0.55 : 1));
     const barkTex = canvasTexture((ctx, s) => {
       ctx.fillStyle = "#6b4a2e"; ctx.fillRect(0, 0, s, s);
       for (let i = 0; i < 260; i++) { const x = rand() * s; ctx.strokeStyle = ["rgba(40,26,14,0.65)","rgba(140,102,64,0.55)","rgba(90,62,36,0.6)"][i % 3] as string; ctx.lineWidth = 1.5 + rand() * 3; ctx.beginPath(); ctx.moveTo(x, 0); ctx.bezierCurveTo(x + (rand() - 0.5) * 22, s * 0.33, x + (rand() - 0.5) * 22, s * 0.66, x + (rand() - 0.5) * 14, s); ctx.stroke(); }
@@ -4697,7 +4697,7 @@ export function Drive3D(props: Props) {
       });
       tuftTex.repeat.set(1, 1);
       {
-        const tuftCount = Math.round((quality0 === "low" ? 500 : quality0 === "medium" ? 550 : 950) * theme.tuftMul);
+        const tuftCount = Math.round((quality0 === "low" ? 500 : quality0 === "medium" ? 550 : 950) * theme.tuftMul * (batterySaver ? 0.4 : 1));
         const tuftGeo = new THREE.PlaneGeometry(1.15, 0.62);
         tuftGeo.translate(0, 0.31, 0);
         const tuftMat = new THREE.MeshStandardMaterial({

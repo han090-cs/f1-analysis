@@ -7,11 +7,11 @@
 //   en-US voice (natural/Google/Microsoft preferred) and lang="en-US".
 //   It never leaves the voice to the device default, which on many
 //   phones is a non-English voice that garbles English text.
-// - Myanmar mode speaks the Myanmar text ONLY when the device really
-//   has a my-* voice. Without one it stays silent and the Myanmar
-//   toast carries the words — Burmese text through an English (or any
-//   non-Myanmar) voice is garbled, and silently substituting English
-//   speech under a Myanmar UI read as the wrong language too.
+// - Myanmar mode speaks Myanmar text when device has my-* voice.
+//   Without one (most Android phones, Ko Han 2026-12-25: coach not
+//   heard at all) it speaks the ENGLISH line with en-US voice while
+//   Myanmar toast shows — audible coach beats silent coach, and
+//   Burmese text is never fed to a non-Myanmar voice.
 // - If no voice of the needed language exists at all, the line is
 //   toast-only (say() returns false, no cooldown consumed, so a later
 //   line can speak once voices finish loading / are installed).
@@ -123,7 +123,11 @@ export function hasMyanmarVoice(): boolean {
 
 /** Voice a line in this mode would use, or null = toast-only. */
 function voiceForMode(lang: "en" | "my"): SpeechSynthesisVoice | null {
-  return lang === "my" ? pickMyanmarVoice() : pickEnglishVoice();
+  return lang === "my" ? (pickMyanmarVoice() ?? pickEnglishVoice()) : pickEnglishVoice();
+}
+/** Effective spoken language: my only with a real my voice. */
+function spokenLang(lang: "en" | "my"): "en" | "my" {
+  return lang === "my" && pickMyanmarVoice() ? "my" : "en";
 }
 
 class VoiceQueue {
@@ -189,6 +193,35 @@ class VoiceQueue {
     } catch {
       return false;
     }
+  }
+
+  /** Audible test phrase, MUST be called synchronously in tap handler.
+   *  Android Chrome drops timer utterances and silent unlocks can
+   *  leave engine paused; speaking real words in gesture proves it.
+   *  Returns false only when speechSynthesis itself is unavailable. */
+  speakTest(volume = 1): boolean {
+    const s = synth();
+    if (!s) return false;
+    try {
+      s.cancel();
+      s.resume();
+      refreshVoices();
+      const u = new SpeechSynthesisUtterance("Coach ready. Sound on.");
+      u.lang = "en-US";
+      const voice = pickEnglishVoice();
+      if (voice) u.voice = voice;
+      u.volume = Math.max(0.8, Math.min(1, volume));
+      u.rate = 1; u.pitch = 1;
+      u.onend = () => { this.unlocked = true; };
+      u.onerror = () => { this.unlocked = false; };
+      this.duck?.(true);
+      const prevEnd = u.onend;
+      u.onend = (e) => { this.duck?.(false); prevEnd?.call(u, e); };
+      s.speak(u);
+      this.unlocked = true;
+      this.lastCancelAt = Date.now();
+      return true;
+    } catch { return false; }
   }
 
   /** Engine-sound ducking hook (called on speech start/end). */
@@ -323,7 +356,7 @@ class VoiceQueue {
       finish();
       return;
     }
-    const useMy = item.lang === "my";
+    const useMy = spokenLang(item.lang) === "my";
     const text = useMy ? item.my : item.en;
     const u = new SpeechSynthesisUtterance(text);
     u.lang = useMy ? "my-MM" : "en-US";

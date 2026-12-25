@@ -184,7 +184,7 @@ const D = {
     noOvertaking: "NO OVERTAKING",
     spatial: "Spatial sound (headphones)", helmetView: "Helmet / visor view",
     cameraShake: "Camera shake", coachVolume: "Coach voice volume",
-    voiceNote: "Coach + engineer speak through one queue (priority + cooldowns, engine ducks). English mode uses an en-US voice. No Myanmar voice on this device = Myanmar mode shows the Myanmar text toast only, with no garbled speech — switch to English for spoken coach lines.",
+    voiceNote: "Coach + engineer speak through one queue (priority + cooldowns, engine ducks). English mode uses an en-US voice. No Myanmar voice on this device = coach speaks the English line (Myanmar toast still shows), never garbled Burmese.",
     voiceNoteMy: "Myanmar voice found on this device — Myanmar mode speaks Myanmar; English mode uses an en-US voice.",
     immersion: "Immersion",
     pitGame: "Pit stop — tap in the green!", pitGameNote: "Tap (or Space) when the needle is in the green zone. Perfect/good = faster stop, miss = fumble +time. Arcade mini-game.",
@@ -374,7 +374,7 @@ const D = {
     noOvertaking: "ကျော်မတက်ရ (NO OVERTAKING)",
     spatial: "Spatial sound (နားကြပ်ဖြင့်)", helmetView: "Helmet / visor view (ဦးထုပ် မြင်ကွင်း)",
     cameraShake: "Camera shake (တုန်ခါမှု)", coachVolume: "Coach အသံ volume",
-    voiceNote: "Coach + engineer က queue တစ်ခုတည်းဖြင့် ပြောသည် (priority + cooldown၊ engine အသံ လျှော့ပေး)။ English mode တွင် en-US voice သုံးသည်။ ဒီ device မှာ Myanmar voice မရှိရင် Myanmar mode တွင် မြန်မာ စာသား toast သာ ပြပြီး အသံ မထွက်ပါ (ဗမာစာကို အခြား voice ဖြင့် ဖတ်ရင် ပျက်သည်) — အသံကြားချင်ရင် English mode ပြောင်းပါ။",
+    voiceNote: "Coach + engineer က queue တစ်ခုတည်းဖြင့် ပြောသည် (priority + cooldown၊ engine အသံ လျှော့ပေး)။ English mode တွင် en-US voice သုံးသည်။ ဒီ device မှာ Myanmar voice မရှိရင် coach က English လိုင်း ပြောပြီး မြန်မာ toast ပြသည် (ဗမာစာကို အခြား voice ဖြင့် မဖတ်ပါ)။",
     voiceNoteMy: "ဒီ device မှာ Myanmar voice ရှိသည် — Myanmar mode တွင် မြန်မာလို ပြောပြီး English mode တွင် en-US voice သုံးသည်။",
     immersion: "Immersion (နစ်မြုပ်မှု)",
     pitGame: "Pit stop — အစိမ်းရောင်ထဲ tap လုပ်!", pitGameNote: "Needle အစိမ်းရောင် zone ထဲ ရောက်ရင် tap (သို့ Space) နှိပ်။ Perfect/good = stop မြန်၊ miss = fumble အချိန်ပို။ Arcade mini-game။",
@@ -1457,6 +1457,7 @@ export function DriveMode({
   // sound was saved ON, the mount effect started it, silence).
   const [audioReady, setAudioReadyState] = useState(false);
   const [soundToast, setSoundToast] = useState("");
+  const [towerOpen, setTowerOpen] = useState(false);
   const soundOnRef = useRef(soundOn);
   soundOnRef.current = soundOn;
   const audioReadyRef = useRef(false);
@@ -1479,13 +1480,15 @@ export function DriveMode({
   };
   // Unlock engine + coach speech. Call ONLY synchronously inside a
   // tap/click/pointer handler (autoplay policy). Toasts the result.
-  const unlockAudio = () => {
+  const unlockAudio = (testPhrase = false) => {
     const engine = ensureEngine();
     const s = loadSettings();
     engine.setVolume(s.volume);
     engine.setSpatial(feelRef.current.spatialSound);
     voiceQueue.setDuckHook((on) => engineRef.current?.setDuck(on));
-    voiceQueue.unlock(); // coach/engineer speech, same gesture
+    // Coach test phrase in same gesture: proves TTS audible on Android.
+    const ttsOk = testPhrase ? voiceQueue.speakTest(loadSettings().coachVolume) : voiceQueue.unlock();
+    if (testPhrase && !ttsOk) showSoundToast(lang === "my" ? "ဒီ browser မှာ coach အသံ (TTS) မရပါ — toast စာပဲ ပြမည်။ Chrome မှာ ဖွင့်ကြည့်ပါ။" : "Coach voice (TTS) unavailable in this browser — text toasts only. Try Chrome.");
     void engine.unlock().then((ok) => {
       setAudioReady(ok && soundOnRef.current);
       showSoundToast(ok ? t.soundToastOn : t.soundToastBlocked);
@@ -1519,7 +1522,7 @@ export function DriveMode({
     setRadioVoice(true);
     try { window.localStorage.setItem("f1-radio-voice", "1"); } catch { /* noop */ }
     setFeelState(saveSettings({ sound: true, coachVoice: true, volume, coachVolume }));
-    unlockAudio();
+    unlockAudio(true);
   };
   // Saved ON from a previous visit: do not create the context on
   // mount (it would be suspended); tell the driver one tap is needed.
@@ -1874,7 +1877,7 @@ export function DriveMode({
         const steerTarget = Math.sign(steerRaw) * Math.pow(Math.abs(steerRaw), 1.28)
           * feelNow.steerSensitivity * speedLock;
         const centring = Math.abs(steerTarget) < Math.abs(car.steer) || Math.sign(steerTarget) !== Math.sign(car.steer);
-        const steerRate = centring ? 13 : 7.5 + feelNow.steerSensitivity * 3;
+        const steerRate = centring ? 16 : 10 + feelNow.steerSensitivity * 3; // quicker apply = less heavy/laggy feel
         car.steer += (steerTarget - car.steer) * (1 - Math.exp(-dt * steerRate));
         const wingGrip = 0.9 + su.wing * 0.028; // setup: wing angle
         const pressureGrip = 1.06 - Math.abs(su.pressure - 22) * 0.018; // setup: tyre pressure
@@ -2808,7 +2811,7 @@ export function DriveMode({
       hudAcc += frameDt;
       // 20 Hz HUD on touch phones (whole-panel React re-render is the
       // main-thread cost), 30 Hz elsewhere. Canvas reads refs itself.
-      const hudHz = batterySaverEffRef.current ? 15
+      const hudHz = batterySaverEffRef.current ? 10
         : window.matchMedia?.("(pointer: coarse)").matches ? 20 : 30;
       if (hudAcc >= 1 / hudHz) { hudAcc = 0; setFrame((f) => f + 1); }
       raf = requestAnimationFrame(step);
@@ -3441,7 +3444,7 @@ export function DriveMode({
           onPointerDownCapture={() => {
             // First tap anywhere (GAS pedal included) unlocks audio
             // when sound was saved ON — browsers require that gesture.
-            if (soundOnRef.current && !audioReadyRef.current) unlockAudio();
+            if (soundOnRef.current && !audioReadyRef.current) unlockAudio(true);
             else if (coachRef.current.voice || radioVoiceRef.current) voiceQueue.unlock();
           }}>
         {/* HUD */}
@@ -3977,7 +3980,7 @@ export function DriveMode({
             </button>
             <button
               type="button"
-              className="drive-icon-btn border font-bold"
+              className="drive-icon-btn drive-mir-btn border font-bold"
               style={{ background: "rgba(14,14,18,0.82)", color: mirrorOn ? "#ffd12e" : "#9b978c", borderColor: mirrorOn ? "#ffd12e" : "var(--border)", fontSize: 10, letterSpacing: "0.06em" }}
               aria-label={`${t.mirror} ${mirrorOn ? t.on : t.off}`}
               aria-pressed={mirrorOn}
@@ -4032,7 +4035,8 @@ export function DriveMode({
           )}
           {/* live timing tower (Race Weekend) */}
           {!photoMode && mode === "weekend" && standings.length > 0 && (phase === "race" || phase === "formation" || phase === "lights" || phase === "grid") && (
-            <div className="drive-timing-tower tnum absolute hidden border px-2 py-1 text-xs min-[480px]:block" style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
+            <div className={`drive-timing-tower tnum absolute hidden border px-2 py-1 text-xs min-[480px]:block${towerOpen ? " drive-tower-open" : ""}`} style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
+              <button type="button" className="drive-tower-toggle" aria-expanded={towerOpen} onClick={() => setTowerOpen(!towerOpen)}>{towerOpen ? "▴ TWR" : "▾ TWR"}</button>
               {standings.slice(0, 20).map((e, i) => (
                 <div key={e.code} className={e.code === "YOU" ? "font-bold" : ""} style={e.code === "YOU" ? { color: "#ffd12e" } : undefined}>
                   {String(i + 1).padStart(2, " ")} <span className="team-bar mx-1 inline-block" style={{ background: e.color, height: 10 }} />{e.code}
