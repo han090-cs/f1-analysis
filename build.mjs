@@ -57,7 +57,7 @@ const html = `<!doctype html>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#121110" />
+    <meta name="theme-color" content="#0e0e12" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="manifest.webmanifest" />
@@ -83,7 +83,7 @@ const html = `<!doctype html>
   <body>
     <div data-app-root></div>
     <noscript>
-      <p style="font-family:system-ui,sans-serif;padding:2rem;color:#ede9df;background:#121110">
+      <p style="font-family:system-ui,sans-serif;padding:2rem;color:#f2f0ea;background:#0e0e12">
         F1 Analysis needs JavaScript: it fetches free Jolpica/OpenF1 race data in your browser
         (no account, no API key) and draws the track map, telemetry and ML predictions locally.
         Please enable JavaScript to use it.
