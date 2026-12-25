@@ -44,6 +44,13 @@ const D = {
     sound: "Engine sound",
     soundOn: "On",
     soundOff: "Off",
+    soundBtnOn: "SOUND ON",
+    soundBtnOff: "SOUND OFF",
+    soundBtnTap: "TAP: SOUND ON",
+    soundToastOn: "Sound ON — engine, tyres, coach + engineer voice. Turn the phone media volume up; silent mode can mute it.",
+    soundToastOff: "Sound OFF — engine, tyres and voices muted.",
+    soundToastBlocked: "Browser blocked audio — tap SOUND ON again, and check media volume / silent mode.",
+    soundToastTap: "Sound is saved ON, but the browser needs one tap first — tap SOUND ON (or the GAS pedal) to hear engine + coach.",
     throttle: "Throttle",
     brake: "Brake",
     reverse: "Reverse (hold)",
@@ -227,6 +234,13 @@ const D = {
     sound: "Engine အသံ",
     soundOn: "ဖွင့်ထား",
     soundOff: "ပိတ်ထား",
+    soundBtnOn: "SOUND ON",
+    soundBtnOff: "SOUND OFF",
+    soundBtnTap: "TAP: SOUND ON",
+    soundToastOn: "အသံ ဖွင့်ပြီ (SOUND ON) — engine၊ tyre၊ coach + engineer အသံ ကြားရမည်။ ဖုန်း media volume တင်ထားပါ၊ silent mode က အသံပိတ်နိုင်သည်။",
+    soundToastOff: "အသံ ပိတ်ပြီ (SOUND OFF) — engine၊ tyre နှင့် အသံများ ပိတ်ထားသည်။",
+    soundToastBlocked: "Browser က အသံကို ပိတ်ထားသည် — SOUND ON ကို ထပ်နှိပ်ပါ၊ media volume / silent mode ကိုလည်း စစ်ပါ။",
+    soundToastTap: "အသံကို ON သိမ်းထားပြီးသား၊ ဒါပေမယ့် browser က tap တစ်ချက် လိုသည် — engine + coach ကြားရန် SOUND ON (သို့ GAS pedal) ကို နှိပ်ပါ။",
     throttle: "Throttle",
     brake: "Brake",
     reverse: "နောက်ဆုတ် (ဖိထား)",
@@ -1094,7 +1108,10 @@ export function DriveMode({
   };
   const setCoachVoice = (v: boolean) => {
     setCoachVoiceState(v);
-    if (!v) voiceQueue.cancelAll();
+    // Turning voice on is a tap gesture — prime speechSynthesis now,
+    // or the first coach line (from a timer) is dropped on phones.
+    if (v) voiceQueue.unlock();
+    else voiceQueue.cancelAll();
     saveSettings({ coachVoice: v });
   };
   // Driving assists + feel (shared settings record with Settings page)
@@ -1434,9 +1451,107 @@ export function DriveMode({
   const lapSamplesRef = useRef<LapSample[]>([]);
   const [zoomW, setZoomW] = useState(210);
   const [soundOn, setSoundOnState] = useState<boolean>(() => loadSettings().sound);
-  const setSoundOn = (v: boolean) => { setSoundOnState(v); saveSettings({ sound: v }); };
-  const inputRef = useRef({ throttle: false, brake: false, reverse: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false });
+  // audioReady = AudioContext really "running". Persisted soundOn
+  // alone does NOT mean audible: Android/iOS keep a context created
+  // outside a tap gesture "suspended" (the 2026-12-25 phone bug —
+  // sound was saved ON, the mount effect started it, silence).
+  const [audioReady, setAudioReadyState] = useState(false);
+  const [soundToast, setSoundToast] = useState("");
+  const soundOnRef = useRef(soundOn);
+  soundOnRef.current = soundOn;
+  const audioReadyRef = useRef(false);
+  const setAudioReady = (v: boolean) => { audioReadyRef.current = v; setAudioReadyState(v); };
+  const soundToastTimerRef = useRef(0);
+  const showSoundToast = (msg: string) => {
+    setSoundToast(msg);
+    window.clearTimeout(soundToastTimerRef.current);
+    soundToastTimerRef.current = window.setTimeout(() => setSoundToast(""), 5200);
+  };
   const engineRef = useRef<EngineSound | null>(null);
+  const ensureEngine = (): EngineSound => {
+    if (!engineRef.current) {
+      engineRef.current = new EngineSound();
+      engineRef.current.onStateChange = (state) => {
+        setAudioReady(state === "running" && soundOnRef.current);
+      };
+    }
+    return engineRef.current;
+  };
+  // Unlock engine + coach speech. Call ONLY synchronously inside a
+  // tap/click/pointer handler (autoplay policy). Toasts the result.
+  const unlockAudio = () => {
+    const engine = ensureEngine();
+    const s = loadSettings();
+    engine.setVolume(s.volume);
+    engine.setSpatial(feelRef.current.spatialSound);
+    voiceQueue.setDuckHook((on) => engineRef.current?.setDuck(on));
+    voiceQueue.unlock(); // coach/engineer speech, same gesture
+    void engine.unlock().then((ok) => {
+      setAudioReady(ok && soundOnRef.current);
+      showSoundToast(ok ? t.soundToastOn : t.soundToastBlocked);
+    });
+  };
+  // One clear SOUND ON/OFF switch for engine + tyres + coach +
+  // engineer voice (three separate buried toggles, all default off,
+  // was why nothing was heard). Persisted in settings.
+  const toggleSound = () => {
+    if (soundOn && audioReadyRef.current) {
+      setSoundOnState(false);
+      setCoachVoiceState(false);
+      setRadioVoice(false);
+      try { window.localStorage.setItem("f1-radio-voice", "0"); } catch { /* noop */ }
+      setFeelState(saveSettings({ sound: false, coachVoice: false }));
+      voiceQueue.cancelAll();
+      voiceQueue.setDuckHook(null);
+      engineRef.current?.stop();
+      setAudioReady(false);
+      showSoundToast(t.soundToastOff);
+      return;
+    }
+    // Off -> on, or saved-on-but-blocked -> unlock (never toggle off
+    // on the tap that was meant to make it audible).
+    const s = loadSettings();
+    const volume = s.volume < 0.3 ? 0.8 : s.volume;
+    const coachVolume = s.coachVolume < 0.5 ? 0.9 : s.coachVolume;
+    setSoundOnState(true);
+    soundOnRef.current = true;
+    setCoachVoiceState(true);
+    setRadioVoice(true);
+    try { window.localStorage.setItem("f1-radio-voice", "1"); } catch { /* noop */ }
+    setFeelState(saveSettings({ sound: true, coachVoice: true, volume, coachVolume }));
+    unlockAudio();
+  };
+  // Saved ON from a previous visit: do not create the context on
+  // mount (it would be suspended); tell the driver one tap is needed.
+  const soundHintShownRef = useRef(false);
+  useEffect(() => {
+    if (soundHintShownRef.current) return;
+    soundHintShownRef.current = true;
+    if (loadSettings().sound) showSoundToast(t.soundToastTap);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // After a call / screen lock / tab switch the context can be
+  // interrupted: try to resume, and if the browser still wants a
+  // gesture the HUD button flips back to "TAP: SOUND ON".
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.hidden || !soundOnRef.current || !engineRef.current) return;
+      engineRef.current.resumeIfNeeded();
+      window.setTimeout(() => {
+        if (engineRef.current) setAudioReady(engineRef.current.isAudible && soundOnRef.current);
+      }, 350);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const inputRef = useRef({ throttle: false, brake: false, reverse: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false });
   const resetRef = useRef<() => void>(() => {});
   const resetCooldownRef = useRef(0);
   const camRef = useRef<{ cx: number; cy: number; w: number; t?: number } | null>(null);
@@ -1562,20 +1677,20 @@ export function DriveMode({
     };
   }, []);
 
-  // Sound lifecycle
+  // Sound lifecycle: turning OFF stops here; turning ON happens in
+  // toggleSound()/unlockAudio() inside the tap gesture. Starting the
+  // AudioContext from this effect (mount / re-render, no gesture) is
+  // exactly what left it suspended and silent on phones.
   useEffect(() => {
-    if (soundOn) {
-      if (!engineRef.current) engineRef.current = new EngineSound();
-      engineRef.current.setVolume(loadSettings().volume);
-      engineRef.current.setSpatial(feelRef.current.spatialSound);
-      voiceQueue.setDuckHook((on) => engineRef.current?.setDuck(on));
-      engineRef.current.start();
-    } else {
+    if (!soundOn) {
       engineRef.current?.stop();
       voiceQueue.setDuckHook(null);
+      setAudioReady(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [soundOn]);
   useEffect(() => { engineRef.current?.setSpatial(feel.spatialSound); }, [feel.spatialSound]);
+  useEffect(() => { engineRef.current?.setVolume(feel.volume); }, [feel.volume]);
   useEffect(() => () => { engineRef.current?.dispose(); engineRef.current = null; }, []);
 
   // Physics loop
@@ -3319,7 +3434,13 @@ export function DriveMode({
         </div>
 
         {/* Immersive fullscreen wrapper: HUD + viewport + controls */}
-        <div ref={immersiveRef} className={`drive-immersive${immersive ? " drive-immersive-on" : ""}`}>
+        <div ref={immersiveRef} className={`drive-immersive${immersive ? " drive-immersive-on" : ""}`}
+          onPointerDownCapture={() => {
+            // First tap anywhere (GAS pedal included) unlocks audio
+            // when sound was saved ON — browsers require that gesture.
+            if (soundOnRef.current && !audioReadyRef.current) unlockAudio();
+            else if (coachRef.current.voice || radioVoiceRef.current) voiceQueue.unlock();
+          }}>
         {/* HUD */}
         <div className="drive-hud mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-1 border-y py-2" style={{ borderColor: "var(--border)", background: "var(--panel)", display: photoMode ? "none" : undefined }}>
           <span className="tnum px-2">
@@ -3377,9 +3498,40 @@ export function DriveMode({
           </span>
           <span className="tnum hud-minor"><span className="eyebrow hud-label mr-2">{t.damage}</span><span className="font-bold" style={{ color: car.damage > 35 ? "var(--accent)" : car.damage > 0 ? "#ffd12e" : undefined }}>{Math.round(car.damage)}%</span></span>
           <span className="tnum hud-optional font-bold" style={{ color: rainOn ? "#7aa7c7" : "var(--dim)" }}>{rainOn ? t.weatherRain : t.weatherDry}{autoWeather ? " · AUTO" : ""}</span>
+          {/* SOUND ON/OFF: always visible in the HUD, phone fullscreen
+              included (the old toggle lived in .drive-extra, which
+              fullscreen hides — and all three voice/engine toggles
+              defaulted off, so phones were silent). Green = really
+              audible, amber = saved on but browser wants one tap,
+              red = off. */}
+          <button
+            type="button"
+            className="drive-sound-btn ml-auto"
+            aria-pressed={soundOn && audioReady}
+            aria-label={`${t.sound} ${soundOn ? t.soundOn : t.soundOff}`}
+            title={soundOn && !audioReady ? t.soundToastTap : t.sound}
+            onClick={toggleSound}
+            style={{
+              flex: "0 0 auto",
+              minHeight: 34,
+              height: 34,
+              padding: "0 12px",
+              borderRadius: 7,
+              border: `2px solid ${soundOn && audioReady ? "#2fbf71" : soundOn ? "#ffd12e" : "#e10600"}`,
+              background: soundOn && audioReady ? "#14532d" : soundOn ? "#5a4a00" : "#7f1d1d",
+              color: "#fff",
+              fontSize: 13,
+              fontWeight: 800,
+              letterSpacing: "0.04em",
+              whiteSpace: "nowrap",
+              cursor: "pointer",
+            }}
+          >
+            ♪ {soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}
+          </button>
           {/* Track status is never hud-optional: it was the right-hand
               item clipped/hidden at 915px (audit defect 7). */}
-          <span className={`hud-status ml-auto px-2 font-bold${car.offTrack ? "" : " hud-status-ok"}`} style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
+          <span className={`hud-status px-2 font-bold${car.offTrack ? "" : " hud-status-ok"}`} style={{ color: car.offTrack ? "var(--accent)" : "var(--dim)" }}>
             {car.offTrack ? t.offTrack : t.onTrack}
           </span>
         </div>
@@ -3832,6 +3984,17 @@ export function DriveMode({
               ⟳ {t.rotateHint}
             </div>
           )}
+          {/* sound on/off/blocked toast (EN/MM, auto-hides) */}
+          {!photoMode && soundToast && (
+            <div
+              className="pointer-events-none absolute left-1/2 top-12 z-20 w-max max-w-[92%] -translate-x-1/2 border px-3 py-2 text-center text-sm font-bold"
+              style={{ background: "rgba(10,14,10,0.92)", color: "#d9f2df", borderColor: soundOn && audioReady ? "#2fbf71" : "#ffd12e" }}
+              role="status"
+              aria-live="polite"
+            >
+              ♪ {soundToast}
+            </div>
+          )}
           {/* live timing tower (Race Weekend) */}
           {!photoMode && mode === "weekend" && standings.length > 0 && (phase === "race" || phase === "formation" || phase === "lights" || phase === "grid") && (
             <div className="drive-timing-tower tnum absolute hidden border px-2 py-1 text-xs min-[480px]:block" style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
@@ -3920,7 +4083,7 @@ export function DriveMode({
               <div className="flex flex-wrap justify-center gap-2 px-3">
                 <button type="button" className="driver-toggle font-bold" onClick={() => setPaused(false)}>{t.resume}</button>
                 <button type="button" className="driver-toggle font-bold" onClick={() => { setPaused(false); backToStart(); }}>{t.restart}</button>
-                <button type="button" className="driver-toggle font-bold" aria-pressed={soundOn} onClick={() => setSoundOn(!soundOn)}>{t.sound} — {soundOn ? t.soundOn : t.soundOff}</button>
+                <button type="button" className="driver-toggle font-bold" aria-pressed={soundOn && audioReady} onClick={toggleSound}>♪ {soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}</button>
                 <button type="button" className="driver-toggle font-bold" onClick={() => void toggleFullscreen()}>{isFullscreen || immersive ? t.exitFullscreen : t.fullscreen}</button>
               </div>
             </div>
@@ -4316,7 +4479,7 @@ export function DriveMode({
             {t.coachVoice} — {coachVoice ? t.on : t.off}
           </button>
           <button type="button" className="text-link" aria-pressed={radioVoice} aria-label={`Engineer radio voice ${radioVoice ? t.on : t.off}`}
-            onClick={() => { const v = !radioVoice; setRadioVoice(v); try { window.localStorage.setItem("f1-radio-voice", v ? "1" : "0"); } catch { /* noop */ } if (!v) voiceQueue.cancelAll(); }}>
+            onClick={() => { const v = !radioVoice; setRadioVoice(v); try { window.localStorage.setItem("f1-radio-voice", v ? "1" : "0"); } catch { /* noop */ } if (v) voiceQueue.unlock(); else voiceQueue.cancelAll(); }}>
             {lang === "my" ? "Engineer radio အသံ (မြန်မာ)" : "Engineer radio voice"} — {radioVoice ? t.on : t.off}
           </button>
           {reactionMs !== null && <span className="tnum font-bold" style={{ color: reactionMs < 200 ? "var(--good)" : reactionMs < 320 ? undefined : "#ffd12e" }}>Reaction {reactionMs} ms</span>}
@@ -4357,11 +4520,11 @@ export function DriveMode({
           <button
             type="button"
             className="text-link ml-auto font-bold"
-            aria-pressed={soundOn}
+            aria-pressed={soundOn && audioReady}
             aria-label={`${t.sound} ${soundOn ? t.soundOn : t.soundOff}`}
-            onClick={() => setSoundOn(!soundOn)}
+            onClick={toggleSound}
           >
-            {t.sound} — {soundOn ? t.soundOn : t.soundOff}
+            ♪ {soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}
           </button>
         </div>
         <div className="drive-extra mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">

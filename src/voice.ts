@@ -66,6 +66,42 @@ class VoiceQueue {
   private lastKeyAt = new Map<string, number>();
   private duck: ((on: boolean) => void) | null = null;
   private generation = 0;
+  private unlocked = false;
+
+  get isUnlocked(): boolean {
+    return this.unlocked;
+  }
+
+  /**
+   * Unlock speechSynthesis. MUST be called synchronously inside a
+   * tap/click handler: iOS Safari and Android Chrome refuse (or
+   * silently drop) the first utterance when it comes from a timer —
+   * the coach tips run on a 500 ms interval, so without this unlock
+   * the coach never spoke on phones. A volume-0 utterance inside the
+   * gesture primes the engine; getVoices() warms the async voice list.
+   */
+  unlock(): boolean {
+    const s = synth();
+    if (!s) return false;
+    try {
+      s.resume(); // Chrome can leave synth stuck in "paused"
+      s.getVoices();
+      if (!this.unlocked) {
+        const u = new SpeechSynthesisUtterance(".");
+        u.volume = 0;
+        u.rate = 2;
+        u.onend = () => { this.unlocked = true; };
+        u.onerror = () => { /* stay locked; next tap retries */ };
+        s.speak(u);
+        // Some engines never fire onend for a silent utterance; the
+        // speak() call inside the gesture is what unlocks them.
+        this.unlocked = true;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   /** Engine-sound ducking hook (called on speech start/end). */
   setDuckHook(fn: ((on: boolean) => void) | null): void {
@@ -150,7 +186,9 @@ class VoiceQueue {
     if (voice) u.voice = voice;
     u.rate = item.priority >= 2 ? 1.12 : 1.04;
     u.pitch = 0.95;
-    u.volume = Math.max(0, Math.min(1, item.volume));
+    // Audible floor: a low coach-volume slider must not bury the
+    // coach under the engine on a phone speaker (0 stays silent).
+    u.volume = item.volume <= 0 ? 0 : Math.max(0.65, Math.min(1, item.volume));
     this.speaking = item;
     this.lastStartedAt = Date.now();
     this.duck?.(true);
@@ -162,8 +200,14 @@ class VoiceQueue {
       if (next) this.speak(next);
     };
     u.onend = done;
-    u.onerror = done;
+    u.onerror = (e) => {
+      // Blocked by autoplay policy: forget the unlock so the next
+      // tap on SOUND re-primes speech inside a gesture.
+      if ((e as SpeechSynthesisErrorEvent).error === "not-allowed") this.unlocked = false;
+      done();
+    };
     try {
+      s.resume(); // unstick Chrome's paused synth before speaking
       s.speak(u);
     } catch {
       done();

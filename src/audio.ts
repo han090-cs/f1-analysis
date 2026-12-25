@@ -73,24 +73,48 @@ export class EngineSound {
   private running = false;
   private lastGear = 0;
   private level = 0; // current master target, for smooth envelopes
+  // Drive envelope (idle..full throttle) BEFORE the user volume is
+  // applied. The old code set the master straight from setDrive()
+  // (~0.05-0.12) and ignored the volume slider entirely, which was
+  // near-inaudible on a phone speaker (Ko Han, 2026-12-25).
+  private envelope = 0.2;
+  private silentEl: HTMLAudioElement | null = null;
+  private lastResumeTry = 0;
+  /** UI hook: context state changed (running/suspended/interrupted). */
+  onStateChange: ((state: string) => void) | null = null;
 
   get isRunning(): boolean {
     return this.running;
   }
+  /** Actual AudioContext state, or "none" before first unlock. */
+  get contextState(): string {
+    return this.ctx?.state ?? "none";
+  }
+  /** True only when sound can really be heard right now. */
+  get isAudible(): boolean {
+    return this.running && this.ctx?.state === "running";
+  }
 
   private volume = 0.8;
+  private volumeGain(): number {
+    // 0 stays 0; any non-zero setting keeps a phone-audible floor.
+    return this.volume <= 0 ? 0 : 0.35 + 0.65 * this.volume;
+  }
+  private applyLevel(tau = 0.08): void {
+    this.level = this.envelope * this.volumeGain();
+    if (this.running && this.ctx && this.master) {
+      this.master.gain.setTargetAtTime(this.level * this.duckFactor, this.ctx.currentTime, tau);
+    }
+  }
   /** Master volume 0..1 (Settings page / Drive sound toggle). */
   setVolume(v: number): void {
     this.volume = Math.max(0, Math.min(1, v));
-    if (this.running && this.ctx && this.master) {
-      this.level = 0.085 * (0.25 + this.volume * 1.1);
-      this.master.gain.setTargetAtTime(this.level * this.duckFactor, this.ctx.currentTime, 0.08);
-    }
+    this.applyLevel();
   }
 
-  /** Duck the engine under coach/engineer speech (factor 0.32). */
+  /** Duck the engine under coach/engineer speech (factor 0.2). */
   setDuck(on: boolean): void {
-    this.duckFactor = on ? 0.32 : 1;
+    this.duckFactor = on ? 0.2 : 1;
     if (this.ctx && this.master && this.running) {
       this.master.gain.setTargetAtTime(this.level * this.duckFactor, this.ctx.currentTime, 0.06);
     }
@@ -133,8 +157,12 @@ export class EngineSound {
 
   private ensureGraph(): AudioContext {
     if (this.ctx) return this.ctx;
-    const ctx = new AudioContext();
+    // Older iOS Safari only exposes the webkit-prefixed constructor.
+    const AC = window.AudioContext
+      ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    const ctx = new AC({ latencyHint: "interactive" });
     this.ctx = ctx;
+    ctx.onstatechange = () => this.onStateChange?.(ctx.state);
 
     // Master -> gentle compressor (limiter-ish) -> destination.
     this.master = ctx.createGain();
@@ -309,34 +337,105 @@ export class EngineSound {
     return ctx;
   }
 
-  /** Start (or resume) the sound. Must be called from a user gesture. */
-  start(): void {
+  /**
+   * iOS: Web Audio alone is muted by the ring/silent switch and stays
+   * suspended until a gesture creates/resumes it; a playing media
+   * element switches the audio session to playback. Loop a generated
+   * silent WAV (no file, no network) alongside the synth.
+   */
+  private playSilentElement(): void {
+    try {
+      if (!this.silentEl) {
+        const rate = 8000;
+        const frames = rate / 4;
+        const buf = new ArrayBuffer(44 + frames * 2);
+        const v = new DataView(buf);
+        const tag = (off: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+        tag(0, "RIFF"); v.setUint32(4, 36 + frames * 2, true); tag(8, "WAVEfmt ");
+        v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true);
+        v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+        tag(36, "data"); v.setUint32(40, frames * 2, true);
+        const el = document.createElement("audio");
+        el.src = URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+        el.loop = true;
+        el.volume = 0.01; // samples are silent; non-zero so iOS counts it
+        el.setAttribute("playsinline", "");
+        this.silentEl = el;
+      }
+      void this.silentEl.play().catch(() => undefined);
+    } catch { /* media element unavailable — Web Audio still tries */ }
+  }
+
+  /**
+   * Unlock + start. MUST be called synchronously inside a tap/click
+   * handler: Android Chrome and iOS Safari only let an AudioContext
+   * reach "running" from a user gesture. Creating/resuming it later
+   * (mount effect, timer) leaves it "suspended" and silent — that was
+   * the phone bug. Resolves true only when really running.
+   */
+  unlock(): Promise<boolean> {
     const ctx = this.ensureGraph();
-    void ctx.resume();
     this.running = true;
-    this.level = 0.085 * (0.25 + this.volume * 1.1);
-    const t = ctx.currentTime;
-    this.master?.gain.cancelScheduledValues(t);
-    this.master?.gain.setTargetAtTime(this.level * this.duckFactor, t, 0.14);
+    this.playSilentElement();
+    // Classic iOS unlock: a 1-sample silent buffer through destination,
+    // started inside the gesture.
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch { /* noop */ }
+    const resumed = ctx.state === "running"
+      ? Promise.resolve()
+      : ctx.resume().catch(() => undefined);
+    this.applyLevel(0.14);
+    return resumed.then(() => {
+      const ok = ctx.state === "running";
+      if (ok) this.applyLevel(0.1);
+      this.onStateChange?.(ctx.state);
+      return ok;
+    });
+  }
+
+  /** Start (or resume) the sound. Call from a user gesture. */
+  start(): Promise<boolean> {
+    return this.unlock();
+  }
+
+  /** Re-resume after an interruption (call, screen lock, tab switch).
+   *  Throttled; outside a gesture this may stay suspended, in which
+   *  case onStateChange lets the UI ask for another tap. */
+  resumeIfNeeded(): void {
+    if (!this.ctx || !this.running || this.ctx.state === "running") return;
+    const now = Date.now();
+    if (now - this.lastResumeTry < 1000) return;
+    this.lastResumeTry = now;
+    void this.ctx.resume().catch(() => undefined);
+    this.playSilentElement();
   }
 
   /** Fade out and suspend; nodes are kept for a clean restart. */
   stop(): void {
-    if (!this.ctx || !this.running) return;
     this.running = false;
     this.lastGear = 0;
+    try { this.silentEl?.pause(); } catch { /* noop */ }
+    if (!this.ctx) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     this.master?.gain.cancelScheduledValues(t);
     this.master?.gain.setTargetAtTime(0, t, 0.055);
     window.setTimeout(() => {
-      if (!this.running) void ctx.suspend();
+      if (!this.running) void ctx.suspend().catch(() => undefined);
     }, 320);
   }
 
   dispose(): void {
     this.stop();
     const ctx = this.ctx;
+    if (ctx) ctx.onstatechange = null;
+    this.onStateChange = null;
+    this.silentEl = null;
     this.ctx = null;
     this.master = null;
     this.oscBus = null;
@@ -370,21 +469,21 @@ export class EngineSound {
     // slipSide: steer direction -1..1; the loaded OUTER tyre screeches
     // louder (steer left -> right tyres loaded).
     const side = Math.max(-1, Math.min(1, fx.slipSide ?? 0));
-    const base = slip * slip * 0.05;
+    const base = slip * slip * 0.15;
     this.screechGain?.gain.setTargetAtTime(base * (0.72 - side * 0.38), t, 0.05);
     this.screechGainR?.gain.setTargetAtTime(base * (0.72 + side * 0.38), t, 0.05);
     this.screechFilter?.frequency.setTargetAtTime(820 + slip * 520, t, 0.06);
     this.screechFilterR?.frequency.setTargetAtTime(880 + slip * 540, t, 0.06);
     const crowd = Math.min(1, Math.max(0, fx.crowd ?? 0));
-    this.crowdGain?.gain.setTargetAtTime(crowd * 0.035, t, 0.35);
+    this.crowdGain?.gain.setTargetAtTime(crowd * 0.09, t, 0.35);
     this.crowdFilter?.frequency.setTargetAtTime(560 + crowd * 520, t, 0.4);
     const wind = Math.min(1, Math.max(0, fx.wind ?? 0));
-    this.windGain?.gain.setTargetAtTime(wind * wind * 0.045, t, 0.12);
+    this.windGain?.gain.setTargetAtTime(wind * wind * 0.11, t, 0.12);
     this.windFilter?.frequency.setTargetAtTime(480 + wind * 900, t, 0.15);
     const kerb = Math.min(1, Math.max(0, fx.kerb ?? 0));
     if (kerb > 0) {
       // Kerb buzz: amplitude-modulated rumble via quick gain steps.
-      this.rumbleGain?.gain.setTargetAtTime(0.02 + kerb * 0.05, t, 0.02);
+      this.rumbleGain?.gain.setTargetAtTime(0.05 + kerb * 0.12, t, 0.02);
     }
   }
 
@@ -440,7 +539,7 @@ export class EngineSound {
       voice.osc.frequency.setTargetAtTime(fundamental * 1.01, t, 0.06);
       // Panner distance model does the falloff in spatial mode; the
       // stereo mix keeps its manual 1/dist level.
-      const level = this.spatial && voice.panner ? 0.16 : 0.05 / (1 + r.dist * 0.16);
+      const level = this.spatial && voice.panner ? 0.3 : 0.12 / (1 + r.dist * 0.16);
       voice.gain.gain.setTargetAtTime(level, t, 0.07);
       voice.pan?.pan.setTargetAtTime(Math.max(-1, Math.min(1, r.pan)) * 0.85, t, 0.07);
       if (voice.panner) {
@@ -465,7 +564,7 @@ export class EngineSound {
     osc.frequency.setValueAtTime(110, t);
     osc.frequency.exponentialRampToValueAtTime(42, t + 0.18);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(Math.min(1, strength) * 0.5, t);
+    g.gain.setValueAtTime(Math.min(1, strength) * 0.75, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
     osc.connect(g);
     g.connect(this.master);
@@ -481,6 +580,7 @@ export class EngineSound {
   setDrive({ rpm, gear, throttle, replaySpeed, era }: DriveState): void {
     const ep = era ?? MODERN_ERA_SOUND;
     if (!this.ctx || !this.running) return;
+    this.resumeIfNeeded(); // recover from call/lock interruptions
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const thr = Math.min(1, Math.max(0, throttle));
@@ -513,16 +613,18 @@ export class EngineSound {
     this.presence?.gain.setTargetAtTime(2 + thr * 5, t, 0.09);
 
     // Hiss and rumble follow load; lift-off keeps a whisper of overrun.
-    this.noiseGain?.gain.setTargetAtTime((0.002 + thr * (0.008 + rpmFrac * 0.03)) * ep.noise, t, 0.08);
+    this.noiseGain?.gain.setTargetAtTime((0.006 + thr * (0.02 + rpmFrac * 0.07)) * ep.noise, t, 0.08);
     this.noiseFilter?.frequency.setTargetAtTime((2400 + rpmFrac * 2600) * pitchScale * ep.brightness, t, 0.09);
-    this.rumbleGain?.gain.setTargetAtTime((0.006 + (1 - rpmFrac) * 0.014 + thr * 0.006) * ep.sub, t, 0.09);
+    this.rumbleGain?.gain.setTargetAtTime((0.016 + (1 - rpmFrac) * 0.03 + thr * 0.014) * ep.sub, t, 0.09);
 
     // Volume envelope: louder on throttle, quieter coasting/braking and in
-    // slow motion.
-    const target = (0.052 + thr * 0.05 + rpmFrac * 0.018) * (replaySpeed < 1 ? 0.8 : 1);
-    if (Math.abs(target - this.level) > 0.004) {
-      this.level = target;
-      this.master?.gain.setTargetAtTime(target * this.duckFactor, t, 0.09);
+    // slow motion. Phone-audible range (idle ~0.17, full ~0.35 before
+    // the user volume) — the old 0.05-0.12 was lost on phone speakers.
+    // The compressor after the master keeps peaks in check.
+    const target = (0.17 + thr * 0.13 + rpmFrac * 0.05) * (replaySpeed < 1 ? 0.85 : 1);
+    if (Math.abs(target - this.envelope) > 0.004) {
+      this.envelope = target;
+      this.applyLevel(0.09);
     }
 
     if (gear !== this.lastGear && this.lastGear !== 0) {
@@ -552,8 +654,8 @@ export class EngineSound {
     if (this.prevThrottle > 0.75 && thr < 0.25 && rpmFrac > 0.45 && this.noiseGain) {
       for (let i = 0; i < 3; i++) {
         const at = t + 0.03 + i * 0.07 + Math.random() * 0.03;
-        this.noiseGain.gain.setValueAtTime(0.05, at);
-        this.noiseGain.gain.exponentialRampToValueAtTime(0.004, at + 0.035);
+        this.noiseGain.gain.setValueAtTime(0.13, at);
+        this.noiseGain.gain.exponentialRampToValueAtTime(0.01, at + 0.035);
       }
     }
     this.prevThrottle = thr;

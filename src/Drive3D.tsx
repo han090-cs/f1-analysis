@@ -3928,8 +3928,8 @@ export function Drive3D(props: Props) {
           if (nearPitStripT(idx, side) || rand() > 0.82) continue;
           const w = 15 + rand() * 15;
           const d = 13 + rand() * 12;
-          const h = (nb.h[0] + rand() * (nb.h[1] - nb.h[0])) * 0.82;
-          for (const offAbs of [36, 44, 54, 66]) {
+          const h = (nb.h[0] + rand() * (nb.h[1] - nb.h[0])) * 0.62;
+          for (const offAbs of [42, 50, 60, 72]) {
             const off = side * offAbs;
             const [x, y] = offsetPoint(idx, off);
             if (!footprintClear(idx, off, w / 2, -d / 2, d / 2, 20)) continue;
