@@ -862,7 +862,7 @@ function buildCar(
   }
 
   // ---- Cockpit, driver, steering ----
-  const cockpitHole = box(1.05, 0.1, 0.52, hx + 0.16, E.openFace ? Math.min(0.8, E.helmetY - 0.14) : E.helmetY - 0.14, 0, carbon);
+  const cockpitHole = box(0.82, 0.06, 0.44, hx + 0.08, E.openFace ? Math.min(0.8, E.helmetY - 0.14) : E.helmetY - 0.14, 0, carbon);
   cockpitHole.rotation.z = 0.03;
   box(0.34, 0.24, 0.44, hx - 0.4, E.helmetY - 0.12, 0, carbonGloss); // headrest
   if (E.windscreen) {
@@ -897,7 +897,7 @@ function buildCar(
     // Upper arm: shoulder -> elbow (static); forearm elbow -> glove is
     // re-aimed every frame so hands stay glued to the turning wheel.
     const elbow: [number, number, number] = [hx + 0.16, E.helmetY - 0.3, side * 0.27];
-    tube([hx - 0.02, E.helmetY - 0.22, side * 0.24], elbow, 0.058, suitMat, driverBody);
+    tube([hx - 0.02, E.helmetY - 0.22, side * 0.24], elbow, 0.052, suitMat, proc);
     const fore = new THREE.Mesh(unitCyl, suitMat);
     fore.castShadow = !ghost;
     proc.add(fore);
@@ -948,8 +948,8 @@ function buildCar(
   // Rim, spokes, hub dash (live canvas), shift lights, buttons and
   // gloves all ride the group — the cockpit view frames it lower
   // centre (see camera code) so it is never cropped on phones.
-  const wheelR = E.openFace ? 0.2 : 0.165;
-  const wheelCentre = new THREE.Vector3(hx + 0.5, E.helmetY - 0.13, 0);
+  const wheelR = E.openFace ? 0.2 : 0.185;
+  const wheelCentre = new THREE.Vector3(hx + 0.42, E.helmetY - 0.1, 0);
   const steering = new THREE.Group();
   steering.position.copy(wheelCentre);
   steering.rotation.z = -0.1; // slight column tilt toward the driver
@@ -981,7 +981,7 @@ function buildCar(
       unitPlane,
       new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }),
     );
-    screen.scale.set(0.185, 0.115, 1);
+    screen.scale.set(0.21, 0.13, 1);
     screen.position.set(-0.022, 0.012, 0);
     screen.rotation.y = -Math.PI / 2;
     steering.add(screen);
@@ -5362,7 +5362,7 @@ export function Drive3D(props: Props) {
         }
         // Steering wheel turns with input (column axis = local +x);
         // forearms re-aim elbow->glove so hands stay on the rim.
-        const steerAngle = -(car.steer ?? 0) * 1.85;
+        const steerAngle = -(car.steer ?? 0) * 1.15;
         player.steering.rotation.x = steerAngle;
         for (const fa of player.forearms) {
           const gy = 0.035, gz = fa.side * player.wheelR * 0.94;
@@ -5373,7 +5373,7 @@ export function Drive3D(props: Props) {
           );
           const dir = glove.clone().sub(fa.elbow);
           const len = Math.max(0.05, dir.length());
-          fa.mesh.scale.set(0.072, len, 0.072);
+          fa.mesh.scale.set(0.056, len, 0.056);
           fa.mesh.position.copy(fa.elbow).add(glove).multiplyScalar(0.5);
           fa.mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
         }
@@ -5592,8 +5592,8 @@ export function Drive3D(props: Props) {
             : st.cameraMode === "pod"
               ? { fwd: -0.55, up: 1.66, lat: 0, lookUp: 0.72, lookDist: 45, fov: 56 }
               : {
-                  fwd: -0.32, up: 1.34, lat: 0.055,
-                  lookUp: aspectNow > 1.9 ? -3.4 : aspectNow > 1.35 ? -2.9 : -2.2,
+                  fwd: -0.18, up: 1.24, lat: 0.03,
+                  lookUp: aspectNow > 1.9 ? -2.2 : aspectNow > 1.35 ? -2.0 : -1.6,
                   lookDist: 16,
                   fov: aspectNow > 1.9 ? 57 : aspectNow > 1.35 ? 60 : 68,
                 };

@@ -4148,15 +4148,15 @@ export function DriveMode({
               </div>
               <div className="relative flex-1 overflow-hidden">
                 {/* car waiting on the grid */}
-                <svg viewBox="-4.2 -2.1 8.4 4.2" className="absolute" style={{ width: "min(560px,78%)", right: "4%", bottom: "16%" }} aria-hidden="true">
+                <svg viewBox="-4.2 -2.1 8.4 4.2" className="absolute" style={{ width: "min(520px,66%)", right: "3%", bottom: "20%" }} aria-hidden="true">
                   <CarShape design={design} compound={car.compound} />
                 </svg>
                 {/* driver: walks in holding helmet, puts it on, climbs */}
                 <div className="absolute transition-all duration-1000" style={{
-                  width: startStage >= 2 ? 92 : 118,
-                  left: startStage === 0 ? "6%" : startStage === 1 ? "30%" : "52%",
-                  bottom: startStage >= 2 ? "30%" : "14%",
-                  opacity: startStage >= 3 ? 0.92 : 1,
+                  width: startStage >= 2 ? 76 : 112,
+                  left: startStage === 0 ? "6%" : startStage === 1 ? "34%" : "60%",
+                  bottom: startStage >= 2 ? "31%" : "14%",
+                  opacity: startStage >= 3 ? 0 : 1,
                 }}>
                   <DriverFigure
                     driver={design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" }}
@@ -4166,7 +4166,7 @@ export function DriveMode({
                 </div>
                 {/* steering wheel attaches at stage 3 */}
                 {startStage >= 3 && (
-                  <svg viewBox="0 0 100 100" className="absolute" style={{ width: 92, left: "63%", bottom: "34%" }} aria-hidden="true">
+                  <svg viewBox="0 0 100 100" className="absolute" style={{ width: 76, left: "66%", bottom: "37%" }} aria-hidden="true">
                     <circle cx="50" cy="50" r="38" fill="none" stroke="#16161d" strokeWidth="11" />
                     <rect x="14" y="45" width="72" height="10" fill="#16161d" />
                     <rect x="34" y="34" width="32" height="26" fill="#0a0c12" stroke="#3a3a44" />
