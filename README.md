@@ -64,8 +64,9 @@ Track-map race replay (2026 Abu Dhabi GP, lap by lap):
   Weather (Open-Meteo, training time) and Elo features included.
   Downloadable 1200x630 share-card PNG and prediction CSV export
 - **Drive mode** — drive an F1 car around the real circuit outline
-  (keyboard WASD/arrows, gamepad, multi-touch pedals/steering, or tilt
-  steering with permission + calibration), AI opponents that overtake,
+  (keyboard WASD/arrows, gamepad, multi-touch pedals plus switchable
+  touch steering — ◀▶ buttons or a draggable on-screen steering wheel,
+  persisted — or tilt steering with permission + calibration), AI opponents that overtake,
   defend and occasionally spin (AI vs AI too), ghost car with live ghost
   delta, tyre wear, fuel, rain, DRS, lap/sector/best-lap timing,
   follow/full-track/cockpit cameras with a rear-mirror strip (2D) and a

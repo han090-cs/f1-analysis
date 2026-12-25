@@ -23,7 +23,7 @@ const M = {
     mirror: "Rear mirror (Drive)", mirrorAuto: "Auto (off on phones)",
     coach: "Driving coach", coachVoice: "Coach voice",
     racingLine: "Racing line assist (Drive)", lineLevel: "Racing line level (Drive)", lineFull: "Full", lineBraking: "Braking only", lineMinimal: "Minimal",
-    steerSens: "Steering sensitivity (Drive)", throttleCurve: "Throttle curve (Drive)", brakeCurve: "Brake curve (Drive)",
+    steerSens: "Steering sensitivity (Drive)", steerMode: "Touch steering (Drive)", steerButtons: "◀ ▶ Buttons", steerWheel: "◎ Steering wheel", throttleCurve: "Throttle curve (Drive)", brakeCurve: "Brake curve (Drive)",
     fovEffect: "Speed FOV effect (Drive 3D)", camHeight: "Camera height (Drive 3D)", camDistance: "Camera distance (Drive 3D)",
     haptics: "Haptics / vibration (Drive)", spatial: "Spatial sound — engine behind, tyres sides, rivals placed (headphones, off by default)",
     helmetView: "Helmet / visor view (cockpit)", cameraShake: "Camera shake (Drive 3D)",
@@ -57,7 +57,7 @@ const M = {
     mirror: "နောက်ကြည့်မှန် (Drive)", mirrorAuto: "Auto (ဖုန်းတွင် ပိတ်)",
     coach: "Driving coach (နည်းပြ)", coachVoice: "Coach အသံ",
     racingLine: "Racing line assist (Drive)", lineLevel: "Racing line level (Drive)", lineFull: "အပြည့် (Full)", lineBraking: "Braking သာ", lineMinimal: "Minimal",
-    steerSens: "Steering sensitivity (Drive)", throttleCurve: "Throttle curve (Drive)", brakeCurve: "Brake curve (Drive)",
+    steerSens: "Steering sensitivity (Drive)", steerMode: "Touch steering (Drive)", steerButtons: "◀ ▶ ခလုတ်", steerWheel: "◎ Steering wheel", throttleCurve: "Throttle curve (Drive)", brakeCurve: "Brake curve (Drive)",
     fovEffect: "Speed FOV effect (Drive 3D)", camHeight: "Camera အမြင့် (Drive 3D)", camDistance: "Camera အကွာအဝေး (Drive 3D)",
     haptics: "Haptics / တုန်ခါမှု (Drive)", spatial: "Spatial sound — engine နောက်မှာ၊ tyre ဘေးမှာ၊ rival နေရာအတိုင်း (နားကြပ်၊ default ပိတ်)",
     helmetView: "Helmet / visor view (cockpit)", cameraShake: "Camera shake (Drive 3D)",
@@ -214,6 +214,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
           <button type="button" className="text-link font-bold" style={{minHeight:44}} onClick={() => { const ok = voiceQueue.speakTest(settings.coachVolume); if (!ok) window.alert(lang === "my" ? "ဒီ browser မှာ coach အသံ (TTS) မရပါ — Chrome မှာ ဖွင့်ကြည့်ပါ" : "Coach voice (TTS) unavailable in this browser — try Chrome"); }}>
             {lang === "my" ? "♪ Coach အသံ စမ်းရန်" : "♪ Test coach voice"}
           </button>
+          {choice(t.steerMode, settings.steerMode, [["buttons", t.steerButtons], ["wheel", t.steerWheel]], (v) => update({ steerMode: v }))}
           {toggle(t.racingLine, settings.racingLine, (v) => update({ racingLine: v }))}
           {choice(t.lineLevel, settings.racingLineLevel, [["full", t.lineFull], ["braking", t.lineBraking], ["minimal", t.lineMinimal]], (v) => update({ racingLineLevel: v }))}
           <div className="settings-slider-grid">

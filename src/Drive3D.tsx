@@ -497,6 +497,12 @@ function aiDriverOf(code: string, color: string): DriverDesign {
   };
 }
 
+/** Battery-saver paint: standard material instead of clearcoat
+ *  physical. Set by Drive3D before building cars; cache keys carry
+ *  the flag so toggling saver never serves the wrong shader. The
+ *  brick seams/bump and env reflection stay, so the brick look is
+ *  unchanged — only the clearcoat lobe goes. */
+let paintCheap = false;
 function buildCar(
   body: string, stripe: string, wing: string,
   ghost = false, number = "", era: CarEra = "2026",
@@ -508,16 +514,22 @@ function buildCar(
   const proc = new THREE.Group();
   g.add(proc);
   const paint = (color: string, rough = 0.3) => {
-    const key = `p-${color}-${rough}-${ghost}`;
+    const key = `p-${color}-${rough}-${ghost}-${paintCheap ? "cheap" : "cc"}`;
     let m = matCache.get(key);
     if (!m) {
-      m = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(color), map: brickTexture(), bumpMap: brickTexture(), bumpScale: 0.6,
-        roughness: Math.max(0.38, rough), metalness: 0,
-        clearcoat: ghost ? 0 : 0.35, clearcoatRoughness: 0.35,
-        envMapIntensity: ghost ? 0.3 : 0.55,
-        transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost,
-      });
+      m = paintCheap && !ghost
+        ? new THREE.MeshStandardMaterial({
+            color: new THREE.Color(color), map: brickTexture(), bumpMap: brickTexture(), bumpScale: 0.35,
+            roughness: Math.max(0.34, rough), metalness: 0,
+            envMapIntensity: 0.7,
+          })
+        : new THREE.MeshPhysicalMaterial({
+            color: new THREE.Color(color), map: brickTexture(), bumpMap: brickTexture(), bumpScale: 0.6,
+            roughness: Math.max(0.38, rough), metalness: 0,
+            clearcoat: ghost ? 0 : 0.35, clearcoatRoughness: 0.35,
+            envMapIntensity: ghost ? 0.3 : 0.55,
+            transparent: ghost, opacity: ghost ? 0.3 : 1, depthWrite: !ghost,
+          });
       matCache.set(key, m);
     }
     return m;
@@ -2367,14 +2379,20 @@ export function Drive3D(props: Props) {
     // hoardings or buildings offset the extra fill.
     const batterySaver = stateRef.current.batterySaver ?? isPhone;
     const quality0 = qualityRaw === "auto" && isPhone ? "medium" : qualityRaw;
+    paintCheap = batterySaver && qualityRaw !== "high";
     // Shadows: off in battery saver (contact blob still grounds the
     // car) unless the user explicitly picked High, which keeps a low
     // 512px shadow; phone non-saver gets low 512px; desktop as before.
     const shadowsOn = quality0 !== "low" && (!batterySaver || qualityRaw === "high");
     const shadowMapPx = quality0 === "high" && !batterySaver && !isPhone ? 2048
       : quality0 === "medium" && !isPhone ? 1024 : 512;
+    // 2026-12-26 (Ko Han: graphics not good): phone/battery-saver
+    // ratio 1.35 -> 1.5 for real sharpness on a ~2.4x-DPR panel.
+    // Paid for by the cheaper paint shader + capped anisotropy
+    // below; the thermal ladder still steps 1.5 -> 1.33 -> 1.18 ->
+    // 1.0 under sustained low fps, and the 30 fps cap is unchanged.
     let pixelRatioCap = batterySaver || isPhone
-      ? (quality0 === "low" ? 1.15 : quality0 === "high" && !batterySaver ? 1.5 : 1.35)
+      ? (quality0 === "low" ? 1.25 : quality0 === "high" && !batterySaver ? 1.6 : 1.5)
       : quality0 === "low" ? 1 : quality0 === "medium" ? 1.25 : quality0 === "high" ? 2 : 1.6;
     const pixelRatioBase = pixelRatioCap;
     const pixelRatioCeil = isPhone || batterySaver ? pixelRatioBase : 1.85;
@@ -2408,7 +2426,7 @@ export function Drive3D(props: Props) {
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.5;
-    const camera = new THREE.PerspectiveCamera(54, 1.6, 0.18, 4200);
+    const camera = new THREE.PerspectiveCamera(54, 1.6, 0.22, 2600);
     const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x2a2f26, 1.15);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
@@ -2596,7 +2614,7 @@ export function Drive3D(props: Props) {
         ctx.fillStyle = "rgba(240,238,228,0.95)"; ctx.fillRect(0, top ? 1 : s - 5, s, 4);
         ctx.fillStyle = "rgba(8,14,10,0.5)"; ctx.fillRect(0, top ? strip - 3 : s - strip, s, 3);
       }
-    });
+    }, 1, 512);
     const kerbTex = canvasTexture((ctx, s) => {
       // Painted concrete kerb: red/white blocks, chipped + rubber-scuffed.
       for (let i = 0; i < 4; i++) {
@@ -2606,7 +2624,7 @@ export function Drive3D(props: Props) {
       }
       for (let i = 0; i < 9000; i++) { ctx.fillStyle = ["rgba(60,55,48,0.22)","rgba(255,255,255,0.16)","rgba(20,18,16,0.28)"][i % 3] as string; ctx.fillRect(rand() * s, rand() * s, 2.4, 1.8); }
       for (let i = 0; i < 30; i++) { ctx.strokeStyle = "rgba(18,17,18,0.42)"; ctx.lineWidth = 4 + rand() * 7; const x = rand() * s; ctx.beginPath(); ctx.moveTo(x, rand() > 0.5 ? 0 : s); ctx.lineTo(x + (rand() - 0.5) * 90, s / 2 + (rand() - 0.5) * s * 0.5); ctx.stroke(); }
-    });
+    }, 1, 512);
     const gravelTex = canvasTexture((ctx, s) => {
       // Gravel trap: thousands of individual stones with shading.
       ctx.fillStyle = "#a68f66"; ctx.fillRect(0, 0, s, s);
@@ -2616,7 +2634,7 @@ export function Drive3D(props: Props) {
         ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.72, rand() * 3, 0, 7); ctx.fill();
         ctx.fillStyle = "rgba(255,250,230,0.25)"; ctx.fillRect(x - r * 0.4, y - r * 0.5, r * 0.7, 1.2);
       }
-    });
+    }, 1, 512);
     // Realistic concrete for pit building / grandstand structure:
     // panel joints, formwork lines, weathering streaks, speckle.
     const envConcreteTex = canvasTexture((ctx, s) => {
@@ -2628,8 +2646,9 @@ export function Drive3D(props: Props) {
     }, 1, 512);
     // Track surfaces are seen at a grazing angle from cockpit/chase:
     // full anisotropy keeps kerb/asphalt detail from smearing away.
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
     for (const t of [grassTex, asphaltTex, paintedRunoffTex, kerbTex, gravelTex, envConcreteTex]) {
-      t.anisotropy = 16;
+      t.anisotropy = Math.min(isPhone || batterySaver ? 8 : 16, maxAniso);
     }
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
@@ -2951,13 +2970,13 @@ export function Drive3D(props: Props) {
     scene.add(skirt);
     // Runoff (gravel) -> kerbs -> asphalt -> edge lines, all following
     // the estimated elevation profile.
-    const runoff = new THREE.Mesh(ribbonGeometry(pts, 13.6, -0.03, 0, 0.14, heights), new THREE.MeshStandardMaterial({ map: gravelTex, bumpMap: gravelTex, bumpScale: 0.25, roughness: 1, color: theme.runoffTint }));
+    const runoff = new THREE.Mesh(ribbonGeometry(pts, 13.6, -0.03, 0, 0.14, heights), new THREE.MeshStandardMaterial({ map: gravelTex, bumpMap: gravelTex, bumpScale: 0.25, roughness: 1, color: theme.runoffTint, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 }));
     runoff.receiveShadow = true;
     scene.add(runoff);
-    const painted = new THREE.Mesh(ribbonGeometry(pts, 11.1, -0.005, 0, 0.1, heights), new THREE.MeshStandardMaterial({ map: paintedRunoffTex, bumpMap: paintedRunoffTex, bumpScale: 0.06, roughness: 0.94, color: theme.paintedTint }));
+    const painted = new THREE.Mesh(ribbonGeometry(pts, 11.1, -0.005, 0, 0.1, heights), new THREE.MeshStandardMaterial({ map: paintedRunoffTex, bumpMap: paintedRunoffTex, bumpScale: 0.06, roughness: 0.94, color: theme.paintedTint, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 }));
     painted.receiveShadow = true;
     scene.add(painted);
-    const kerb = new THREE.Mesh(ribbonGeometry(pts, 8.55, 0.012, 0, 0.26, heights), new THREE.MeshStandardMaterial({ map: kerbTex, bumpMap: kerbTex, bumpScale: 0.08, roughness: 0.85 }));
+    const kerb = new THREE.Mesh(ribbonGeometry(pts, 8.55, 0.012, 0, 0.26, heights), new THREE.MeshStandardMaterial({ map: kerbTex, bumpMap: kerbTex, bumpScale: 0.08, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
     kerb.receiveShadow = true;
     scene.add(kerb);
     const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, bumpMap: asphaltTex, bumpScale: 0.12, roughness: 0.96, metalness: 0.02 });
@@ -2982,7 +3001,7 @@ export function Drive3D(props: Props) {
       ctx.fillRect(0, 0, s, 5);
       ctx.fillRect(0, s - 5, s, 5);
     });
-    const edgeLineMat = new THREE.MeshStandardMaterial({ map: edgeLineTex, roughness: 0.82 });
+    const edgeLineMat = new THREE.MeshStandardMaterial({ map: edgeLineTex, roughness: 0.82, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     for (const side of [-7.15, 7.15]) {
       const line = new THREE.Mesh(
         ribbonGeometry(pts, 0.18, 0.055, side, 0.05, heights),
@@ -4447,6 +4466,7 @@ export function Drive3D(props: Props) {
     const canopyTop = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.45, 1), new THREE.MeshStandardMaterial({ color: "#ffffff", map: leafTex, roughness: 1, flatShading: true }), treeCount);
     const dummy = new THREE.Object3D();
     let placedTrees = 0;
+    const treeBlobs: [number, number, number, number][] = [];
     const canopyPalette = theme.canopy;
     for (let i = 0; i < treeCount; i++) {
       let tx = 0, ty = 0, tidx = 0, ok = false;
@@ -4480,6 +4500,7 @@ export function Drive3D(props: Props) {
       dummy.updateMatrix();
       canopyTop.setMatrixAt(placedTrees, dummy.matrix);
       canopyTop.setColorAt(placedTrees, col.clone().multiplyScalar(1.16));
+      treeBlobs.push([tx, baseY, ty, sc * wMul]);
       placedTrees++;
     }
     trunk.count = placedTrees;
@@ -4492,6 +4513,26 @@ export function Drive3D(props: Props) {
     coneTrees.add(canopy);
     coneTrees.add(canopyTop);
     scene.add(coneTrees);
+    // Grounding blob shadows when the shadow map is off (battery
+    // saver): trees floated on flat grass without them. One instanced
+    // draw, offset away from the sun, soft-edged by low opacity.
+    if (!shadowsOn && treeBlobs.length > 0) {
+      const blobGeo = new THREE.CircleGeometry(1, 18);
+      blobGeo.rotateX(-Math.PI / 2);
+      const blobs = new THREE.InstancedMesh(blobGeo, new THREE.MeshBasicMaterial({
+        color: "#0c1a0e", transparent: true, opacity: 0.3, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -1,
+      }), treeBlobs.length);
+      treeBlobs.forEach(([tx, baseY, ty, sc], i) => {
+        dummy.position.set(tx - 2.4 * sc, baseY + 0.07, ty - 1.3 * sc);
+        dummy.scale.set(3.4 * sc, 1, 2.5 * sc);
+        dummy.rotation.set(0, 0.5, 0);
+        dummy.updateMatrix();
+        blobs.setMatrixAt(i, dummy.matrix);
+      });
+      blobs.renderOrder = 1;
+      scene.add(blobs);
+    }
 
     // Floodlights around the lap (emissive heads; real light follows player)
     const floodHeadMat = new THREE.MeshStandardMaterial({ color: "#2a2a33", emissive: new THREE.Color("#dfeaff"), emissiveIntensity: 0 });
@@ -5281,7 +5322,7 @@ export function Drive3D(props: Props) {
       hemi.intensity = sky.hemi * (rain ? 0.8 : 1);
       sun.intensity = sky.sun * (rain ? 0.45 : 1);
       sun.color.set(sky.sunColor);
-      renderer.toneMappingExposure = sky.exposure;
+      renderer.toneMappingExposure = sky.exposure * (isPhone ? 1.07 : 1);
       // Night: stronger env reflections so car paint picks up the
       // floodlights; rain at night is the glossiest combination.
       scene.environmentIntensity = tod === "day" ? (rain ? 0.3 : 0.35) : tod === "sunset" ? 0.4 : rain ? 0.55 : 0.45;
@@ -5495,13 +5536,14 @@ export function Drive3D(props: Props) {
         const rHeading = renderPose.heading;
         player.group.position.set(rx, carY + 0.05, ry);
         orientCar(player.group, rHeading, pitch, -(car.steer ?? 0) * Math.min(0.05, speed * 0.0006));
-        for (const w of player.frontWheels) w.rotation.y = -(car.steer ?? 0) * 0.42;
-        for (const w of player.extraFront) w.rotation.y = -(car.steer ?? 0) * 0.42;
+        const roadWheel = -(car.steer ?? 0) * 0.42 / (1 + speed * 0.016);
+        for (const w of player.frontWheels) w.rotation.y = roadWheel;
+        for (const w of player.extraFront) w.rotation.y = roadWheel;
         for (const w of player.allWheels) w.rotation.y += (speed * dt) / 0.36;
         player.glbSpin += (speed * dt) / 0.35;
         for (const sp of player.extraSpin) sp.rotation.z = -player.glbSpin;
         for (const w of player.glbWheels) {
-          if (w.front) w.wrap.rotation.y = -(car.steer ?? 0) * 0.42;
+          if (w.front) w.wrap.rotation.y = roadWheel;
           w.node.rotation.x = player.glbSpin;
         }
         // Steering wheel turns with input (column axis = local +x);

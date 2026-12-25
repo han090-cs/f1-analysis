@@ -21,7 +21,8 @@
   "scripts": {
     "build": "bun build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "dev": "bun build.mjs && bunx serve ."
+    "dev": "bun build.mjs && bunx serve .",
+    "test:physics": "bun scripts/drive-physics.test.ts"
   },
   "packageManager": "bun@1.4.4"
 }

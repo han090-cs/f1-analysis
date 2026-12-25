@@ -17,6 +17,7 @@ import {
   rubberBandFactor, tyreTempGrip,
   type CornerInfo, type LapAnalysis, type LineZone, type TelemetrySample,
 } from "./drive-assist";
+import { stepCornering } from "./drive-physics";
 // Three.js 3D view is a lazy chunk — only loaded when 3D is switched on.
 const Drive3D = lazy(() => import("./Drive3D").then((m) => ({ default: m.Drive3D })));
 
@@ -150,7 +151,7 @@ const D = {
     understeer: "UNDERSTEER", oversteer: "OVERSTEER", gripping: "GRIPPING",
     weatherAuto: "Dynamic weather", weatherDry: "Dry", weatherRain: "Rain",
     pitCrew: "Pit crew", repairing: "Repairing wing + new tyres",
-    handlingNote: "Handling model (arcade): brake pressure ramps up, front tyres saturate into understeer if you steer too much at speed, rear steps out into oversteer on throttle in the wet / on worn tyres. Collisions damage the front wing (less grip + top speed) — a pit stop repairs it.",
+    handlingNote: "Handling model (arcade): steering lock ramps in (a tap is a nudge, hold for full lock; the on-screen wheel is proportional), lock trims with speed, front/rear grip is shared with braking/throttle — light trail-braking helps turn-in, heavy braking or too much lock pushes wide (understeer), full throttle in slow corners / wet / worn tyres steps the rear out (oversteer, counter-steer to catch). Downforce grip grows with speed. Collisions damage the front wing (less grip + top speed) — a pit stop repairs it.",
     immersive: "Immersive (fullscreen fallback)",
     coach: "Driving coach", coachVoice: "Coach voice",
     elevation: "Estimated elevation", elevationNote: "Estimated elevation profile (seeded per circuit — the free outline data has no height data). Hills affect speed: uphill slows you, downhill helps. Relief",
@@ -172,6 +173,8 @@ const D = {
     photoMode: "Photo mode", photoHint: "Drag to orbit · scroll / buttons to zoom · HUD hidden",
     savePng: "Save PNG", exitPhoto: "Exit photo mode", zoomIn: "Zoom in", zoomOut: "Zoom out",
     feel: "Driving feel", steerSens: "Steering sensitivity",
+    steerMode: "Touch steering", steerButtons: "◀ ▶ Buttons", steerWheel: "◎ Steering wheel",
+    steerWheelHint: "Drag the wheel to steer — it centres when you let go",
     throttleCurve: "Throttle curve", brakeCurve: "Brake curve",
     curveNote: "Curve below 1 = sharper pedal, above 1 = gentler. Applies to analog pedals and pedal ramp-up.",
     fovEffect: "Speed FOV effect (3D)", camHeight: "Camera height (3D)", camDistance: "Camera distance (3D)",
@@ -362,6 +365,8 @@ const D = {
     photoMode: "Photo mode", photoHint: "Drag လုပ် orbit လှည့် · scroll / ခလုတ် zoom · HUD ဖျောက်ထားသည်",
     savePng: "PNG သိမ်း", exitPhoto: "Photo mode ထွက်", zoomIn: "Zoom in", zoomOut: "Zoom out",
     feel: "Driving feel (မောင်းနှင်မှု ခံစားချက်)", steerSens: "Steering sensitivity",
+    steerMode: "Touch steering", steerButtons: "◀ ▶ ခလုတ်", steerWheel: "◎ Steering wheel",
+    steerWheelHint: "စီယာတိုင်ကို drag လုပ်ပြီး ကွေ့ — လွှတ်ရင် အလယ်ပြန်ရောက်သည်",
     throttleCurve: "Throttle curve", brakeCurve: "Brake curve",
     curveNote: "Curve 1 အောက် = pedal ထက်၊ 1 အထက် = နူးညံ့။ Analog pedal နှင့် pedal ramp-up တွင် သက်ရောက်သည်။",
     fovEffect: "Speed FOV effect (3D)", camHeight: "Camera အမြင့် (3D)", camDistance: "Camera အကွာအဝေး (3D)",
@@ -869,7 +874,7 @@ function LapTrace({ analysis, label, thisLap, bestLabel }: {
 
 interface CarState {
   x: number; y: number; heading: number; vx: number; vy: number;
-  steer: number; arc: number; nearest: number; offTrack: boolean;
+  steer: number; yawRate: number; arc: number; nearest: number; offTrack: boolean;
   lapStart: number | null; sectorStart: number | null; sector: number;
   lastLap: number | null; bestLap: number | null;
   sectors: (number | null)[]; lapCount: number;
@@ -1554,8 +1559,14 @@ export function DriveMode({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const inputRef = useRef({ throttle: false, brake: false, reverse: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false });
+  const inputRef = useRef({ throttle: false, brake: false, reverse: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false, wheelSteer: 0, wheelHeld: false });
   const resetRef = useRef<() => void>(() => {});
+  // On-screen steering wheel drag state: grab angle + accumulated
+  // wheel angle (deg, clamped +-135). The rotating SVG group is
+  // transformed directly via wheelSpinRef so the wheel tracks the
+  // thumb at pointer rate, not at the 10-20 Hz HUD re-render rate.
+  const wheelDragRef = useRef<{ pointerId: number; lastAngle: number; angle: number } | null>(null);
+  const wheelSpinRef = useRef<SVGGElement | null>(null);
   const resetCooldownRef = useRef(0);
   const camRef = useRef<{ cx: number; cy: number; w: number; t?: number } | null>(null);
   const [, setFrame] = useState(0);
@@ -1565,7 +1576,7 @@ export function DriveMode({
   const spawn = (g: Geom, arc: number): CarState => {
     const p = pointAtArc(g, arc);
     return {
-      x: p.x, y: p.y, heading: p.heading, vx: 0, vy: 0, steer: 0,
+      x: p.x, y: p.y, heading: p.heading, vx: 0, vy: 0, steer: 0, yawRate: 0,
       arc, nearest: Math.floor(arc * SAMPLES) % SAMPLES, offTrack: false,
       lapStart: null, sectorStart: null, sector: 0,
       lastLap: null, bestLap: null, sectors: [null, null, null], lapCount: 0,
@@ -1676,7 +1687,7 @@ export function DriveMode({
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
-      inputRef.current = { throttle: false, brake: false, reverse: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false };
+      inputRef.current = { throttle: false, brake: false, reverse: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false, wheelSteer: 0, wheelHeld: false };
     };
   }, []);
 
@@ -1859,32 +1870,20 @@ export function DriveMode({
         const fx = Math.cos(car.heading);
         const fy = Math.sin(car.heading);
         const fwdSpeed = car.vx * fx + car.vy * fy;
-        // Steering: smoothed input (keys/touch/gamepad/tilt), less lock
-        // at high speed. Handling model: front-tyre saturation ->
-        // understeer (yaw stops answering), rear slip -> oversteer.
+        // Steering + cornering (src/drive-physics.ts, tested by
+        // scripts/drive-physics.test.ts): ramped button lock /
+        // proportional wheel, speed-sensitive lock, front/rear
+        // friction-circle budgets (brake balance + trail-braking,
+        // throttle oversteer), yaw inertia, grip-capped lateral
+        // alignment. Grip totals (mechanical + downforce) are
+        // computed here; the cornering step consumes them.
         const su = setupRef.current;
         const eraPerf = eraPerfOf(designRef.current.era); // arcade era multipliers
         const tiltSteer = tiltRef.current.on ? tiltRef.current.steer : 0;
         const feelNow = feelRef.current;
-        // Steering feel: centre-precision curve (small inputs stay
-        // gentle, full lock still full), speed-sensitive lock so 300
-        // km/h inputs are ~25% calmer than at 90 km/h, and asymmetric
-        // smoothing — quick to apply, quicker to centre (catch slides).
-        const steerRaw = Math.max(-1, Math.min(1,
-          (inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0) + inp.analogSteer + tiltSteer));
-        const speedKmhNow = Math.abs(fwdSpeed) * 3.6;
-        const speedLock = 1 / (1 + Math.max(0, speedKmhNow - 90) * 0.0017);
-        const steerTarget = Math.sign(steerRaw) * Math.pow(Math.abs(steerRaw), 1.15)
-          * feelNow.steerSensitivity * speedLock;
-        const centring = Math.abs(steerTarget) < Math.abs(car.steer) || Math.sign(steerTarget) !== Math.sign(car.steer);
-        const steerRate = centring ? 18 : 12 + feelNow.steerSensitivity * 3; // quicker apply = less heavy/laggy feel
-        car.steer += (steerTarget - car.steer) * (1 - Math.exp(-dt * steerRate));
         const wingGrip = 0.9 + su.wing * 0.028; // setup: wing angle
         const pressureGrip = 1.06 - Math.abs(su.pressure - 22) * 0.018; // setup: tyre pressure
         const damageGrip = 1 - car.damage * 0.004;
-        const latNow = -car.vx * fy + car.vy * fx;
-        car.slip = Math.atan2(latNow, Math.max(4, Math.abs(fwdSpeed)));
-        const steerDemand = Math.abs(car.steer) * Math.min(1, Math.abs(fwdSpeed) / 46);
         const tempGrip = tyreTempGrip(car.tyreTemp);
         // --- Downforce grip model (Ko Han 2026-12-25: "at that speed
         // the tyres should stick"). Aero load grows with speed
@@ -1901,25 +1900,29 @@ export function DriveMode({
           * (rain ? 0.82 : 1) * (car.offTrack ? 0.4 : 1);
         car.aeroG = aeroG;
         car.gripG = mechG + aeroG;
-        const frontLimit = 0.86 * wingGrip * pressureGrip * damageGrip * tempGrip * wetMu * (1 - car.tyreWear * 0.003)
-          * (0.65 + 0.35 * eraPerf.grip) * (0.78 + 0.16 * Math.min(3, car.gripG)); // aero load raises the saturation point
-        const understeerAmt = Math.max(0, steerDemand - frontLimit);
-        const slipLimit = 0.13 + 0.035 * Math.min(3.5, car.gripG); // stuck tyres tolerate more slip angle
-        const oversteerAmt = Math.max(0, Math.abs(car.slip) - slipLimit) * (throttleIn ? 1.25 : 0.8);
-        car.gripState = oversteerAmt > 0.05 ? "over" : understeerAmt > 0.04 ? "under" : "grip";
-        // Yaw cap from lateral-g budget: aLat = gripG * 9.81.
-        const maxYaw = Math.min(1.75, (car.gripG * 9.81) / Math.max(9, vAbs)) * Math.min(1.12, wingGrip);
-        if (Math.abs(fwdSpeed) > 0.5) {
-          // Front lock-up (computed below from last frame's pressure)
-          // kills steering answer until the pedal eases.
-          const yawAnswer = Math.max(0.38, 1 - understeerAmt * 2.3) * (car.lockup ? 0.42 : 1);
-          car.heading += car.steer * maxYaw * yawAnswer * dt * Math.sign(fwdSpeed) * Math.min(1, Math.abs(fwdSpeed) / 8);
-          // Oversteer: rear steps out — extra yaw in steer direction that
-          // counter-steering (steer against slip) can catch.
-          if (oversteerAmt > 0.02 && Math.abs(fwdSpeed) > 12) {
-            car.heading += Math.sign(car.slip) * oversteerAmt * 0.45 * dt * Math.sign(fwdSpeed);
-          }
-        }
+        // Steering sources, strongest wins: on-screen wheel (when
+        // held) and gamepad/tilt are proportional; pads/keys are
+        // digital and get the ramped lock inside stepCornering.
+        const digitalSteer = (inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0);
+        const analogSteer = inp.wheelHeld ? inp.wheelSteer
+          : Math.abs(inp.analogSteer) > Math.abs(tiltSteer) ? inp.analogSteer : tiltSteer;
+        const useAnalog = digitalSteer === 0 && analogSteer !== 0;
+        const corner = stepCornering(car, {
+          steer: useAnalog ? analogSteer : digitalSteer,
+          analog: useAnalog,
+          sensitivity: feelNow.steerSensitivity,
+          throttle: pedalRef.current.throttle,
+          brake: car.brakePressure,
+        }, {
+          gripG: car.gripG,
+          brakeBalance: su.brakeBalance,
+          rain,
+          tyreWear: car.tyreWear,
+          offTrack: car.offTrack,
+          lockup: car.lockup,
+          wingGrip,
+        }, dt);
+        car.gripState = corner.gripState;
         // Pit-lane arcade assist: steer toward the lane path ahead
         // (labelled in HUD/radio). Player keeps throttle/brake.
         if (inWeekend && (wk.pitPhase === "entry" || wk.pitPhase === "lane" || wk.pitPhase === "exit")) {
@@ -1936,13 +1939,10 @@ export function DriveMode({
         }
         const nfx = Math.cos(car.heading);
         const nfy = Math.sin(car.heading);
-        // Grip: kill lateral velocity (less grip off track / at speed)
+        // Lateral velocity was aligned inside stepCornering; here we
+        // only decompose for the longitudinal forces below.
         let fwd = car.vx * nfx + car.vy * nfy;
-        let lat = -car.vx * nfy + car.vy * nfx;
-        const compoundGrip = car.compound === "soft" ? 1.08 : car.compound === "hard" ? 0.94 : car.compound === "wet" ? (rain ? 1.15 : 0.8) : car.compound === "inter" ? (rain ? 1.08 : 0.9) : 1;
-        void compoundGrip;
-        const grip = car.offTrack ? 3.0 : 5.0 + car.gripG * 2.7; // lateral velocity kill scales with total grip (mech + aero)
-        lat *= Math.exp(-grip * dt);
+        const lat = -car.vx * nfy + car.vy * nfx;
         // Longitudinal forces
         const inDrs = geom.drsZone[car.nearest] ?? false;
         // Race Weekend DRS rules: race only, from lap 2, within ~1s of the
@@ -2863,7 +2863,7 @@ export function DriveMode({
     resetCooldownRef.current = nowRef.current + 3;
     const p = pointAtArc(geom, car.arc);
     car.x = p.x; car.y = p.y; car.heading = p.heading;
-    car.vx = 0; car.vy = 0; car.offTrack = false; camRef.current = null;
+    car.vx = 0; car.vy = 0; car.yawRate = 0; car.steer = 0; car.offTrack = false; camRef.current = null;
     const wk = weekendRef.current;
     if (wk.mode === "weekend" && (wk.phase === "race" || wk.phase === "qualifying") && wk.flag !== "red") {
       wk.penalties += 5; wk.lapDirty = true;
@@ -3262,6 +3262,113 @@ export function DriveMode({
     );
   };
 
+  // Touch steering mode toggle (persisted in settings): ◀▶ pads or
+  // a proportional on-screen steering wheel. Switching clears any
+  // held steering input so the car never keeps a stale lock.
+  const setSteerMode = (mode: "buttons" | "wheel") => {
+    inputRef.current.left = false;
+    inputRef.current.right = false;
+    inputRef.current.wheelSteer = 0;
+    inputRef.current.wheelHeld = false;
+    wheelDragRef.current = null;
+    updateFeel({ steerMode: mode });
+  };
+  const steerModeGroup = (
+    <span className="flex items-center gap-1" role="group" aria-label={t.steerMode}>
+      <span className="eyebrow">{t.steerMode}</span>
+      <button type="button" className="text-link font-bold" aria-pressed={feel.steerMode === "buttons"}
+        aria-label={`${t.steerMode}: ${t.steerButtons}`} onClick={() => setSteerMode("buttons")}>{t.steerButtons}</button>
+      <button type="button" className="text-link font-bold" aria-pressed={feel.steerMode === "wheel"}
+        aria-label={`${t.steerMode}: ${t.steerWheel}`} onClick={() => setSteerMode("wheel")}>{t.steerWheel}</button>
+    </span>
+  );
+  // On-screen steering wheel: drag/rotate with the thumb, +-135deg
+  // of lock, springs back to centre on release. Angle is measured
+  // around the wheel centre; grabs near the hub keep the last angle
+  // (atan2 is unstable there). Pointer capture keeps the drag alive
+  // outside the rim; pedals use other pointers at the same time.
+  const WHEEL_LOCK_DEG = 135;
+  const wheelAngleOf = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2);
+    if (Math.hypot(dx, dy) < r.width * 0.16) return null;
+    return Math.atan2(dy, dx) * 180 / Math.PI;
+  };
+  const setWheelAngle = (deg: number, animate: boolean) => {
+    const clamped = Math.max(-WHEEL_LOCK_DEG, Math.min(WHEEL_LOCK_DEG, deg));
+    inputRef.current.wheelSteer = clamped / WHEEL_LOCK_DEG;
+    const g = wheelSpinRef.current;
+    if (g) {
+      g.style.transition = animate ? "transform 180ms ease-out" : "none";
+      g.style.transform = `rotate(${clamped}deg)`;
+      g.style.transformOrigin = "50% 50%";
+    }
+    return clamped;
+  };
+  const steeringWheel = (
+    <div
+      className="drive-wheel"
+      role="slider"
+      aria-label={`${t.steerWheel} — ${t.steerWheelHint}`}
+      aria-valuemin={-100}
+      aria-valuemax={100}
+      aria-valuenow={Math.round((inputRef.current.wheelHeld ? inputRef.current.wheelSteer : car.steer) * 100)}
+      title={t.steerWheelHint}
+      style={{ touchAction: "none", WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none", cursor: "grab" }}
+      onPointerDown={(e) => {
+        e.preventDefault();
+        try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
+        const a = wheelAngleOf(e);
+        wheelDragRef.current = { pointerId: e.pointerId, lastAngle: a ?? 0, angle: inputRef.current.wheelSteer * WHEEL_LOCK_DEG };
+        inputRef.current.wheelHeld = true;
+      }}
+      onPointerMove={(e) => {
+        const drag = wheelDragRef.current;
+        if (!drag || drag.pointerId !== e.pointerId) return;
+        const a = wheelAngleOf(e);
+        if (a === null) return;
+        let d = a - drag.lastAngle;
+        while (d > 180) d -= 360;
+        while (d < -180) d += 360;
+        drag.lastAngle = a;
+        drag.angle = setWheelAngle(drag.angle + d, false);
+      }}
+      onPointerUp={(e) => {
+        if (wheelDragRef.current?.pointerId !== e.pointerId) return;
+        wheelDragRef.current = null;
+        inputRef.current.wheelHeld = false;
+        setWheelAngle(0, true); // spring back to centre
+      }}
+      onPointerCancel={() => {
+        wheelDragRef.current = null;
+        inputRef.current.wheelHeld = false;
+        setWheelAngle(0, true);
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <svg viewBox="0 0 100 100" className="block h-full w-full" aria-hidden="true">
+        <circle cx="50" cy="50" r="47" fill="rgba(14,14,18,0.42)" stroke="rgba(242,240,234,0.28)" strokeWidth="1" />
+        <g ref={wheelSpinRef} style={{ transform: `rotate(${(inputRef.current.wheelHeld ? inputRef.current.wheelSteer : car.steer) * WHEEL_LOCK_DEG}deg)`, transformOrigin: "50% 50%" }}>
+          {/* F1-style rim: flattened top/bottom, grips at 9 and 3 */}
+          <path d="M22 30 Q50 16 78 30 L82 62 Q82 76 68 80 L32 80 Q18 76 18 62 Z"
+            fill="none" stroke="#16161d" strokeWidth="9" strokeLinejoin="round" />
+          <path d="M22 30 Q50 16 78 30 L82 62 Q82 76 68 80 L32 80 Q18 76 18 62 Z"
+            fill="none" stroke="rgba(242,240,234,0.55)" strokeWidth="1.6" strokeLinejoin="round" />
+          <rect x="46.5" y="14" width="7" height="9" fill="#ffd12e" />
+          <rect x="18" y="46" width="20" height="7" fill="#16161d" />
+          <rect x="62" y="46" width="20" height="7" fill="#16161d" />
+          <rect x="36" y="38" width="28" height="24" rx="3" fill="#0a0c12" stroke="#3a3a44" strokeWidth="1.4" />
+          <circle cx="42" cy="44" r="2.6" fill="#2fbf71" />
+          <circle cx="50" cy="44" r="2.6" fill="#ffd12e" />
+          <circle cx="58" cy="44" r="2.6" fill="#e10600" />
+          <rect x="41" y="50" width="18" height="7" fill={design.body} />
+        </g>
+        <circle cx="50" cy="50" r="3" fill="rgba(242,240,234,0.7)" />
+      </svg>
+    </div>
+  );
+
   const swatchRow = (label: string, value: string, apply: (c: string) => void) => (
     <div className="flex flex-wrap items-center gap-2">
       <span className="eyebrow w-36 flex-none">{label}</span>
@@ -3544,7 +3651,23 @@ export function DriveMode({
               red = off. */}
           <button
             type="button"
-            className="drive-sound-btn ml-auto"
+            className="drive-steer-btn ml-auto"
+            aria-pressed={feel.steerMode === "wheel"}
+            aria-label={`${t.steerMode}: ${feel.steerMode === "wheel" ? t.steerWheel : t.steerButtons}`}
+            title={`${t.steerMode}: ${feel.steerMode === "wheel" ? t.steerWheel : t.steerButtons}`}
+            onClick={() => setSteerMode(feel.steerMode === "wheel" ? "buttons" : "wheel")}
+            style={{
+              flex: "0 0 auto", minHeight: 34, height: 34, padding: "0 9px",
+              borderRadius: 7, border: "1.5px solid var(--border)",
+              background: "var(--panel-2)", color: "#f2f0ea",
+              fontSize: 13, fontWeight: 800, whiteSpace: "nowrap", cursor: "pointer",
+            }}
+          >
+            {feel.steerMode === "wheel" ? "◎" : "◀▶"}
+          </button>
+          <button
+            type="button"
+            className="drive-sound-btn"
             aria-pressed={soundOn && audioReady}
             aria-label={`${t.sound} ${soundOn ? t.soundOn : t.soundOff}`}
             title={soundOn && !audioReady ? t.soundToastTap : t.sound}
@@ -3575,7 +3698,7 @@ export function DriveMode({
         </div>
 
         <div
-          className="drive-viewport relative"
+          className={`drive-viewport relative${feel.steerMode === "wheel" ? " drive-wheel-mode" : ""}`}
           style={{ background: timeOfDay === "night" ? "#0d1a12" : timeOfDay === "sunset" ? "#2a3a2a" : rainOn ? "#3d5a4a" : "#3e7a34", touchAction: "none", overscrollBehavior: "contain", cursor: photoMode ? "grab" : undefined }}
           onTouchMove={(e) => e.preventDefault()}
           onPointerDown={onPhotoPointer}
@@ -4124,6 +4247,11 @@ export function DriveMode({
                 <button type="button" className="driver-toggle font-bold" onClick={() => { setPaused(false); backToStart(); }}>{t.restart}</button>
                 <button type="button" className="driver-toggle font-bold" aria-pressed={soundOn && audioReady} onClick={toggleSound}>♪ {soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}</button>
                 <button type="button" className="driver-toggle font-bold" onClick={() => void toggleFullscreen()}>{isFullscreen || immersive ? t.exitFullscreen : t.fullscreen}</button>
+                <button type="button" className="driver-toggle font-bold" aria-pressed={feel.steerMode === "wheel"}
+                  aria-label={`${t.steerMode}: ${feel.steerMode === "wheel" ? t.steerWheel : t.steerButtons}`}
+                  onClick={() => setSteerMode(feel.steerMode === "wheel" ? "buttons" : "wheel")}>
+                  {feel.steerMode === "wheel" ? t.steerWheel : t.steerButtons}
+                </button>
               </div>
             </div>
           )}
@@ -4479,10 +4607,14 @@ export function DriveMode({
           )}
           {/* touch controls */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-2 pb-safe" style={{ display: photoMode ? "none" : undefined }}>
-            <div className="pointer-events-auto flex gap-1.5">
-              {padButton(t.steerLeft, "left", "◀")}
-              {padButton(t.steerRight, "right", "▶")}
-            </div>
+            {feel.steerMode === "wheel" ? (
+              <div className="pointer-events-auto">{steeringWheel}</div>
+            ) : (
+              <div className="pointer-events-auto flex gap-1.5">
+                {padButton(t.steerLeft, "left", "◀")}
+                {padButton(t.steerRight, "right", "▶")}
+              </div>
+            )}
             <div className="pointer-events-auto flex gap-1.5">
               {padButton(t.reverse, "reverse", "REV", false, true)}
               {padButton(t.brake, "brake", "BRAKE")}
@@ -4493,6 +4625,7 @@ export function DriveMode({
 
         <div className="drive-extra mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
           <button type="button" className="text-link font-bold" onClick={resetToTrack}>{t.resetCar}</button>
+          {steerModeGroup}
           <button type="button" className="text-link" onClick={backToStart}>{t.restartLap}</button>
           <span className="flex items-center gap-1" role="group" aria-label="View">
             <button type="button" className="text-link font-bold" aria-pressed={!view3d} aria-label={t.view2d} onClick={() => setView3d(false)}>{t.view2d}</button>
@@ -4639,6 +4772,10 @@ export function DriveMode({
         {/* Driving feel + assists */}
         <div className="drive-extra mt-2 border p-3" style={{ borderColor: "var(--border)", background: "var(--panel)" }} aria-label={t.feel}>
           <span className="eyebrow">{t.feel}</span>
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+            {steerModeGroup}
+            <span className="text-sm text-[var(--dim)]">{t.steerWheelHint}</span>
+          </div>
           <div className="mt-2 grid gap-x-8 gap-y-2 sm:grid-cols-3">
             {([
               ["steerSensitivity", t.steerSens, 0.6, 1.6, 0.05],

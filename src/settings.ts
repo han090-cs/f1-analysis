@@ -4,6 +4,9 @@ export type RacingLineLevel = "full" | "braking" | "minimal";
 /** Frame-rate cap for Drive 3D. "auto" = 30 on phones (battery
  *  saver), 60 elsewhere; an explicit 30/60 always wins over auto. */
 export type FpsCap = "auto" | 30 | 60;
+/** Touch steering control: left/right pads, or a draggable
+ *  on-screen steering wheel (proportional). Persisted. */
+export type SteerMode = "buttons" | "wheel";
 
 export interface F1Settings {
   units: "kmh" | "mph";
@@ -22,6 +25,7 @@ export interface F1Settings {
   racingLine: boolean;
   racingLineLevel: RacingLineLevel;
   steerSensitivity: number; // 0.6..1.6
+  steerMode: SteerMode;
   throttleCurve: number; // exponent 0.6..1.8 (lower = sharper)
   brakeCurve: number; // exponent 0.6..1.8 (lower = sharper)
   fovEffect: boolean; // speed-sensitive field of view (3D)
@@ -54,6 +58,7 @@ const DEFAULTS: F1Settings = {
   // a bit more): slightly keener steering, sharper initial pedal bite,
   // a touch closer/lower chase camera.
   steerSensitivity: 1.05,
+  steerMode: "buttons",
   throttleCurve: 0.92,
   brakeCurve: 0.9,
   fovEffect: true,
@@ -88,6 +93,7 @@ function sanitize(s: F1Settings): F1Settings {
       ? s.racingLineLevel
       : DEFAULTS.racingLineLevel,
     steerSensitivity: clampNum(s.steerSensitivity, 0.6, 1.6, DEFAULTS.steerSensitivity),
+    steerMode: s.steerMode === "wheel" ? "wheel" : "buttons",
     throttleCurve: clampNum(s.throttleCurve, 0.6, 1.8, DEFAULTS.throttleCurve),
     brakeCurve: clampNum(s.brakeCurve, 0.6, 1.8, DEFAULTS.brakeCurve),
     cameraHeight: clampNum(s.cameraHeight, 0.7, 1.6, DEFAULTS.cameraHeight),

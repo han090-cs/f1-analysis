@@ -695,3 +695,21 @@ div.overflow-x-auto:has(> table) td { white-space: nowrap; }
     padding-right: max(1rem, env(safe-area-inset-right));
   }
 }
+
+/* On-screen steering wheel (2026-12-26): bottom-left, sized by the
+   smaller viewport axis so phone landscape keeps it clear of the
+   icon stack (top-left), pedals (bottom-right), HUD strip (above
+   the viewport) and the centred coach toast. */
+.drive-wheel {
+  width: min(34vw, 32vh, 168px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .drive-wheel { width: min(30vh, 140px); }
+  .drive-steer-btn { min-height: 30px !important; height: 30px !important; padding: 0 7px !important; font-size: 12px !important; }
+}
+@media (orientation: portrait) and (max-width: 560px) {
+  /* Coach toast would sit on the wheel's right edge in portrait. */
+  .drive-wheel-mode .drive-coach { bottom: 152px !important; }
+}
