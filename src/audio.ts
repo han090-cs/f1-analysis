@@ -13,7 +13,27 @@ export interface DriveState {
   throttle: number;
   /** Replay speed multiplier; <1 is slow motion (pitch drops, labelled). */
   replaySpeed: number;
+  /** Arcade era engine character; omitted = modern baseline. */
+  era?: EraSoundProfile;
 }
+
+/** Arcade era engine-sound profile (synth character, not a recording):
+ *  pitch/brightness/sub/scream/noise are multipliers on the modern
+ *  baseline; redline/gears/topKmh drive the gear+rpm model. */
+export interface EraSoundProfile {
+  pitch: number;
+  brightness: number;
+  sub: number;
+  scream: number;
+  noise: number;
+  redlineRpm: number;
+  gears: number;
+  topKmh: number;
+}
+export const MODERN_ERA_SOUND: EraSoundProfile = {
+  pitch: 1, brightness: 1, sub: 1, scream: 1, noise: 1,
+  redlineRpm: 13600, gears: 8, topKmh: 338,
+};
 
 export class EngineSound {
   private ctx: AudioContext | null = null;
@@ -267,7 +287,7 @@ export class EngineSound {
    * rival, panned left/right by relative side, quieter with distance,
    * pitch from the rival's own speed. Empty list = silent.
    */
-  setRivals(list: { dist: number; pan: number; speedKmh: number }[]): void {
+  setRivals(list: { dist: number; pan: number; speedKmh: number; pitch?: number }[]): void {
     if (!this.ctx || !this.running || !this.master) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
@@ -300,7 +320,7 @@ export class EngineSound {
         return;
       }
       const { rpm } = gearAndRpm(r.speedKmh);
-      const fundamental = Math.max(48, (rpm / 60) * 3 / 2);
+      const fundamental = Math.max(48, (rpm / 60) * 3 / 2) * (r.pitch ?? 1);
       voice.osc.frequency.setTargetAtTime(fundamental * 1.01, t, 0.06);
       const level = 0.05 / (1 + r.dist * 0.16);
       voice.gain.gain.setTargetAtTime(level, t, 0.07);
@@ -331,7 +351,8 @@ export class EngineSound {
    * (setTargetAtTime), so no clicks or pops. Upshift = brief ignition-cut
    * dip; downshift = throttle blip (pitch + brightness chirp).
    */
-  setDrive({ rpm, gear, throttle, replaySpeed }: DriveState): void {
+  setDrive({ rpm, gear, throttle, replaySpeed, era }: DriveState): void {
+    const ep = era ?? MODERN_ERA_SOUND;
     if (!this.ctx || !this.running) return;
     const ctx = this.ctx;
     const t = ctx.currentTime;
@@ -342,8 +363,8 @@ export class EngineSound {
     // V6 four-stroke firing frequency = rpm/60 * 3; the fundamental sits an
     // octave below that so phone speakers reproduce the body of the note.
     const firing = (rpm / 60) * 3;
-    const fundamental = Math.max(48, (firing / 2) * pitchScale);
-    const rpmFrac = Math.min(1, Math.max(0, (rpm - 7000) / 7000));
+    const fundamental = Math.max(48, (firing / 2) * pitchScale) * ep.pitch;
+    const rpmFrac = Math.min(1, Math.max(0, (rpm - ep.redlineRpm * 0.515) / (ep.redlineRpm * 0.485)));
     const tau = 0.04;
 
     this.oscA?.frequency.setTargetAtTime(fundamental, t, tau);
@@ -354,20 +375,20 @@ export class EngineSound {
 
     // Harmonic balance: scream grows with rpm and load; sub dominates at
     // low rpm / lift-off.
-    this.harm2Gain?.gain.setTargetAtTime(0.05 + rpmFrac * 0.13 * (0.4 + 0.6 * thr), t, 0.07);
-    this.harm3Gain?.gain.setTargetAtTime(0.012 + thr * rpmFrac * 0.05, t, 0.07);
-    this.subGain?.gain.setTargetAtTime(0.2 - rpmFrac * 0.07, t, 0.07);
+    this.harm2Gain?.gain.setTargetAtTime((0.05 + rpmFrac * 0.13 * (0.4 + 0.6 * thr)) * ep.scream, t, 0.07);
+    this.harm3Gain?.gain.setTargetAtTime((0.012 + thr * rpmFrac * 0.05) * ep.scream, t, 0.07);
+    this.subGain?.gain.setTargetAtTime((0.2 - rpmFrac * 0.07) * ep.sub, t, 0.07);
 
     // Brightness: wide open under load, muffled on lift-off.
-    const cutoff = (650 + rpm * 0.34) * (0.45 + 0.75 * thr) * pitchScale;
+    const cutoff = (650 + rpm * 0.34) * (0.45 + 0.75 * thr) * pitchScale * ep.brightness;
     this.filter?.frequency.setTargetAtTime(Math.min(7200, cutoff), t, 0.06);
     this.presence?.frequency.setTargetAtTime(1800 + rpmFrac * 2200, t, 0.09);
     this.presence?.gain.setTargetAtTime(2 + thr * 5, t, 0.09);
 
     // Hiss and rumble follow load; lift-off keeps a whisper of overrun.
-    this.noiseGain?.gain.setTargetAtTime(0.002 + thr * (0.008 + rpmFrac * 0.03), t, 0.08);
-    this.noiseFilter?.frequency.setTargetAtTime((2400 + rpmFrac * 2600) * pitchScale, t, 0.09);
-    this.rumbleGain?.gain.setTargetAtTime(0.006 + (1 - rpmFrac) * 0.014 + thr * 0.006, t, 0.09);
+    this.noiseGain?.gain.setTargetAtTime((0.002 + thr * (0.008 + rpmFrac * 0.03)) * ep.noise, t, 0.08);
+    this.noiseFilter?.frequency.setTargetAtTime((2400 + rpmFrac * 2600) * pitchScale * ep.brightness, t, 0.09);
+    this.rumbleGain?.gain.setTargetAtTime((0.006 + (1 - rpmFrac) * 0.014 + thr * 0.006) * ep.sub, t, 0.09);
 
     // Volume envelope: louder on throttle, quieter coasting/braking and in
     // slow motion.
@@ -419,16 +440,28 @@ export class EngineSound {
  * upshift drops the pitch audibly and braking downshifts blip back up.
  */
 const GEAR_TOPS = [0, 98, 132, 165, 198, 230, 262, 294, 338];
-export function gearAndRpm(speedKmh: number): { gear: number; rpm: number } {
+/** Gear + rpm, optionally for an era profile: fewer gears and a lower
+ *  redline on classic cars, gear tops scaled to the era top speed.
+ *  No profile = the modern 8-gear model exactly as before. */
+export function gearAndRpm(speedKmh: number, era?: EraSoundProfile): { gear: number; rpm: number } {
+  const ep = era ?? MODERN_ERA_SOUND;
+  const gears = Math.max(3, Math.min(8, ep.gears));
+  const scale = ep.topKmh / 338;
+  // Era gear tops: spread the modern ratios over the era gear count.
+  const tops: number[] = [0];
+  for (let g = 1; g <= gears; g++) {
+    const idx = Math.round((g / gears) * 8);
+    tops.push((GEAR_TOPS[idx] ?? 338) * scale);
+  }
   const v = Math.max(0, speedKmh);
   let gear = 1;
-  for (let g = 1; g < GEAR_TOPS.length; g++) {
-    if (v > (GEAR_TOPS[g] ?? 0)) gear = Math.min(8, g + 1);
+  for (let g = 1; g < tops.length; g++) {
+    if (v > (tops[g] ?? 0)) gear = Math.min(gears, g + 1);
   }
-  const lo = GEAR_TOPS[gear - 1] ?? 0;
-  const hi = GEAR_TOPS[gear] ?? 338;
+  const lo = tops[gear - 1] ?? 0;
+  const hi = tops[gear] ?? ep.topKmh;
   const frac = Math.min(1, Math.max(0, (v - lo) / Math.max(1, hi - lo)));
   // Slight curve so rpm hangs high near the top of the gear.
-  const rpm = 8600 + Math.pow(frac, 0.85) * 5000;
+  const rpm = ep.redlineRpm * (0.632 + Math.pow(frac, 0.85) * 0.368);
   return { gear, rpm };
 }

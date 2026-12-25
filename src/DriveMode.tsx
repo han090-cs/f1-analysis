@@ -4,9 +4,9 @@
 // slowdown) — not real telemetry or a real car simulation.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { CIRCUITS } from "./circuits-data";
-import { EngineSound, gearAndRpm } from "./audio";
+import { EngineSound, gearAndRpm, type EraSoundProfile } from "./audio";
 import { CIRCUIT_OUTLINE, type Lang, type RaceData } from "./lib";
-import type { Quality, TimeOfDay } from "./Drive3D";
+import type { CarEra, Quality, TimeOfDay } from "./Drive3D";
 import { loadSettings, saveSettings, type F1Settings, type RacingLineLevel } from "./settings";
 import {
   AI_BALANCE, analyzeLap, elevationProfile, racingLine, resampleTrace,
@@ -46,6 +46,13 @@ const D = {
     steerRight: "Steer right",
     customTitle: "Your car",
     customNote: "Design your own car — this is the car you drive. Saved on this device.",
+    eraTitle: "Car era",
+    eraNote: "Era changes the whole car shape (nose, wings, halo, tyres, engine) and applies arcade performance multipliers (top speed, acceleration, grip, downforce) plus era engine sound to you and the AI (same or mixed eras). Colours and number stay yours. Arcade model, not real simulation.",
+    aiMixedEras: "AI mixed eras",
+    aiSameEra: "AI same era as you",
+    eraPower: "Power (arcade)", eraTopSpeed: "Top speed (arcade)",
+    eraGrip: "Grip (arcade)", eraDownforce: "Downforce (arcade)",
+    eraSound: "Engine sound (arcade label)",
     bodyColour: "Body colour",
     stripeColour: "Livery stripe",
     wingColour: "Wing colour",
@@ -90,7 +97,7 @@ const D = {
     jumpStart: "Jump start +5s",
     position: "Pos",
     pitStop: "Pit stop",
-    pitQueue: "Pit queued — stops at pit entry before S/F",
+    pitQueue: "Pit queued — arcade assist guides you into the pit lane at pit entry",
     pitNow: "In the pits…",
     compound: "Tyre",
     soft: "Soft", hardTyre: "Hard", wet: "Wet",
@@ -154,8 +161,12 @@ const D = {
     curveNote: "Curve below 1 = sharper pedal, above 1 = gentler. Applies to analog pedals and pedal ramp-up.",
     fovEffect: "Speed FOV effect (3D)", camHeight: "Camera height (3D)", camDistance: "Camera distance (3D)",
     tyreTemp: "Tyre temp", tyreCold: "cold — low grip", tyreOpt: "in the window", tyreHot: "overheating — grip dropping",
-    aiBalanceNote: "AI balance: pace + aggression scale with difficulty. Limited rubber-banding is ON (labelled): AI far ahead ease off, AI far behind push — capped at",
+    aiBalanceNote: "AI balance: pace + aggression scale with difficulty. Adaptive AI (arcade, labelled) adjusts AI pace from your recent clean lap times, bounded per difficulty (Easy widest, Hard smallest) — no teleporting, battles/defending stay. Limited rubber-banding is also ON (labelled): AI far ahead ease off, AI far behind push — capped at",
     aiMistakes: "AI mistakes (spins) get rarer on higher difficulty.",
+    pitLane: "PIT LANE — arcade assist guiding you in",
+    pitLimiter: "Limiter",
+    adaptiveAi: "Adaptive AI (arcade)",
+    noOvertaking: "NO OVERTAKING",
   },
   my: {
     title: "မောင်းရန် (Drive)",
@@ -186,6 +197,13 @@ const D = {
     steerRight: "ညာ ကွေ့",
     customTitle: "ကိုယ့်ကား",
     customNote: "ကိုယ်ပိုင် ကားပုံစံ ဆင်ပါ — ဒီကားနဲ့ပဲ မောင်းရမည်။ ဒီ device မှာ သိမ်းထားသည်။",
+    eraTitle: "ကား ခေတ်ကာလ (Era)",
+    eraNote: "Era ပြောင်းလျှင် ကားပုံစံ တစ်ခုလုံး ပြောင်းပြီး arcade performance multiplier များ (top speed, acceleration, grip, downforce) နှင့် era engine အသံကို ကိုယ်နှင့် AI (era တူ/ရောနှော) အပေါ် သက်ရောက်သည်။ အရောင်နှင့် နံပါတ်က ကိုယ့်အတိုင်း ကျန်သည်။ Arcade model သာ ဖြစ်သည်။",
+    aiMixedEras: "AI ခေတ်စုံ ရောနှော",
+    aiSameEra: "AI က ကိုယ့် era အတိုင်း",
+    eraPower: "Power (arcade)", eraTopSpeed: "Top speed (arcade)",
+    eraGrip: "Grip (arcade)", eraDownforce: "Downforce (arcade)",
+    eraSound: "Engine အသံ (arcade label)",
     bodyColour: "ကားကိုယ်ထည် အရောင်",
     stripeColour: "Livery stripe အရောင်",
     wingColour: "Wing အရောင်",
@@ -230,7 +248,7 @@ const D = {
     jumpStart: "Jump start +5s",
     position: "အဆင့်",
     pitStop: "Pit stop",
-    pitQueue: "Pit တန်းစီထားပြီ — S/F မတိုင်ခင် pit entry မှာ ရပ်မည်",
+    pitQueue: "Pit တန်းစီထားပြီ — pit entry မှာ arcade assist က pit lane ထဲ လမ်းညွှန်ပေးမည်",
     pitNow: "Pit ထဲမှာ…",
     compound: "Tyre",
     soft: "Soft", hardTyre: "Hard", wet: "Wet",
@@ -294,8 +312,12 @@ const D = {
     curveNote: "Curve 1 အောက် = pedal ထက်၊ 1 အထက် = နူးညံ့။ Analog pedal နှင့် pedal ramp-up တွင် သက်ရောက်သည်။",
     fovEffect: "Speed FOV effect (3D)", camHeight: "Camera အမြင့် (3D)", camDistance: "Camera အကွာအဝေး (3D)",
     tyreTemp: "Tyre အပူချိန်", tyreCold: "အေး — grip နည်း", tyreOpt: "window ထဲမှာ", tyreHot: "အပူလွန် — grip လျော့နေ",
-    aiBalanceNote: "AI balance: pace + aggression က difficulty အလိုက် ပြောင်းသည်။ Limited rubber-banding ဖွင့်ထားသည် (label ပြထား): ရှေ့အဝေးက AI နှေးပေး၊ နောက်အဝေးက AI ဖိမောင်း — အများဆုံး",
+    aiBalanceNote: "AI balance: pace + aggression က difficulty အလိုက် ပြောင်းသည်။ Adaptive AI (arcade, label ပြထား) က သင့် clean lap time များအလိုက် AI pace ကို difficulty အလိုက် ကန့်သတ်ချက်အတွင်း ညှိပေးသည် (Easy အကျယ်ဆုံး၊ Hard အနည်းဆုံး) — teleport မလုပ်၊ battle/defend ဆက်ရှိသည်။ Limited rubber-banding လည်း ဖွင့်ထားသည် (label ပြထား): ရှေ့အဝေးက AI နှေးပေး၊ နောက်အဝေးက AI ဖိမောင်း — အများဆုံး",
     aiMistakes: "Difficulty မြင့်လေ AI အမှား (spin) နည်းလေ။",
+    pitLane: "PIT LANE — arcade assist က လမ်းညွှန်ပေးနေသည်",
+    pitLimiter: "Limiter",
+    adaptiveAi: "Adaptive AI (arcade)",
+    noOvertaking: "ကျော်မတက်ရ (NO OVERTAKING)",
   },
 } as const;
 
@@ -307,6 +329,10 @@ interface CarDesign {
   wingStyle: WingStyle;
   number: string;
   team: string;
+  /** selectable car era (default modern 2026) */
+  era?: CarEra;
+  /** AI field mixes eras instead of matching the player's era */
+  aiMixedEras?: boolean;
 }
 const DEFAULT_CAR: CarDesign = {
   body: "#e10600",
@@ -315,7 +341,73 @@ const DEFAULT_CAR: CarDesign = {
   wingStyle: "standard",
   number: "90",
   team: "HanSis Racing",
+  era: "2026",
+  aiMixedEras: false,
 };
+/** Era selector metadata. Power/top-speed/grip/downforce are arcade
+ *  figures; ERA_PERF below derives the actual driving multipliers
+ *  from them so the labels and the physics agree. No team liveries. */
+const CAR_ERAS: {
+  id: CarEra; label: string; years: string; desc: string;
+  powerHp: number; topKmh: number; grip: number; downforce: number; sound: string;
+}[] = [
+  { id: "1950s", label: "1950s Front-Engine", years: "1950–1959", desc: "Long bonnet, engine ahead of the driver, skinny treaded tyres, no wings", powerHp: 290, topKmh: 290, grip: 35, downforce: 0, sound: "2.5L straight-six / V8 roar" },
+  { id: "1960s", label: "1960s Cigar", years: "1960–1969", desc: "Slim cigar tube, exposed rear engine with intake trumpets, no wings", powerHp: 400, topKmh: 300, grip: 45, downforce: 5, sound: "3.0L V8 / V12 wail" },
+  { id: "1970s", label: "1970s High Wing", years: "1970–1979", desc: "Wedge nose, radiator sidepods, tall airbox, high rear wing, wide rear slicks", powerHp: 510, topKmh: 310, grip: 55, downforce: 45, sound: "3.0L V8 bark" },
+  { id: "1980s", label: "1980s Turbo", years: "1980–1989", desc: "Wide sidepods, huge rear wing, turbo exhaust, fat rear tyres", powerHp: 900, topKmh: 330, grip: 60, downforce: 60, sound: "1.5L turbo whistle + wastegate chatter" },
+  { id: "1990s", label: "1990s Narrow", years: "1990–1999", desc: "Raised nose, narrow 1.8 m track, airbox, bargeboards", powerHp: 750, topKmh: 325, grip: 70, downforce: 70, sound: "3.0L V10 scream" },
+  { id: "2000s", label: "2000s Grooved V10", years: "2000–2008", desc: "Grooved tyres, winglets and chimneys, narrow high rear wing", powerHp: 950, topKmh: 340, grip: 78, downforce: 80, sound: "3.0L V10 at 19,000 rpm" },
+  { id: "2014", label: "2014 Hybrid", years: "2014–2021", desc: "Low thumb nose, complex front wing, tall narrow rear wing with DRS, no halo (pre-2018 style)", powerHp: 850, topKmh: 330, grip: 82, downforce: 78, sound: "1.6L V6 hybrid + ERS whine" },
+  { id: "2022", label: "2022 Ground-Effect", years: "2022–2025", desc: "Halo, 18-inch low-profile tyres with wheel covers, sculpted sidepods, floor-edge fences", powerHp: 1000, topKmh: 340, grip: 90, downforce: 92, sound: "1.6L V6 hybrid" },
+  { id: "2026", label: "2026 Modern", years: "2026–", desc: "Active front/rear aero, halo fairing, narrower car, detailed aero", powerHp: 1000, topKmh: 345, grip: 92, downforce: 88, sound: "V6 hybrid, bigger electric share" },
+];
+const eraInfoOf = (era: CarEra | undefined) =>
+  CAR_ERAS.find((e) => e.id === (era ?? "2026")) ?? (CAR_ERAS[CAR_ERAS.length - 1] as (typeof CAR_ERAS)[number]);
+
+/** Arcade era performance multipliers, derived from the CAR_ERAS
+ *  label figures and normalised so 2026 = 1.00 everywhere (fastest).
+ *  top = topKmh/345; accel softens power (0.55 + 0.45·hp/1000);
+ *  grip/downforce soften the /100 scores so classic cars stay
+ *  drivable on a phone; pace = softened grip/downforce blend used
+ *  for AI corner pace. DRS only exists on 2014/2022/2026 cars. */
+interface EraPerf { top: number; accel: number; grip: number; downforce: number; pace: number; drs: boolean }
+const ERA_PERF: Record<CarEra, EraPerf> = Object.fromEntries(
+  CAR_ERAS.map((e) => {
+    const grip = 0.62 + 0.38 * (e.grip / 92);
+    const downforce = Math.min(1, 0.7 + 0.3 * (e.downforce / 88));
+    const rawPace = Math.pow(grip, 0.6) * Math.pow(downforce, 0.4);
+    return [e.id, {
+      top: e.topKmh / 345,
+      accel: 0.55 + 0.45 * (e.powerHp / 1000),
+      grip,
+      downforce,
+      pace: 0.55 + 0.45 * rawPace,
+      drs: e.id === "2014" || e.id === "2022" || e.id === "2026",
+    } satisfies EraPerf];
+  }),
+) as Record<CarEra, EraPerf>;
+const eraPerfOf = (era: CarEra | undefined): EraPerf => ERA_PERF[era ?? "2026"] ?? (ERA_PERF["2026"] as EraPerf);
+/** AI era assignment — must match Drive3D's rendering choice exactly:
+ *  same era as the player, or a deterministic mixed field by code hash. */
+const aiEraOf = (code: string, design: CarDesign): CarEra =>
+  design.aiMixedEras
+    ? (CAR_ERAS[[...code].reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % CAR_ERAS.length]?.id ?? "2026")
+    : (design.era ?? "2026");
+/** Arcade era engine-sound character (synth profile, see audio.ts):
+ *  classic cars pitch lower with more sub/rumble, V10s scream high,
+ *  turbo/hybrid eras add whistle/whine noise. 2026 = baseline. */
+const ERA_SOUND: Record<CarEra, EraSoundProfile> = {
+  "1950s": { pitch: 0.62, brightness: 0.55, sub: 1.5, scream: 0.35, noise: 0.8, redlineRpm: 7500, gears: 4, topKmh: 290 },
+  "1960s": { pitch: 0.78, brightness: 0.7, sub: 1.25, scream: 0.7, noise: 0.9, redlineRpm: 10000, gears: 5, topKmh: 300 },
+  "1970s": { pitch: 0.85, brightness: 0.8, sub: 1.15, scream: 0.8, noise: 1.0, redlineRpm: 11000, gears: 5, topKmh: 310 },
+  "1980s": { pitch: 0.8, brightness: 0.75, sub: 1.1, scream: 0.65, noise: 1.7, redlineRpm: 12000, gears: 6, topKmh: 330 },
+  "1990s": { pitch: 1.18, brightness: 1.15, sub: 0.8, scream: 1.5, noise: 0.9, redlineRpm: 16000, gears: 6, topKmh: 325 },
+  "2000s": { pitch: 1.32, brightness: 1.25, sub: 0.7, scream: 1.8, noise: 0.85, redlineRpm: 19000, gears: 7, topKmh: 340 },
+  "2014": { pitch: 0.92, brightness: 0.9, sub: 1.0, scream: 0.8, noise: 1.25, redlineRpm: 13500, gears: 8, topKmh: 330 },
+  "2022": { pitch: 0.95, brightness: 0.92, sub: 1.0, scream: 0.85, noise: 1.1, redlineRpm: 14000, gears: 8, topKmh: 340 },
+  "2026": { pitch: 1, brightness: 1, sub: 1, scream: 1, noise: 1, redlineRpm: 13600, gears: 8, topKmh: 338 },
+};
+const eraSoundOf = (era: CarEra | undefined): EraSoundProfile => ERA_SOUND[era ?? "2026"] ?? (ERA_SOUND["2026"] as EraSoundProfile);
 const SWATCHES = ["#e10600", "#3671c6", "#27a79c", "#f47600", "#ffd12e", "#229971", "#f2f0ea", "#16161d", "#7a1fa2", "#e87ab0"];
 
 export type Compound = "soft" | "medium" | "hard" | "wet";
@@ -328,6 +420,7 @@ interface AiCar {
   arc: number; speed: number; skill: number; lane: number; code: string; color: string;
   dist: number; compound: Compound; pitTimer: number; pitLap: number; pitted: boolean; grid: number;
   spinTimer?: number; battleCooldown?: number;
+  pitPhase?: PitPhase; pitPendingCompound?: Compound;
 }
 export interface RemoteCarState {
   name: string; color: string; number?: string; circuitId: string;
@@ -350,60 +443,91 @@ const DIFF_MULT = {
   hard: AI_BALANCE.hard.pace,
 } as const;
 
+// --- Pit lane / safety car / adaptive AI (arcade race logic) ---
+// Pit lane geometry matches the rendered lane: offset -13.5 m beside the
+// start straight, samples -70..+70 of 900 (arc 0.922..0.078). Entry
+// blend 0.922-0.965, limiter line 0.950, pit box 0.995 (just before
+// S/F), exit blend 0.035-0.078 back to the racing line.
+type PitPhase = "none" | "entry" | "lane" | "box" | "exit";
+type ScPhase = "off" | "deploy" | "leading" | "inlap" | "restart";
+const PIT_LANE_OFFSET = -13.5;
+const PIT_ENTRY_ARC = 0.922;
+const PIT_LIMITER_ARC = 0.95;
+const PIT_BOX_ARC = 0.995;
+const PIT_EXIT_END_ARC = 0.085;
+const smooth01 = (v: number) => { const x = Math.max(0, Math.min(1, v)); return x * x * (3 - 2 * x); };
+/** Lateral lane target through the pit lane (arcade assist profile). */
+function pitLaneTarget(arc: number, mergeLane: number): number {
+  if (arc >= PIT_ENTRY_ARC && arc < 0.965) return mergeLane + (PIT_LANE_OFFSET - mergeLane) * smooth01((arc - PIT_ENTRY_ARC) / 0.043);
+  if (arc >= 0.965 || arc < 0.035) return PIT_LANE_OFFSET;
+  if (arc >= 0.035 && arc < 0.078) return PIT_LANE_OFFSET + (mergeLane - PIT_LANE_OFFSET) * smooth01((arc - 0.035) / 0.043);
+  return mergeLane;
+}
+const pitLimitKmh = (outlineId: string) => (outlineId.startsWith("mc-") ? 60 : 80); // Monaco 60, elsewhere 80
+// Adaptive AI bounds per difficulty: Easy helps widest, Hard barely.
+const ADAPTIVE_BOUNDS: Record<keyof typeof DIFF_MULT, [number, number]> = {
+  easy: [0.88, 1.06], medium: [0.94, 1.04], hard: [0.97, 1.02],
+};
+
 /** Own-drawn top-down F1 car. Local coords: x forward, metres, origin centre. */
 export function CarShape({ design, steer = 0, braking = false, drsOpen = false, compound }: { design: CarDesign; steer?: number; braking?: boolean; drsOpen?: boolean; compound?: Compound }) {
   const { body, stripe, wing, wingStyle, number } = design;
+  const era = design.era ?? "2026";
+  const classic = era === "1950s" || era === "1960s";
+  const hasHalo = era === "2022" || era === "2026";
   const tyre = "#111114";
   const carbon = "#23232b";
-  const rearWingW = wingStyle === "high" ? 1.15 : wingStyle === "low" ? 0.8 : 1.0;
+  const rearWingW = classic ? 0 : wingStyle === "high" ? 1.15 : wingStyle === "low" ? 0.8 : 1.0;
   const rearWingDepth = wingStyle === "high" ? 0.55 : wingStyle === "low" ? 0.3 : 0.42;
+  const tyreHalf = classic ? 0.62 : era === "1970s" || era === "1980s" ? 0.82 : 0.79;
+  const tyreW = classic ? 0.24 : 0.46;
   return (
     <g>
       {/* soft shadow */}
       <ellipse cx={-0.15} cy={0.18} rx={3.0} ry={1.12} fill="#000" opacity={0.32} />
-      {/* floor */}
-      <path d="M -2.5 -0.62 L 1.1 -0.62 L 1.9 -0.3 L 1.9 0.3 L 1.1 0.62 L -2.5 0.62 Z" fill={carbon} />
+      {/* floor (none on classic eras) */}
+      {!classic && <path d="M -2.5 -0.62 L 1.1 -0.62 L 1.9 -0.3 L 1.9 0.3 L 1.1 0.62 L -2.5 0.62 Z" fill={carbon} />}
       {/* rear tyres */}
-      <rect x={-2.45} y={-1.02} width={0.72} height={0.46} rx={0.1} fill={tyre} />
-      <rect x={-2.45} y={0.56} width={0.72} height={0.46} rx={0.1} fill={tyre} />
+      <rect x={-2.45} y={-tyreHalf - tyreW / 2} width={0.72} height={tyreW} rx={0.1} fill={tyre} />
+      <rect x={-2.45} y={tyreHalf - tyreW / 2} width={0.72} height={tyreW} rx={0.1} fill={tyre} />
       {/* front tyres (steer with input) + compound rings + brake glow */}
-      {[-0.79, 0.79].map((wy) => (
+      {[-tyreHalf, tyreHalf].map((wy) => (
         <g key={wy} transform={`translate(1.88 ${wy}) rotate(${steer * 24})`}>
-          <rect x={-0.33} y={-0.21} width={0.66} height={0.42} rx={0.1} fill={tyre} />
+          <rect x={-0.33} y={-tyreW / 2} width={0.66} height={tyreW} rx={0.1} fill={tyre} />
           <circle r={0.15} fill="none" stroke={compound ? COMPOUND_COLOR[compound] : "#3a3a44"} strokeWidth={0.06} />
           {braking && <circle r={0.1} fill="#ff4400" opacity={0.85} />}
         </g>
       ))}
-      {[-0.79, 0.79].map((wy) => (
+      {[-tyreHalf, tyreHalf].map((wy) => (
         <g key={`r${wy}`} transform={`translate(-2.09 ${wy})`}>
           <circle r={0.16} fill="none" stroke={compound ? COMPOUND_COLOR[compound] : "#3a3a44"} strokeWidth={0.06} />
           {braking && <circle r={0.1} fill="#ff4400" opacity={0.85} />}
         </g>
       ))}
-      {/* sidepods */}
-      <path d="M -1.7 -0.78 L 0.55 -0.78 L 1.05 -0.42 L 0.7 -0.3 L -1.5 -0.3 Z" fill={body} />
-      <path d="M -1.7 0.78 L 0.55 0.78 L 1.05 0.42 L 0.7 0.3 L -1.5 0.3 Z" fill={body} />
+      {/* sidepods (classic eras: plain body sides) */}
+      {!classic && <path d="M -1.7 -0.78 L 0.55 -0.78 L 1.05 -0.42 L 0.7 -0.3 L -1.5 -0.3 Z" fill={body} />}
+      {!classic && <path d="M -1.7 0.78 L 0.55 0.78 L 1.05 0.42 L 0.7 0.3 L -1.5 0.3 Z" fill={body} />}
       {/* engine cover + airbox */}
       <path d="M -2.45 -0.3 L -0.2 -0.34 L 0.75 -0.2 L 0.75 0.2 L -0.2 0.34 L -2.45 0.3 Z" fill={body} />
       <ellipse cx={-0.25} cy={0} rx={0.42} ry={0.17} fill={carbon} />
       {/* shark fin */}
       <path d="M -2.45 -0.05 L -0.55 -0.05 L -0.55 0.05 L -2.45 0.05 Z" fill={stripe} />
       {/* cockpit + halo */}
-      <ellipse cx={0.55} cy={0} rx={0.62} ry={0.3} fill={carbon} />
-      <path d="M 0.05 -0.3 Q 0.75 -0.42 1.15 0 Q 0.75 0.42 0.05 0.3" fill="none" stroke={carbon} strokeWidth={0.11} />
-      <circle cx={0.5} cy={0} r={0.19} fill={stripe} />
-      <path d="M 0.58 -0.13 Q 0.72 0 0.58 0.13 L 0.5 0.1 Q 0.6 0 0.5 -0.1 Z" fill="#10141c" />
+      <ellipse cx={classic ? 0.1 : 0.55} cy={0} rx={0.62} ry={0.3} fill={carbon} />
+      {hasHalo && <path d="M 0.05 -0.3 Q 0.75 -0.42 1.15 0 Q 0.75 0.42 0.05 0.3" fill="none" stroke={carbon} strokeWidth={0.11} />}
+      <circle cx={classic ? 0.05 : 0.5} cy={0} r={0.19} fill={stripe} />
+      <path d={classic ? "M 0.13 -0.13 Q 0.27 0 0.13 0.13 L 0.05 0.1 Q 0.15 0 0.05 -0.1 Z" : "M 0.58 -0.13 Q 0.72 0 0.58 0.13 L 0.5 0.1 Q 0.6 0 0.5 -0.1 Z"} fill="#10141c" />
       {/* nose */}
       <path d="M 0.9 -0.22 L 2.55 -0.09 L 2.75 0 L 2.55 0.09 L 0.9 0.22 Z" fill={body} />
       <path d="M 0.95 -0.07 L 2.6 -0.035 L 2.6 0.035 L 0.95 0.07 Z" fill={stripe} />
-      {/* front wing */}
-      <rect x={2.45} y={-1.0} width={0.38} height={2.0} rx={0.06} fill={wing} />
-      <rect x={2.45} y={-1.0} width={0.14} height={2.0} fill={stripe} opacity={0.85} />
+      {/* front wing (none on classic eras) */}
+      {!classic && <rect x={2.45} y={-1.0} width={0.38} height={2.0} rx={0.06} fill={wing} />}
+      {!classic && <rect x={2.45} y={-1.0} width={0.14} height={2.0} fill={stripe} opacity={0.85} />}
       {/* rear wing + DRS flap */}
-      <rect x={-2.85} y={-rearWingW} width={rearWingDepth} height={rearWingW * 2} rx={0.05} fill={wing} />
-      <rect x={drsOpen ? -3.05 : -2.92} y={-rearWingW * 0.92} width={0.1} height={rearWingW * 1.84} fill={drsOpen ? "#2fbf71" : stripe} opacity={0.9} />
-      <rect x={-2.85} y={-rearWingW} width={0.13} height={rearWingW * 2} fill={stripe} opacity={0.85} />
-      <rect x={-2.5} y={-0.07} width={0.35} height={0.14} fill={carbon} />
+      {!classic && <rect x={-2.85} y={-rearWingW} width={rearWingDepth} height={rearWingW * 2} rx={0.05} fill={wing} />}
+      {!classic && <rect x={drsOpen ? -3.05 : -2.92} y={-rearWingW * 0.92} width={0.1} height={rearWingW * 1.84} fill={drsOpen ? "#2fbf71" : stripe} opacity={0.9} />}
+      {!classic && <rect x={-2.85} y={-rearWingW} width={0.13} height={rearWingW * 2} fill={stripe} opacity={0.85} />}
+      {!classic && <rect x={-2.5} y={-0.07} width={0.35} height={0.14} fill={carbon} />}
       {/* number */}
       <text
         x={-1.45}
@@ -657,6 +781,12 @@ export function DriveMode({
   onLapRef.current = onLapComplete;
   const lapClockRef = useRef<number | null>(null);
   const geom = useMemo(() => buildGeom(outlineId), [outlineId]);
+  // Expected AI lap from the pace profile integral (adaptive AI anchor).
+  const aiProfileLap = useMemo(() => {
+    if (!geom) return 90;
+    const ds = geom.total / SAMPLES;
+    return geom.aiSpeed.reduce((acc, v) => acc + ds / Math.max(12, v), 0);
+  }, [geom]);
   // 2D trees: clustered + rejection-sampled so none lands on another
   // part of the circuit (parallel legs / hairpins).
   const trees2d = useMemo(() => {
@@ -715,11 +845,20 @@ export function DriveMode({
   }, [geom]);
 
   const [design, setDesign] = useState<CarDesign>(() => {
+    let initial: CarDesign = DEFAULT_CAR;
     try {
       const saved = window.localStorage.getItem("f1-custom-car");
-      if (saved) return { ...DEFAULT_CAR, ...(JSON.parse(saved) as Partial<CarDesign>) };
+      if (saved) initial = { ...DEFAULT_CAR, ...(JSON.parse(saved) as Partial<CarDesign>) };
     } catch { /* ignore */ }
-    return DEFAULT_CAR;
+    // QA hook: ?era=1970s (any CAR_ERAS id) + ?aiEras=mixed preselect
+    // an era for screenshots; not written to storage on load.
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const qaEra = params.get("era");
+      if (qaEra && CAR_ERAS.some((e) => e.id === qaEra)) initial = { ...initial, era: qaEra as CarEra };
+      if (params.get("aiEras") === "mixed") initial = { ...initial, aiMixedEras: true };
+    } catch { /* ignore */ }
+    return initial;
   });
   const updateDesign = (patch: Partial<CarDesign>) => {
     setDesign((prev) => {
@@ -736,6 +875,10 @@ export function DriveMode({
   const optsRef = useRef({ opponents: true, ghost: true, rain: false });
   optsRef.current = { opponents: opponentsOn, ghost: ghostOn, rain: rainOn };
   const aiRef = useRef<AiCar[]>([]);
+  // Physical safety car, rendered via the AI-car path in 2D/3D with a
+  // special livery + roof lights (safetyCar flag). Kept OUT of aiRef so
+  // standings/classification/collisions never count it as a racer.
+  const safetyCarRef = useRef<{ arc: number; lane: number; code: string; color: string; compound: Compound; safetyCar: boolean } | null>(null);
   // --- Race Weekend + graphics + fullscreen state ---
   const [mode, setMode] = useState<"free" | "weekend">("free");
   const [phase, setPhaseState] = useState<Phase>("idle");
@@ -891,6 +1034,11 @@ export function DriveMode({
     raceLaps: 5, playerDist: 0, prevArc: 0.992, penalties: 0, warnings: 0, warnCooldown: 0,
     flag: "green" as Flag, flagUntil: 0, nextFlagAt: Infinity, raceStart: 0, jumpStart: false,
     pitTimer: 0, pitQueued: null as Compound | null, pitPending: null as Compound | null, finished: false, gridOrder: [] as string[],
+    pitPhase: "none" as PitPhase, playerPitted: false, pitSpeedChecked: false,
+    scPhase: "off" as ScPhase, scDist: 0, scArc: 0, scSpeed: 0, scLane: PIT_LANE_OFFSET, scAnnouncedIn: false, restartUntil: 0,
+    frozenOrder: [] as string[], yellowAhead: [] as string[], yellowWarned: false,
+    giveBack: null as null | { code: string; until: number },
+    adaptiveFactor: 1, cleanLaps: [] as number[], lapDirty: false,
     onFormationDone: null as null | (() => void), offTrackPrev: false, qualiBest: null as number | null,
     nextWeatherAt: Infinity, collisionCooldown: 0, kerbBuzzAt: 0,
   });
@@ -1090,6 +1238,65 @@ export function DriveMode({
     camRef.current = null;
   }
 
+  // --- Flag deployment: snapshot the order (no overtaking under
+  // yellow / safety car / rolling restart), physical safety car. ---
+  const freezeOrder = () => {
+    const wk = weekendRef.current;
+    const entries = [
+      { code: "YOU", dist: wk.playerDist },
+      ...aiRef.current.map((a) => ({ code: a.code, dist: a.dist })),
+    ].sort((a, b) => b.dist - a.dist);
+    wk.frozenOrder = entries.map((e) => e.code);
+    wk.yellowAhead = entries.filter((e) => e.code !== "YOU" && e.dist > wk.playerDist).map((e) => e.code);
+    wk.yellowWarned = false;
+    wk.giveBack = null;
+    wk.lapDirty = true; // flag laps never feed adaptive AI
+  };
+  const deployYellow = () => {
+    const wk = weekendRef.current;
+    freezeOrder();
+    setFlag("yellow");
+    wk.flagUntil = nowRef.current + 12;
+    const sector = (carRef.current?.sector ?? 0) + 1;
+    pushRadio(`Yellow flag sector ${sector} — no overtaking, DRS off.`, `Sector ${sector} yellow flag — ကျော်မတက်နဲ့၊ DRS ပိတ်ထား။`);
+    buzzRef.current(60);
+  };
+  const deploySafetyCar = () => {
+    const wk = weekendRef.current;
+    if (!geom) return;
+    freezeOrder();
+    const leaderDist = Math.max(wk.playerDist, ...aiRef.current.map((a) => a.dist), 0);
+    wk.scPhase = "deploy";
+    wk.scDist = leaderDist + 140; // enters ahead of the leader
+    wk.scArc = (((wk.scDist / geom.total) % 1) + 1) % 1;
+    wk.scSpeed = 26;
+    wk.scLane = PIT_LANE_OFFSET; // pulls out from the pit-lane side
+    wk.scAnnouncedIn = false;
+    setFlag("safety");
+    wk.flagUntil = nowRef.current + 26;
+    pushRadio("Safety car deployed — no overtaking, bunch up behind it, DRS off.", "Safety car ထွက်လာပြီ — ကျော်မတက်နဲ့၊ နောက်က အနီးကပ်လိုက်၊ DRS ပိတ်။");
+    buzzRef.current([60, 40, 60]);
+  };
+  const clearFlagState = () => {
+    const wk = weekendRef.current;
+    wk.frozenOrder = [];
+    wk.yellowAhead = [];
+    wk.giveBack = null;
+    wk.yellowWarned = false;
+  };
+  // Adaptive AI: factor from the player's recent clean laps vs the
+  // expected median AI lap, bounded per difficulty, smoothed per lap.
+  const updateAdaptive = (lapTime: number) => {
+    const wk = weekendRef.current;
+    wk.cleanLaps = [...wk.cleanLaps.slice(-2), lapTime];
+    const avg = wk.cleanLaps.reduce((a, b) => a + b, 0) / wk.cleanLaps.length;
+    const expectedAi = aiProfileLap / (0.96 * DIFF_MULT[wk.difficulty] * eraPerfOf(designRef.current.era).pace);
+    const ratio = avg / Math.max(20, expectedAi); // >1 = player slower
+    const [lo, hi] = ADAPTIVE_BOUNDS[wk.difficulty];
+    const target = Math.max(lo, Math.min(hi, Math.pow(1 / ratio, 0.7)));
+    wk.adaptiveFactor += (target - wk.adaptiveFactor) * 0.55;
+  };
+
   // Keyboard controls
   useEffect(() => {
     const set = (code: string, down: boolean): boolean => {
@@ -1192,7 +1399,21 @@ export function DriveMode({
               car.tyreWear = 0; car.tyreTemp = 88; // tyre blankets
               car.fuel = Math.min(100, car.fuel + 45);
             }
-            pushRadio("Pit stop complete — go, go, go!", "Pit stop ပြီးပြီ — သွား သွား သွား!");
+            if (wk.pitPhase === "box") {
+              wk.pitPhase = "exit";
+              wk.playerPitted = true;
+              // Unsafe release (simplified, arcade): released straight
+              // into a car alongside on the racing line = +5s.
+              const alongside = aiRef.current.find((a) => Math.abs(a.dist - wk.playerDist) < 20 && a.lane > -9 && (a.pitPhase ?? "none") === "none");
+              if (alongside) {
+                wk.penalties += 5;
+                pushRadio(`Unsafe release into ${alongside.code} — 5 second penalty (arcade). Pit exit, limiter on.`, `${alongside.code} ရှေ့ unsafe release — ၅ စက္ကန့် penalty (arcade)။ Pit exit၊ limiter ဖွင့်ထား။`);
+              } else {
+                pushRadio("Pit stop complete — go, go, go! Pit exit, limiter on, merge carefully.", "Pit stop ပြီးပြီ — သွား သွား သွား! Pit exit၊ limiter ဖွင့်၊ သတိထား merge လုပ်။");
+              }
+            } else {
+              pushRadio("Pit stop complete — go, go, go!", "Pit stop ပြီးပြီ — သွား သွား သွား!");
+            }
           }
         }
         // Dynamic weather: mid-race change when Auto is on (engineer radio).
@@ -1213,23 +1434,41 @@ export function DriveMode({
         // Flag events during the race
         if (inWeekend && wk.phase === "race" && !wk.finished) {
           const raceT = nowRef.current - wk.raceStart;
+          if (wk.flag === "safety" && !wk.scAnnouncedIn && nowRef.current > wk.flagUntil - 6) {
+            wk.scAnnouncedIn = true;
+            wk.scPhase = "inlap";
+            pushRadio("Safety car in this lap — get ready for the restart.", "Safety car ဒီ lap မှာ ဝင်မည် — restart အတွက် အဆင်သင့်လုပ်။");
+          }
           if (wk.flag !== "green" && nowRef.current > wk.flagUntil) {
+            const wasSafety = wk.flag === "safety";
             setFlag("green");
             wk.nextFlagAt = raceT + 50 + Math.random() * 60;
-            pushRadio("Green flag — racing again.", "Green flag — ပြန်ပြိုင်လို့ရပြီ။");
-          } else if (wk.flag === "green" && raceT > wk.nextFlagAt) {
-            const roll = Math.random();
-            if (roll < 0.45) {
-              setFlag("yellow"); wk.flagUntil = nowRef.current + 12;
-              pushRadio(`Yellow flag sector ${car.sector + 1} — no overtaking, DRS off.`, `Sector ${car.sector + 1} yellow flag — ကျော်မတက်နဲ့၊ DRS ပိတ်ထား။`);
-            } else if (roll < 0.85) {
-              setFlag("safety"); wk.flagUntil = nowRef.current + 22;
-              pushRadio("Safety car deployed — bunch up, DRS off.", "Safety car ထွက်လာပြီ — အနီးကပ်လိုက်၊ DRS ပိတ်။");
+            if (wasSafety) {
+              // Rolling restart: SC pulls off, order stays frozen a
+              // few seconds (no overtaking), then fully green.
+              wk.scPhase = "restart";
+              wk.restartUntil = nowRef.current + 4;
+              pushRadio("Safety car in — GREEN, rolling restart! No overtaking until the restart settles.", "Safety car ဝင်ပြီ — GREEN၊ rolling restart! Restart တည်ငြိမ်တဲ့အထိ ကျော်မတက်နဲ့။");
+              buzzRef.current(80);
             } else {
+              clearFlagState();
+              pushRadio("Green flag — racing again.", "Green flag — ပြန်ပြိုင်လို့ရပြီ။");
+            }
+          } else if (wk.flag === "green" && wk.scPhase === "off" && raceT > wk.nextFlagAt) {
+            const roll = Math.random();
+            if (roll < 0.45) deployYellow();
+            else if (roll < 0.85) deploySafetyCar();
+            else {
+              freezeOrder();
               setFlag("red"); wk.flagUntil = nowRef.current + 9;
               pushRadio("Red flag — session stopped, hold position.", "Red flag — ရပ်ထား၊ နေရာမပြောင်းနဲ့။");
             }
           }
+          if (wk.scPhase === "restart" && nowRef.current > wk.restartUntil + 2) {
+            wk.scPhase = "off";
+            clearFlagState();
+          }
+          if (wk.flag !== "green" || wk.pitPhase !== "none") wk.lapDirty = true;
         }
         const rain = optsRef.current.rain;
         const speed = Math.hypot(car.vx, car.vy);
@@ -1240,6 +1479,7 @@ export function DriveMode({
         // at high speed. Handling model: front-tyre saturation ->
         // understeer (yaw stops answering), rear slip -> oversteer.
         const su = setupRef.current;
+        const eraPerf = eraPerfOf(designRef.current.era); // arcade era multipliers
         const tiltSteer = tiltRef.current.on ? tiltRef.current.steer : 0;
         const feelNow = feelRef.current;
         // Steering feel: centre-precision curve (small inputs stay
@@ -1262,11 +1502,15 @@ export function DriveMode({
         car.slip = Math.atan2(latNow, Math.max(4, Math.abs(fwdSpeed)));
         const steerDemand = Math.abs(car.steer) * Math.min(1, Math.abs(fwdSpeed) / 46);
         const tempGrip = tyreTempGrip(car.tyreTemp);
-        const frontLimit = 0.86 * wingGrip * pressureGrip * damageGrip * tempGrip * (rain ? (car.compound === "wet" ? 0.78 : 0.55) : 1) * (1 - car.tyreWear * 0.003);
+        const frontLimit = 0.86 * wingGrip * pressureGrip * damageGrip * tempGrip * (rain ? (car.compound === "wet" ? 0.78 : 0.55) : 1) * (1 - car.tyreWear * 0.003)
+          * (0.65 + 0.35 * eraPerf.grip); // classic tyres saturate earlier
         const understeerAmt = Math.max(0, steerDemand - frontLimit);
         const oversteerAmt = Math.max(0, Math.abs(car.slip) - 0.16) * (throttleIn ? 1.25 : 0.8);
         car.gripState = oversteerAmt > 0.05 ? "over" : understeerAmt > 0.04 ? "under" : "grip";
-        const maxYaw = (1.98 / (1 + Math.abs(fwdSpeed) * 0.042)) * Math.min(1.12, wingGrip) * damageGrip;
+        // Downforce: yaw authority at speed scales with era aero;
+        // classic cars stay nimble slow, vague fast.
+        const eraYaw = 1 - (1 - eraPerf.downforce) * Math.min(1, Math.abs(fwdSpeed) / 55);
+        const maxYaw = (1.98 / (1 + Math.abs(fwdSpeed) * 0.042)) * Math.min(1.12, wingGrip) * damageGrip * eraYaw;
         if (Math.abs(fwdSpeed) > 0.5) {
           // Front lock-up (computed below from last frame's pressure)
           // kills steering answer until the pedal eases.
@@ -1278,13 +1522,29 @@ export function DriveMode({
             car.heading += Math.sign(car.slip) * oversteerAmt * 0.55 * dt * Math.sign(fwdSpeed);
           }
         }
+        // Pit-lane arcade assist: steer toward the lane path ahead
+        // (labelled in HUD/radio). Player keeps throttle/brake.
+        if (inWeekend && (wk.pitPhase === "entry" || wk.pitPhase === "lane" || wk.pitPhase === "exit")) {
+          const aheadArc = car.arc + (14 + Math.abs(fwdSpeed) * 0.4) / geom.total;
+          const tp = pointAtArc(geom, aheadArc);
+          const laneT = pitLaneTarget(((aheadArc % 1) + 1) % 1, 0);
+          const tx = tp.x - Math.sin(tp.heading) * laneT;
+          const ty = tp.y + Math.cos(tp.heading) * laneT;
+          let dh = Math.atan2(ty - car.y, tx - car.x) - car.heading;
+          while (dh > Math.PI) dh -= 2 * Math.PI;
+          while (dh < -Math.PI) dh += 2 * Math.PI;
+          car.heading += dh * Math.min(1, dt * 2.6);
+          car.steer += (Math.max(-1, Math.min(1, dh * 1.6)) - car.steer) * Math.min(1, dt * 6);
+        }
         const nfx = Math.cos(car.heading);
         const nfy = Math.sin(car.heading);
         // Grip: kill lateral velocity (less grip off track / at speed)
         let fwd = car.vx * nfx + car.vy * nfy;
         let lat = -car.vx * nfy + car.vy * nfx;
         const compoundGrip = car.compound === "soft" ? 1.08 : car.compound === "hard" ? 0.94 : car.compound === "wet" ? (rain ? 1.15 : 0.8) : 1;
-        const grip = (car.offTrack ? 3.0 : 8.2) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * tempGrip * (1 - car.tyreWear * 0.003) * wingGrip * pressureGrip * damageGrip;
+        const grip = (car.offTrack ? 3.0 : 8.2) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * tempGrip * (1 - car.tyreWear * 0.003) * wingGrip * pressureGrip * damageGrip
+          * eraPerf.grip
+          * (1 - (1 - eraPerf.downforce) * Math.min(1, Math.abs(fwd) / 70) * 0.55); // era downforce at speed
         lat *= Math.exp(-grip * dt);
         // Longitudinal forces
         const inDrs = geom.drsZone[car.nearest] ?? false;
@@ -1295,13 +1555,48 @@ export function DriveMode({
           const ahead = aiRef.current.filter((a) => a.dist > wk.playerDist).sort((a, b) => a.dist - b.dist)[0];
           drsAllowed = wk.phase === "race" && car.lapCount >= 1 && wk.flag === "green" && Boolean(ahead) && (ahead!.dist - wk.playerDist) < 58;
         }
-        car.drsOpen = inDrs && throttleIn && !rain && fwd > 40 && drsAllowed;
-        let topSpeed = car.offTrack ? 30 : (rain ? 74 : 92) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05 - (su.wing - 5) * 1.1 - car.damage * 0.16;
+        car.drsOpen = eraPerf.drs && inDrs && throttleIn && !rain && fwd > 40 && drsAllowed;
+        let topSpeed = car.offTrack ? 30 : ((rain ? 74 : 92) * eraPerf.top) + (car.drsOpen ? 9 : 0) - car.tyreWear * 0.05 - (su.wing - 5) * 1.1 - car.damage * 0.16;
         // Flags cap the PLAYER too, not just the AI (audit defect 5):
-        // safety car = same 33 m/s the AI is held to; yellow = 82% pace,
-        // matching the AI yellow factor.
-        if (inWeekend && wk.phase === "race" && wk.flag === "safety") topSpeed = Math.min(topSpeed, 33);
+        // safety-car pace cap 34 m/s (SC itself runs ~31 so the field
+        // bunches); yellow = 82% pace, matching the AI yellow factor.
+        if (inWeekend && wk.phase === "race" && wk.flag === "safety") topSpeed = Math.min(topSpeed, 34);
         else if (inWeekend && wk.phase === "race" && wk.flag === "yellow") topSpeed *= 0.82;
+        // Pit limiter (80 km/h, 60 at Monaco) from the limiter line
+        // through the box to the exit line; assist brakes for the box.
+        const pitLimitMs = pitLimitKmh(outlineId) / 3.6;
+        const inLimiterZone = wk.pitPhase === "box"
+          || ((wk.pitPhase === "lane" || wk.pitPhase === "exit") && (car.arc >= PIT_LIMITER_ARC || car.arc < 0.05))
+          || (wk.pitPhase === "entry" && car.arc >= PIT_LIMITER_ARC);
+        if (inWeekend && inLimiterZone) topSpeed = Math.min(topSpeed, pitLimitMs);
+        if (inWeekend && (wk.pitPhase === "entry" || wk.pitPhase === "lane")) {
+          const distToBox = (((PIT_BOX_ARC - car.arc) % 1) + 1) % 1 * geom.total;
+          if (distToBox < 110) topSpeed = Math.min(topSpeed, Math.max(5.5, distToBox * 0.34));
+        }
+        // No-overtaking queue: cap to the car ahead in the frozen
+        // order (or the safety car for the leader) so the field
+        // bunches in order instead of passing under yellow/SC.
+        const queueActive = inWeekend && wk.phase === "race" && wk.pitPhase === "none"
+          && (wk.flag === "yellow" || wk.flag === "safety" || wk.scPhase === "restart");
+        if (queueActive && wk.frozenOrder.length > 0) {
+          const myIdx = wk.frozenOrder.indexOf("YOU");
+          let aheadDist: number | null = null;
+          let aheadSpeed = 0;
+          if (myIdx > 0) {
+            const aheadAi = aiRef.current.find((a) => a.code === wk.frozenOrder[myIdx - 1]);
+            if (aheadAi && (aheadAi.pitPhase ?? "none") === "none" && (aheadAi.spinTimer ?? 0) <= 0) {
+              aheadDist = aheadAi.dist; aheadSpeed = aheadAi.speed;
+            }
+          } else if (myIdx === 0 && wk.scPhase !== "off") {
+            aheadDist = wk.scDist; aheadSpeed = wk.scSpeed;
+          }
+          if (aheadDist !== null) {
+            const gap = aheadDist - wk.playerDist;
+            if (gap > -2 && gap < 20) {
+              topSpeed = Math.min(topSpeed, Math.max(4, aheadSpeed + Math.max(0, (gap - 8) * 0.65)));
+            }
+          }
+        }
         const fuelFactor = car.fuel <= 0 ? 0.25 : 1 + (100 - car.fuel) * 0.0012;
         // Pedal curves: exponent on analog input; digital pedals ramp
         // up at a rate the curve scales (lower curve = sharper pedal).
@@ -1313,11 +1608,12 @@ export function DriveMode({
         pedalRef.current.throttle += (throttleTarget - pedalRef.current.throttle) * Math.min(1, dt * pedalRate);
         // Traction: full throttle at low speed / while sliding spins
         // the rears — acceleration is cut, tyres heat and screech.
-        car.wheelspin = Math.min(1, pedalRef.current.throttle
+        car.wheelspin = Math.min(1, (pedalRef.current.throttle
           * Math.max(0, (20 - Math.abs(fwd)) / 20) * (rain ? 1.35 : 1)
-          + Math.max(0, Math.abs(car.slip) - 0.18) * pedalRef.current.throttle * 1.6);
+          + Math.max(0, Math.abs(car.slip) - 0.18) * pedalRef.current.throttle * 1.6)
+          * (1 + (1 - eraPerf.grip) * 0.9)); // classic tyres spin up easier
         if (pedalRef.current.throttle > 0.01) {
-          fwd += 16.5 * fuelFactor * pedalRef.current.throttle
+          fwd += 16.5 * eraPerf.accel * fuelFactor * pedalRef.current.throttle
             * (1 - 0.38 * car.wheelspin)
             * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
         }
@@ -1348,21 +1644,34 @@ export function DriveMode({
           if (lockup && !car.lockup) buzzRef.current([26, 30, 26]);
           car.lockup = lockup;
           if (lockup) car.gripState = "under";
-          if (fwd > 0.5) fwd -= (6.5 + 15.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * dt;
+          if (fwd > 0.5) fwd -= (6.5 + 15.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * (0.72 + 0.28 * eraPerf.grip) * dt; // era brakes
           else if (brakeIn) fwd = Math.max(-9, fwd - 6 * dt); // reverse
         }
         // Drag + rolling resistance (+ off-track drag)
         fwd -= fwd * (car.offTrack ? 0.55 : 0.12) * dt;
         fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), (car.offTrack ? 6 : 1.6) * dt);
         if (car.offTrack && fwd > topSpeed) fwd = Math.max(topSpeed, fwd - 22 * dt);
-        // Bleed speed down to the flag cap instead of coasting past it.
-        if (inWeekend && wk.phase === "race" && (wk.flag === "safety" || wk.flag === "yellow") && fwd > topSpeed) {
+        // Bleed speed down to the flag / limiter / queue cap instead
+        // of coasting past it.
+        if (inWeekend && wk.phase === "race" && (wk.flag === "safety" || wk.flag === "yellow" || inLimiterZone || queueActive || wk.pitPhase === "entry" || wk.pitPhase === "lane") && fwd > topSpeed) {
           fwd = Math.max(topSpeed, fwd - 16 * dt);
         }
         car.vx = nfx * fwd - nfy * lat;
         car.vy = nfy * fwd + nfx * lat;
         car.x += car.vx * dt;
         car.y += car.vy * dt;
+        // Arcade assist lateral pull onto the pit-lane path (entry,
+        // lane and exit merge) — gentle, labelled, phone-friendly.
+        if (inWeekend && (wk.pitPhase === "entry" || wk.pitPhase === "lane" || wk.pitPhase === "exit")) {
+          const cp = pointAtArc(geom, car.arc);
+          const nx = -Math.sin(cp.heading);
+          const ny = Math.cos(cp.heading);
+          const laneNow = (car.x - cp.x) * nx + (car.y - cp.y) * ny;
+          const err = pitLaneTarget(car.arc, 0) - laneNow;
+          const nudge = Math.max(-dt * 5, Math.min(dt * 5, err * dt * 1.9));
+          car.x += nx * nudge;
+          car.y += ny * nudge;
+        }
         // Tyre wear + fuel burn (arcade model)
         const load = Math.abs(fwd) / 90;
         const wearRate = car.compound === "soft" ? 1.55 : car.compound === "hard" ? 0.55 : car.compound === "wet" ? (rain ? 0.8 : 1.9) : 1;
@@ -1408,13 +1717,21 @@ export function DriveMode({
           const balance = AI_BALANCE[wk.difficulty];
           for (const ai of aiRef.current) {
             const idx = Math.floor((((ai.arc % 1) + 1) % 1) * SAMPLES) % SAMPLES;
-            let target = (geom.aiSpeed[idx] ?? 60) * ai.skill * (inWeekend ? diffMult : 1) * (rain ? (ai.compound === "wet" ? 0.9 : 0.8) : 1);
+            const aiEraPerf = eraPerfOf(aiEraOf(ai.code, designRef.current));
+            let target = (geom.aiSpeed[idx] ?? 60) * ai.skill * (inWeekend ? diffMult : 1) * (rain ? (ai.compound === "wet" ? 0.9 : 0.8) : 1)
+              * aiEraPerf.pace; // arcade era corner pace
             // Hills affect AI too (estimated grade at their position).
             target *= Math.max(0.9, Math.min(1.1, 1 - (geom.grade[idx] ?? 0) * 0.55));
             // Limited, labelled rubber-banding (race phase only).
             if (inWeekend && wk.phase === "race" && wk.flag === "green") {
               target *= rubberBandFactor(ai.dist - wk.playerDist, balance.rubberBand);
             }
+            // Adaptive AI (arcade, labelled in HUD/settings): one
+            // bounded factor for the whole field from the player's
+            // recent clean laps. Equal for all AI, so battles and
+            // defending are preserved; pace only, never teleporting.
+            if (inWeekend && wk.phase === "race") target *= wk.adaptiveFactor;
+            target = Math.min(target, 92 * aiEraPerf.top * (rain ? 0.85 : 1)); // era top speed
             // AI mistakes: rare spins in slow corners, rarer on Hard.
             if (
               inWeekend && wk.phase === "race" && (ai.spinTimer ?? 0) <= 0 &&
@@ -1430,14 +1747,70 @@ export function DriveMode({
             }
             if (inWeekend && wk.phase === "formation") target = Math.min(target, 30);
             if (inWeekend && (wk.phase === "lights" || wk.phase === "grid" || wk.flag === "red")) target = 0;
-            if (inWeekend && wk.flag === "safety") target = Math.min(target, 33);
+            if (inWeekend && wk.flag === "safety") target = Math.min(target, 34);
             if (inWeekend && wk.flag === "yellow") target *= 0.82;
-            // AI pit stop: once, on its scheduled lap, compound change
-            if (inWeekend && wk.phase === "race" && !ai.pitted && ai.pitTimer <= 0 && ai.dist > ai.pitLap * geom.total && wk.raceLaps >= 3) {
-              ai.pitTimer = 2.6 + Math.random() * 1.4;
-              ai.pitted = true;
-              ai.compound = ai.compound === "soft" ? "hard" : "soft";
-              if (rain) ai.compound = "wet";
+            // AI pit stop through the real pit lane: entry blend,
+            // limiter, box stop, exit merge. Compound changes only
+            // when the box stop completes.
+            const aiPit = ai.pitPhase ?? "none";
+            if (inWeekend && wk.phase === "race" && !ai.pitted && aiPit === "none" && wk.raceLaps >= 3
+              && ai.dist > ai.pitLap * geom.total - 0.085 * geom.total && ai.arc > 0.885 && ai.arc < 0.99) {
+              ai.pitPhase = "entry";
+              ai.pitPendingCompound = rain ? "wet" : ai.compound === "soft" ? "hard" : "soft";
+              if (Math.abs(ai.dist - wk.playerDist) < 420) {
+                pushRadio(`${ai.code} is pitting this lap.`, `${ai.code} ဒီ lap pit ဝင်နေပြီ။`);
+              }
+            }
+            if (aiPit !== "none" || ai.pitPhase === "entry") {
+              const phaseNow = ai.pitPhase ?? "none";
+              if (phaseNow === "entry" || phaseNow === "lane" || phaseNow === "exit") {
+                ai.lane += (pitLaneTarget(ai.arc, -2.4) - ai.lane) * Math.min(1, dt * 1.7);
+                if (ai.arc >= PIT_LIMITER_ARC || ai.arc < 0.05) target = Math.min(target, pitLimitMs);
+                else if (phaseNow === "entry") target = Math.min(target, 42); // braking for the limiter line
+                if (phaseNow === "entry" || phaseNow === "lane") {
+                  const distToBox = (((PIT_BOX_ARC - ai.arc) % 1) + 1) % 1 * geom.total;
+                  if (distToBox < 110) target = Math.min(target, Math.max(5.5, distToBox * 0.34));
+                  if (ai.arc >= PIT_BOX_ARC && ai.arc < 0.9995) {
+                    ai.pitPhase = "box";
+                    ai.pitTimer = 2.6 + Math.random() * 1.4;
+                    ai.lane = PIT_LANE_OFFSET;
+                  } else if (ai.arc >= PIT_LIMITER_ARC) {
+                    ai.pitPhase = "lane";
+                  }
+                }
+                if (phaseNow === "exit" && ai.arc > PIT_EXIT_END_ARC && ai.arc < 0.5) ai.pitPhase = "none";
+              }
+            }
+            // No overtaking under yellow / safety car / restart: queue
+            // behind the car ahead in the frozen order (leader queues
+            // behind the physical safety car). Pitting/spinning cars
+            // ahead are exempt, as in real racing.
+            if (inWeekend && wk.phase === "race" && (ai.pitPhase ?? "none") === "none"
+              && (wk.flag === "yellow" || wk.flag === "safety" || wk.scPhase === "restart")
+              && wk.frozenOrder.length > 0) {
+              const myIdx = wk.frozenOrder.indexOf(ai.code);
+              let aheadDist: number | null = null;
+              let aheadSpeed = 0;
+              if (myIdx > 0) {
+                const aheadCode = wk.frozenOrder[myIdx - 1];
+                if (aheadCode === "YOU") {
+                  if (wk.pitPhase === "none") { aheadDist = wk.playerDist; aheadSpeed = Math.hypot(car.vx, car.vy); }
+                } else {
+                  const aheadAi = aiRef.current.find((a) => a.code === aheadCode);
+                  if (aheadAi && (aheadAi.pitPhase ?? "none") === "none" && (aheadAi.spinTimer ?? 0) <= 0) {
+                    aheadDist = aheadAi.dist; aheadSpeed = aheadAi.speed;
+                  }
+                }
+              } else if (myIdx === 0 && wk.scPhase !== "off") {
+                aheadDist = wk.scDist; aheadSpeed = wk.scSpeed;
+              }
+              if (aheadDist !== null) {
+                const gap = aheadDist - ai.dist;
+                if (gap > -2 && gap < 22) {
+                  target = Math.min(target, Math.max(4, aheadSpeed + Math.max(0, (gap - 8) * 0.65)));
+                  if (gap < 6.5) target = Math.min(target, aheadSpeed * 0.94);
+                }
+              }
             }
             ai.battleCooldown = Math.max(0, (ai.battleCooldown ?? 0) - dt);
             if ((ai.spinTimer ?? 0) > 0) {
@@ -1446,10 +1819,18 @@ export function DriveMode({
               target = Math.min(target, 9);
               ai.lane += Math.sin(nowRef.current * 7 + ai.grid) * dt * 5.5;
               ai.lane = Math.max(-5.6, Math.min(5.6, ai.lane));
-            } else if (ai.pitTimer > 0) {
+            } else if (ai.pitPhase === "box") {
               ai.pitTimer -= dt;
               target = 0;
-              ai.lane += (-13.5 - ai.lane) * Math.min(1, dt * 2);
+              ai.lane = PIT_LANE_OFFSET;
+              if (ai.pitTimer <= 0) {
+                if (ai.pitPendingCompound) ai.compound = ai.pitPendingCompound;
+                ai.pitPendingCompound = undefined;
+                ai.pitted = true;
+                ai.pitPhase = "exit";
+              }
+            } else if ((ai.pitPhase ?? "none") !== "none") {
+              // In the pit lane: lane/speed already set above, no battles.
             } else if (inWeekend && (wk.phase === "race" || wk.phase === "formation")) {
               // Overtake / defend (AI vs AI and AI vs player): attacker
               // pulls to the free side, defender covers the inside once.
@@ -1460,7 +1841,9 @@ export function DriveMode({
               const ahead = rivals.filter((r) => r.dist > ai.dist && r.dist - ai.dist < 30).sort((a, b) => a.dist - b.dist)[0];
               const behind = rivals.filter((r) => r.dist < ai.dist && ai.dist - r.dist < 16).sort((a, b) => b.dist - a.dist)[0];
               let raceLane = (ai.grid % 2 === 0 ? 1 : -1) * 2.4;
-              if (ahead && wk.phase === "race") {
+              const noOvertake = wk.flag === "yellow" || wk.flag === "safety" || wk.scPhase === "restart";
+              if (noOvertake) raceLane = Math.max(-3.4, Math.min(3.4, ai.lane));
+              else if (ahead && wk.phase === "race") {
                 // Aggression scales how far they pull out + slipstream.
                 raceLane = (ahead.lane > 0 ? -1 : 1) * (2.6 + balance.aggression * 1.5);
                 if (ahead.dist - ai.dist < 13) target *= 1 + 0.035 * balance.aggression;
@@ -1478,12 +1861,28 @@ export function DriveMode({
               }
               ai.lane += (raceLane - ai.lane) * Math.min(1, dt * (0.7 + balance.aggression * 0.6));
             }
-            const accel = target > ai.speed ? 13 : 24;
+            const accel = target > ai.speed ? 13 * aiEraPerf.accel : 24 * (0.75 + 0.25 * aiEraPerf.grip);
             ai.speed += Math.max(-accel * dt, Math.min(accel * dt, target - ai.speed));
             if (target === 0 && ai.speed < 0.4) ai.speed = 0;
             ai.dist += ai.speed * dt;
             ai.arc = (((ai.dist / geom.total) % 1) + 1) % 1;
           }
+        }
+        // Physical safety car: leads the queue at SC pace (slower
+        // than the field cap so the field bunches), in-lap speeds up
+        // and pulls to the pit-lane side, restart clears off.
+        if (inWeekend && wk.scPhase !== "off") {
+          const scIdx = Math.floor((((wk.scArc % 1) + 1) % 1) * SAMPLES) % SAMPLES;
+          const profile = geom.aiSpeed[scIdx] ?? 50;
+          const scTarget = wk.scPhase === "restart" ? 44
+            : wk.scPhase === "inlap" ? Math.min(38, Math.max(20, profile * 0.75))
+            : Math.min(31, Math.max(17, profile * 0.62));
+          wk.scSpeed += Math.max(-11 * dt, Math.min(9 * dt, scTarget - wk.scSpeed));
+          wk.scDist += wk.scSpeed * dt;
+          wk.scArc = (((wk.scDist / geom.total) % 1) + 1) % 1;
+          const laneTarget = wk.scPhase === "deploy" || wk.scPhase === "leading" ? 0 : PIT_LANE_OFFSET;
+          wk.scLane += (laneTarget - wk.scLane) * Math.min(1, dt * (wk.scPhase === "deploy" ? 0.45 : 0.55));
+          if (wk.scPhase === "deploy" && Math.abs(wk.scLane) < 1.2) wk.scPhase = "leading";
         }
         void speed;
         // Nearest centreline sample (windowed search)
@@ -1498,7 +1897,8 @@ export function DriveMode({
         const prevArc = car.arc;
         car.nearest = best;
         car.arc = best / SAMPLES;
-        car.offTrack = Math.sqrt(bestD) > ROAD_HALF + 1.2;
+        car.offTrack = Math.sqrt(bestD) > ROAD_HALF + 1.2 && wk.pitPhase === "none";
+        if (car.offTrack && Math.abs(fwd) > 18) wk.lapDirty = true;
         // Kerb haptics: buzz while riding the kerb edge at speed.
         const centreDist = Math.sqrt(bestD);
         if (centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && Math.abs(fwd) > 16 && nowRef.current - wk.kerbBuzzAt > 0.16) {
@@ -1518,6 +1918,11 @@ export function DriveMode({
           const bodies: { x: number; y: number; code: string; ai?: AiCar }[] = [];
           if (optsRef.current.opponents || inWeekend) {
             for (const ai of aiRef.current) {
+              // A car in the pit lane cannot hit a car on the racing
+              // line (pit wall between them), and vice versa.
+              const aiInPit = ai.lane < -9;
+              const playerInPit = wk.pitPhase !== "none";
+              if (aiInPit !== playerInPit) continue;
               const p = pointAtArc(geom, ai.arc);
               bodies.push({ x: p.x - Math.sin(p.heading) * ai.lane, y: p.y + Math.cos(p.heading) * ai.lane, code: ai.code, ai });
             }
@@ -1583,15 +1988,100 @@ export function DriveMode({
           }
         }
         wk.offTrackPrev = car.offTrack;
-        // Queued pit stop triggers at pit entry (just before S/F)
-        if (inWeekend && wk.phase === "race" && wk.pitQueued && wk.pitTimer <= 0 && car.arc > 0.9) {
-          // Hold the car for the stop; compound/damage/wear/fuel are
-          // applied on completion above, not instantly here.
+        // Player pit lane (arcade assist, labelled): queued stop
+        // starts at pit entry, assist guides the car down the lane
+        // at the limiter, box stop, then exit merge. Compound /
+        // repair / fuel land only when the box stop completes.
+        if (inWeekend && wk.phase === "race" && wk.pitQueued && wk.pitPhase === "none"
+          && car.arc > 0.885 && car.arc < 0.99) {
           wk.pitPending = wk.pitQueued;
           wk.pitQueued = null;
           setPitQueued(null);
-          wk.pitTimer = 3.0;
-          pushRadio("Box box — pit crew ready, hold still.", "Box box — pit crew အဆင်သင့်၊ ငြိမ်ငြိမ်နေ။");
+          wk.pitPhase = "entry";
+          wk.pitSpeedChecked = false;
+          wk.lapDirty = true;
+          const lim = pitLimitKmh(outlineId);
+          pushRadio(
+            `Box box — pit entry, arcade assist guiding you in. Limiter ${lim} km/h at the line, brake for it!`,
+            `Box box — pit entry၊ arcade assist က လမ်းညွှန်ပေးမည်။ Limiter ${lim} km/h မျဉ်းမှာ brake နင်းထား!`,
+          );
+          buzzRef.current(50);
+        }
+        if (inWeekend && wk.phase === "race" && wk.pitPhase !== "none") {
+          // Speeding in the pit lane (simplified, arcade): crossing
+          // the limiter line far over the limit = +5s. The limiter
+          // itself then caps speed for the rest of the lane.
+          if (!wk.pitSpeedChecked && prevArc < PIT_LIMITER_ARC && car.arc >= PIT_LIMITER_ARC && car.arc < 0.99) {
+            wk.pitSpeedChecked = true;
+            const lim = pitLimitKmh(outlineId);
+            const entryKmh = Math.abs(fwd) * 3.6;
+            if (entryKmh > lim + 22) {
+              wk.penalties += 5;
+              pushRadio(
+                `Speeding in the pit lane — ${Math.round(entryKmh)} in a ${lim} limit, 5 second penalty (arcade).`,
+                `Pit lane မှာ အရှိန်လွန် — limit ${lim} ကို ${Math.round(entryKmh)} နဲ့ ဝင်လာသည်၊ ၅ စက္ကန့် penalty (arcade)။`,
+              );
+            } else {
+              wk.pitPhase = "lane";
+              pushRadio(`Limiter on — ${lim} km/h, pit box ahead.`, `Limiter ဖွင့်ပြီ — ${lim} km/h၊ pit box ရှေ့မှာ။`);
+            }
+            if (wk.pitPhase === "entry") wk.pitPhase = "lane";
+          }
+          if (wk.pitPhase === "entry" && car.arc >= PIT_LIMITER_ARC && car.arc < PIT_BOX_ARC) wk.pitPhase = "lane";
+          // Arrive at the pit box: stop on the marks, crew animation
+          // runs off pitTimer (2D overlay + 3D crew).
+          if ((wk.pitPhase === "entry" || wk.pitPhase === "lane") && car.arc >= PIT_BOX_ARC && car.arc < 0.9995) {
+            const bp = pointAtArc(geom, PIT_BOX_ARC);
+            car.x = bp.x - Math.sin(bp.heading) * PIT_LANE_OFFSET;
+            car.y = bp.y + Math.cos(bp.heading) * PIT_LANE_OFFSET;
+            car.heading = bp.heading;
+            car.vx = 0; car.vy = 0;
+            wk.pitPhase = "box";
+            wk.pitTimer = 3.0;
+            pushRadio("In the box — pit crew working, hold still.", "Box ထဲ ရောက်ပြီ — pit crew လုပ်နေသည်၊ ငြိမ်ငြိမ်နေ။");
+            buzzRef.current([40, 30, 40]);
+          }
+          if (wk.pitPhase === "exit" && car.arc > PIT_EXIT_END_ARC && car.arc < 0.5) {
+            wk.pitPhase = "none";
+            pushRadio("Pit exit clear — back to racing speed.", "Pit exit ရှင်းပြီ — racing speed ပြန်တက်လို့ရပြီ။");
+          }
+        }
+        // Overtaking under yellow / safety car / restart (player):
+        // first time = warning + give the place back within 8s;
+        // keeping it, or doing it again, = +5s (arcade).
+        if (inWeekend && wk.phase === "race" && wk.pitPhase === "none"
+          && (wk.flag === "yellow" || wk.flag === "safety" || wk.scPhase === "restart")) {
+          if (wk.giveBack) {
+            const gbAi = aiRef.current.find((a) => a.code === wk.giveBack?.code);
+            if (gbAi && wk.playerDist < gbAi.dist - 2) {
+              pushRadio(`Position given back to ${gbAi.code} — good, no penalty.`, `${gbAi.code} ကို နေရာ ပြန်ပေးပြီ — ကောင်းသည်၊ penalty မရှိ။`);
+              wk.giveBack = null;
+            } else if (nowRef.current > wk.giveBack.until) {
+              wk.penalties += 5;
+              wk.yellowAhead = wk.yellowAhead.filter((c) => c !== wk.giveBack?.code);
+              pushRadio("You kept the place under yellow — 5 second penalty (arcade).", "Yellow အောက်မှာ နေရာ ပြန်မပေးဘူး — ၅ စက္ကန့် penalty (arcade)။");
+              wk.giveBack = null;
+            }
+          } else {
+            const passed = aiRef.current.find((a) => wk.yellowAhead.includes(a.code)
+              && (a.pitPhase ?? "none") === "none" && (a.spinTimer ?? 0) <= 0
+              && wk.playerDist > a.dist + 2);
+            if (passed) {
+              if (!wk.yellowWarned) {
+                wk.yellowWarned = true;
+                wk.giveBack = { code: passed.code, until: nowRef.current + 8 };
+                pushRadio(
+                  `Overtaking under yellow! Give the place back to ${passed.code} within 8 seconds.`,
+                  `Yellow အောက်မှာ ကျော်တက်မိပြီ! ${passed.code} ကို ၈ စက္ကန့်အတွင်း နေရာ ပြန်ပေး။`,
+                );
+                buzzRef.current([70, 40, 70]);
+              } else {
+                wk.penalties += 5;
+                wk.yellowAhead = wk.yellowAhead.filter((c) => c !== passed.code);
+                pushRadio("Overtaking under yellow again — 5 second penalty (arcade).", "Yellow အောက်မှာ ထပ်ကျော်တက်သည် — ၅ စက္ကန့် penalty (arcade)။");
+              }
+            }
+          }
         }
         // Skid marks for the 2D view
         if (Math.abs(fwd) > 16 && (Math.abs(car.steer) > 0.62 || brakeIn)) {
@@ -1657,6 +2147,11 @@ export function DriveMode({
               lapSamplesRef.current = [];
               if (car.sectorStart !== null) car.sectors[2] = nowS - car.sectorStart;
               car.lapCount += 1;
+              // Adaptive AI learns from clean race laps only (no
+              // flags, pit lane, or off-track excursions that lap).
+              if (inWeekend && wk.phase === "race" && !wk.lapDirty && wk.pitPhase === "none") {
+                updateAdaptive(lapTime);
+              }
               if (inWeekend && wk.phase === "qualifying" && (wk.qualiBest === null || lapTime < wk.qualiBest)) {
                 wk.qualiBest = lapTime;
                 pushRadio(`Quali lap ${fmtTime(lapTime)} — end qualifying when ready.`, `Quali lap ${fmtTime(lapTime)} — အဆင်သင့်ဖြစ်ရင် qualifying အဆုံးသတ်။`);
@@ -1693,6 +2188,7 @@ export function DriveMode({
             }
           }
           if (suppressTiming) telemetryRef.current = [];
+          wk.lapDirty = wk.flag !== "green" || wk.pitPhase !== "none";
           car.lapStart = suppressTiming ? null : nowS;
           car.sectorStart = suppressTiming ? null : nowS;
           car.sector = 0;
@@ -1709,12 +2205,14 @@ export function DriveMode({
         // Engine sound from speed
         if (soundOn && engineRef.current) {
           const kmh = Math.abs(fwd) * 3.6;
-          const { gear, rpm } = gearAndRpm(kmh);
+          const eraSound = eraSoundOf(designRef.current.era);
+          const { gear, rpm } = gearAndRpm(kmh, eraSound);
           engineRef.current.setDrive({
-            rpm: throttleIn && kmh < 5 ? 9500 : rpm,
+            rpm: throttleIn && kmh < 5 ? eraSound.redlineRpm * 0.7 : rpm,
             gear,
             throttle: Math.max(pedalRef.current.throttle, brakeIn ? 0.05 : 0.18),
             replaySpeed: 1,
+            era: eraSound,
           });
           engineRef.current.setFx({
             slip: Math.max(
@@ -1734,7 +2232,7 @@ export function DriveMode({
               const ry = p.y + Math.cos(p.heading) * ai.lane - car.y;
               const dist = Math.hypot(rx, ry);
               const side = (rx * -Math.sin(car.heading) + ry * Math.cos(car.heading)) / Math.max(1, dist);
-              return { dist, pan: Math.max(-1, Math.min(1, side)), speedKmh: ai.speed * 3.6 };
+              return { dist, pan: Math.max(-1, Math.min(1, side)), speedKmh: ai.speed * 3.6, pitch: eraSoundOf(aiEraOf(ai.code, designRef.current)).pitch };
             }).filter((r) => r.dist < 90).sort((a, b) => a.dist - b.dist).slice(0, 3);
             engineRef.current.setRivals(rivals);
           } else {
@@ -1752,7 +2250,7 @@ export function DriveMode({
   if (!geom || !carRef.current) return <p className="py-8 text-[var(--dim)]">—</p>;
   const car = carRef.current;
   const speedKmh = Math.hypot(car.vx, car.vy) * 3.6;
-  const { gear, rpm } = gearAndRpm(speedKmh);
+  const { gear, rpm } = gearAndRpm(speedKmh, eraSoundOf(design.era));
   const currentLap = car.lapStart !== null ? nowRef.current - car.lapStart : null;
 
   // Camera
@@ -1788,6 +2286,8 @@ export function DriveMode({
     car.vx = 0; car.vy = 0;
   };
   const backToStart = () => {
+    weekendRef.current.pitPhase = "none";
+    weekendRef.current.pitTimer = 0;
     const fresh = spawn(geom, 0.992);
     (fresh as CarState & { _g?: string })._g = outlineId;
     fresh.bestLap = car.bestLap;
@@ -1878,6 +2378,7 @@ export function DriveMode({
         car.vx = 0; car.vy = 0; car.arc = arc; car.nearest = Math.floor(arc * SAMPLES) % SAMPLES;
         car.lapStart = null; car.sectorStart = null; car.lapCount = 0; car.sectors = [null, null, null];
         car.tyreWear = 0; car.tyreTemp = 88; car.fuel = 100;
+        wk.pitPhase = "none"; wk.playerPitted = false; wk.scPhase = "off"; clearFlagState();
         car.compound = rainOn ? "wet" : "soft";
         wk.playerDist = dist;
         wk.prevArc = arc;
@@ -1885,7 +2386,7 @@ export function DriveMode({
         const ai = aiRef.current.find((a) => a.code === code);
         if (ai) {
           ai.dist = dist; ai.arc = arc; ai.lane = lane; ai.speed = 0; ai.grid = i + 1;
-          ai.pitted = false; ai.pitTimer = 0;
+          ai.pitted = false; ai.pitTimer = 0; ai.pitPhase = "none"; ai.pitPendingCompound = undefined;
           ai.pitLap = Math.max(1, Math.floor(raceLaps * (0.35 + Math.random() * 0.3)));
           ai.compound = rainOn ? "wet" : i % 3 === 0 ? "medium" : "soft";
         }
@@ -1900,6 +2401,8 @@ export function DriveMode({
     setQuali([]);
     wk.penalties = 0; wk.warnings = 0; wk.jumpStart = false; wk.finished = false; wk.qualiBest = null;
     wk.pitTimer = 0; wk.pitQueued = null; wk.pitPending = null; setPitQueued(null);
+    wk.pitPhase = "none"; wk.playerPitted = false; wk.scPhase = "off"; wk.restartUntil = 0;
+    wk.adaptiveFactor = 1; wk.cleanLaps = []; wk.lapDirty = false; clearFlagState();
     setFlag("green");
     aiRef.current = AI_ROSTER.map(([code, color, skill], i) => ({
       arc: 0.04 + i * 0.045, speed: 34, skill, lane: (i % 2 === 0 ? -1 : 1) * 2.6, code, color,
@@ -1921,7 +2424,7 @@ export function DriveMode({
     const baseLap = geom.total / Math.max(20, avgSpeed * 1.72); // calibrated to a driven arcade lap
     const rows = AI_ROSTER.map(([code, color, skill]) => ({
       code, color,
-      time: baseLap / (skill * DIFF_MULT[difficulty]) * (0.995 + Math.random() * 0.012),
+      time: baseLap / (skill * DIFF_MULT[difficulty] * eraPerfOf(aiEraOf(code, design)).pace) * (0.995 + Math.random() * 0.012),
     }));
     rows.push({ code: "YOU", color: design.body, time: wk.qualiBest ?? baseLap * 1.09 });
     rows.sort((a, b) => a.time - b.time);
@@ -1935,6 +2438,10 @@ export function DriveMode({
   const startLights = () => {
     placeOnGrid(wk.gridOrder.length === 20 ? wk.gridOrder : ["YOU", ...AI_ROSTER.map((r) => r[0])]);
     wk.jumpStart = false;
+    wk.pitPhase = "none"; wk.scPhase = "off"; wk.lapDirty = false; clearFlagState();
+    // Seed Adaptive AI from the qualifying lap if there is one.
+    wk.adaptiveFactor = 1; wk.cleanLaps = [];
+    if (wk.qualiBest !== null) updateAdaptive(wk.qualiBest);
     setFlag("green");
     setPhase("lights");
     setLights(0);
@@ -1961,11 +2468,16 @@ export function DriveMode({
     if (phase !== "race") return;
     wk.pitQueued = compound;
     setPitQueued(compound);
-    pushRadio(`Box this lap for ${compound}s.`, `ဒီ lap မှာ ${compound} tyre အတွက် box ဝင်။`);
+    const lim = pitLimitKmh(outlineId);
+    pushRadio(
+      `Box this lap for ${compound}s — pit entry before S/F, limiter ${lim} km/h, arcade assist will guide you in.`,
+      `ဒီ lap မှာ ${compound} tyre အတွက် box ဝင် — S/F မတိုင်ခင် pit entry၊ limiter ${lim} km/h၊ arcade assist က လမ်းညွှန်ပေးမည်။`,
+    );
   };
   const exitWeekend = () => {
     setMode("free");
     setPhase("idle");
+    wk.pitPhase = "none"; wk.scPhase = "off"; clearFlagState();
     setFlag("green");
     aiRef.current = [];
     backToStart();
@@ -1973,22 +2485,43 @@ export function DriveMode({
   // Live standings (Race Weekend timing tower)
   const standings = mode === "weekend" && aiRef.current.length > 0
     ? [
-        { code: "YOU", color: design.body, dist: wk.playerDist, compound: car.compound, pitted: false },
+        { code: "YOU", color: design.body, dist: wk.playerDist, compound: car.compound, pitted: wk.playerPitted },
         ...aiRef.current.map((a) => ({ code: a.code, color: a.color, dist: a.dist, compound: a.compound, pitted: a.pitted })),
       ].sort((a, b) => b.dist - a.dist)
     : [];
   const myPosition = standings.findIndex((e) => e.code === "YOU") + 1;
+  safetyCarRef.current = wk.scPhase !== "off"
+    ? { arc: wk.scArc, lane: wk.scLane, code: "SC", color: "#c0c4cc", compound: "hard" as Compound, safetyCar: true }
+    : null;
   const ghostDelta = ghostRef.current && currentLap !== null
     ? currentLap - car.arc * ghostRef.current.best
     : null;
 
   // QA hook (only with ?qa=1): lets automated end-to-end checks drive the
   // state machine and read car state. Inert in normal use.
-  if (typeof window !== "undefined" && window.location.search.includes("qa=1")) {
+  if (typeof window !== "undefined" && (window.location.search.includes("qa=1") || window.location.search.includes("qa=pitsc"))) {
     (window as unknown as { __f1Drive?: unknown }).__f1Drive = {
       carRef, aiRef, wk, geom, outlineId,
       actions: {
         startQualifying, endQualifying, startFormation, startLights, queuePit, backToStart,
+        deployYellow, deploySafetyCar,
+        // ?qa=pitsc: jump straight to pit entry at speed with a stop
+        // queued (race phase), or force a flag period on demand.
+        qaPitEntry: (compound: Compound = "soft", speedMs = 52) => {
+          const pt = pointAtArc(geom, 0.9);
+          car.x = pt.x; car.y = pt.y; car.heading = pt.heading; car.arc = 0.9;
+          car.nearest = Math.floor(0.9 * SAMPLES);
+          car.vx = Math.cos(pt.heading) * speedMs; car.vy = Math.sin(pt.heading) * speedMs;
+          wk.prevArc = 0.9;
+          wk.playerDist = Math.floor(Math.max(0, wk.playerDist) / geom.total) * geom.total + 0.9 * geom.total;
+          wk.pitPhase = "none";
+          queuePit(compound);
+        },
+        qaAdaptive: (lapTime: number) => { wk.lapDirty = false; updateAdaptive(lapTime); return wk.adaptiveFactor; },
+        qaEraPerf: () => ({
+          playerEra: design.era ?? "2026", player: eraPerfOf(design.era), sound: eraSoundOf(design.era),
+          ai: aiRef.current.map((a) => ({ code: a.code, era: aiEraOf(a.code, design), pace: eraPerfOf(aiEraOf(a.code, design)).pace })),
+        }),
         resetToTrack, setPaused, setCockpit, setCameraMode, setView3d, toggleFullscreen,
         enterPhoto, exitPhoto, savePhoto, updateFeel,
         showSyntheticAnalysis: () => {
@@ -2165,11 +2698,22 @@ export function DriveMode({
                   ))}
                   {pitQueued && <span className="text-sm text-[var(--dim)]">{t.pitQueue}</span>}
                   {wk.pitTimer > 0 && <span className="font-bold" style={{ color: "var(--accent)" }}>{t.pitNow}</span>}
+                  {wk.pitPhase !== "none" && (
+                    <span className="tnum font-bold" style={{ color: "#ffd12e" }}>
+                      {t.pitLane} · {t.pitLimiter} {pitLimitKmh(outlineId)} km/h
+                    </span>
+                  )}
                 </span>
               )}
               {(phase === "finished" || phase === "idle") && (
                 <button type="button" className="driver-toggle" aria-pressed="true" onClick={startQualifying}>{phase === "finished" ? t.newWeekend : t.startQualifying}</button>
               )}
+              <span className="tnum text-sm text-[var(--dim)]" title={t.aiBalanceNote}>
+                {t.adaptiveAi} ×{wk.adaptiveFactor.toFixed(3)}
+              </span>
+              <span className="text-sm text-[var(--dim)]" title={t.eraNote}>
+                {eraInfoOf(design.era).label}{design.aiMixedEras ? ` · ${t.aiMixedEras}` : ""} (arcade)
+              </span>
               {wk.penalties > 0 && <span className="tnum font-bold" style={{ color: "var(--accent)" }}>{t.penalty} +{wk.penalties}s</span>}
               {wk.warnings > 0 && <span className="tnum text-sm text-[var(--dim)]">{t.warnings} {wk.warnings}</span>}
             </div>
@@ -2286,7 +2830,7 @@ export function DriveMode({
             <div className="drive-canvas" style={{ height: "min(62vw, 82dvh)", minHeight: 280 }}>
               <Suspense fallback={<p className="p-4 text-[var(--dim)]">Loading 3D…</p>}>
               <Drive3D
-                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}-${quality}`}
+                key={`${outlineId}-${design.body}-${design.stripe}-${design.wing}-${design.number}-${design.era ?? "2026"}-${design.aiMixedEras ? "mixed" : "same"}-${quality}`}
                 geom={geom}
                 carRef={carRef}
                 aiRef={aiRef}
@@ -2304,6 +2848,7 @@ export function DriveMode({
                 showMirror={mirrorOn}
                 remoteRef={remoteRef}
                 pitTimerRef={{ current: wk.pitTimer }}
+                safetyCarRef={safetyCarRef}
                 racingLine={feel.racingLine}
                 racingLineLevel={feel.racingLineLevel}
                 fovEffect={feel.fovEffect}
@@ -2364,10 +2909,13 @@ export function DriveMode({
             })}
             {/* pit lane + building (offset from start straight) */}
             {(() => {
-              const pitPts = Array.from({ length: 25 }, (_, i) => {
-                const pt = pointAtArc(geom, ((i - 12) / SAMPLES + 1) % 1);
+              const pitPts = Array.from({ length: 71 }, (_, i) => {
+                const pt = pointAtArc(geom, (((i * 2 - 70) / SAMPLES) + 1) % 1);
                 return `${pt.x + Math.sin(pt.heading) * 13.5},${pt.y - Math.cos(pt.heading) * 13.5}`;
               }).join(" ");
+              const boxPt = pointAtArc(geom, PIT_BOX_ARC);
+              const boxX = boxPt.x - Math.sin(boxPt.heading) * PIT_LANE_OFFSET;
+              const boxY = boxPt.y + Math.cos(boxPt.heading) * PIT_LANE_OFFSET;
               const pt = pointAtArc(geom, 0);
               const bx = pt.x + Math.sin(pt.heading) * 27;
               const by = pt.y - Math.cos(pt.heading) * 27;
@@ -2375,6 +2923,10 @@ export function DriveMode({
                 <g>
                   <polyline points={pitPts} fill="none" stroke="#3a3a44" strokeWidth={7} strokeLinejoin="round" />
                   <polyline points={pitPts} fill="none" stroke="#e8e4da" strokeWidth={0.5} strokeDasharray="5 5" />
+                  <g transform={`translate(${boxX} ${boxY}) rotate(${(boxPt.heading * 180) / Math.PI})`}>
+                    <rect x={-4.4} y={-2.6} width={8.8} height={5.2} fill="none" stroke="#ffd12e" strokeWidth={0.55} />
+                    <text x={0} y={-3.6} fontSize={4.6} fontWeight={700} fill="#ffd12e" textAnchor="middle">BOX</text>
+                  </g>
                   <g transform={`translate(${bx} ${by}) rotate(${(pt.heading * 180) / Math.PI})`}>
                     <rect x={-62} y={-8} width={124} height={16} fill="#23232c" stroke="#3a3a44" />
                     {Array.from({ length: 10 }, (_, i) => (
@@ -2559,6 +3111,25 @@ export function DriveMode({
                 </g>
               );
             })}
+            {/* physical safety car: silver/orange livery + flashing roof lights */}
+            {safetyCarRef.current && (() => {
+              const sc = safetyCarRef.current;
+              const p = pointAtArc(geom, sc.arc);
+              const x = p.x - Math.sin(p.heading) * sc.lane;
+              const y = p.y + Math.cos(p.heading) * sc.lane;
+              const flash = Math.sin(nowRef.current * 11) > 0;
+              return (
+                <g>
+                  <g transform={`translate(${x} ${y}) rotate(${(p.heading * 180) / Math.PI}) scale(2.1)`}>
+                    <CarShape design={{ body: "#c0c4cc", stripe: "#ff7a00", wing: "#16161d", wingStyle: "standard", number: "SC", team: "Safety Car" }} />
+                    <rect x={-0.3} y={-0.62} width={0.6} height={1.24} rx={0.08} fill="#16161d" />
+                    <circle cx={0} cy={-0.32} r={0.19} fill="#ff7a00" opacity={flash ? 1 : 0.25} />
+                    <circle cx={0} cy={0.32} r={0.19} fill="#ffd12e" opacity={flash ? 0.25 : 1} />
+                  </g>
+                  <text x={x} y={y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#ff7a00" textAnchor="middle">SC</text>
+                </g>
+              );
+            })()}
             {/* rain streaks */}
             {rainOn && Array.from({ length: 60 }, (_, i) => {
               const rx = cam.cx - cam.w / 2 + ((i * 137.5 + nowRef.current * 260) % cam.w);
@@ -2682,6 +3253,7 @@ export function DriveMode({
             <div className="serif absolute left-1/2 top-14 -translate-x-1/2 px-4 py-1 text-xl font-bold"
               style={{ background: flag === "red" ? "#c8102e" : "#ffd12e", color: flag === "red" ? "#fff" : "#16161d" }}>
               {flag === "yellow" ? t.flagYellow : flag === "safety" ? t.flagSafety : t.flagRed}
+              {flag !== "red" && <span className="ml-2 text-sm font-bold">{t.noOvertaking}</span>}
             </div>
           )}
           {/* 5-light start */}
@@ -3071,6 +3643,70 @@ export function DriveMode({
             </div>
           </div>
           <div className="space-y-4">
+            {/* Era selector: whole-car shape, colours stay changeable */}
+            <div>
+              <span className="eyebrow">{t.eraTitle}</span>
+              <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label={t.eraTitle}>
+                {CAR_ERAS.map((e) => (
+                  <button
+                    key={e.id}
+                    type="button"
+                    className="driver-toggle"
+                    aria-pressed={(design.era ?? "2026") === e.id}
+                    aria-label={`${t.eraTitle}: ${e.label}`}
+                    onClick={() => updateDesign({ era: e.id })}
+                  >
+                    {e.label}
+                  </button>
+                ))}
+              </div>
+              {(() => {
+                const info = eraInfoOf(design.era);
+                const bars: [string, number, string][] = [
+                  [t.eraPower, info.powerHp / 10, `${info.powerHp} hp`],
+                  [t.eraTopSpeed, (info.topKmh - 250) / 1.1, `${info.topKmh} km/h`],
+                  [t.eraGrip, info.grip, `${info.grip}/100`],
+                  [t.eraDownforce, info.downforce, `${info.downforce}/100`],
+                ];
+                return (
+                  <div className="mt-3 border p-3" style={{ borderColor: "var(--border)" }}>
+                    <p className="font-bold">{info.label} <span className="tnum text-[var(--dim)]">{info.years}</span></p>
+                    <p className="mt-1 text-sm text-[var(--dim)]">{info.desc}</p>
+                    <div className="mt-2 space-y-1">
+                      {bars.map(([label, pct, value]) => (
+                        <div key={label} className="flex items-center gap-2 text-sm">
+                          <span className="w-40 flex-none text-[var(--dim)]">{label}</span>
+                          <span className="h-2 flex-1" style={{ background: "var(--border)" }}>
+                            <span className="block h-2" style={{ width: `${Math.max(2, Math.min(100, pct))}%`, background: "var(--accent)" }} />
+                          </span>
+                          <span className="tnum w-20 flex-none">{value}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="mt-2 text-sm text-[var(--dim)]">{t.eraSound}: {info.sound}</p>
+                    <p className="mt-1 text-sm text-[var(--dim)]">{t.eraNote}</p>
+                  </div>
+                );
+              })()}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="driver-toggle"
+                  aria-pressed={!design.aiMixedEras}
+                  onClick={() => updateDesign({ aiMixedEras: false })}
+                >
+                  {t.aiSameEra}
+                </button>
+                <button
+                  type="button"
+                  className="driver-toggle"
+                  aria-pressed={Boolean(design.aiMixedEras)}
+                  onClick={() => updateDesign({ aiMixedEras: true })}
+                >
+                  {t.aiMixedEras}
+                </button>
+              </div>
+            </div>
             {swatchRow(t.bodyColour, design.body, (c) => updateDesign({ body: c }))}
             {swatchRow(t.stripeColour, design.stripe, (c) => updateDesign({ stripe: c }))}
             {swatchRow(t.wingColour, design.wing, (c) => updateDesign({ wing: c }))}
