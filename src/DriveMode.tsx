@@ -19,7 +19,7 @@ const Drive3D = lazy(() => import("./Drive3D").then((m) => ({ default: m.Drive3D
 const D = {
   en: {
     title: "Drive",
-    note: "Arcade driving simulation on the real circuit shape — not real telemetry or real car physics. Keyboard: WASD / arrow keys. On a phone use the on-screen pedals and steering. Cross the start/finish line to start the lap timer.",
+    note: "Arcade driving simulation on the real circuit shape — not real telemetry or real car physics. Keyboard: WASD / arrow keys, hold S/↓ or R to reverse, T = reset to track. On a phone use the on-screen pedals, REV and RST buttons. Cross the start/finish line to start the lap timer.",
     circuit: "Circuit",
     speed: "Speed",
     gear: "Gear",
@@ -42,6 +42,7 @@ const D = {
     soundOff: "Off",
     throttle: "Throttle",
     brake: "Brake",
+    reverse: "Reverse (hold)",
     steerLeft: "Steer left",
     steerRight: "Steer right",
     customTitle: "Your car",
@@ -171,7 +172,7 @@ const D = {
   },
   my: {
     title: "မောင်းရန် (Drive)",
-    note: "Circuit ပုံစံ အစစ်ပေါ်တွင် arcade မောင်းနှင်မှု simulation ဖြစ်သည် — telemetry အစစ် သို့မဟုတ် ကား physics အစစ် မဟုတ်ပါ။ Keyboard: WASD / arrow keys။ ဖုန်းတွင် screen ပေါ်က pedal နှင့် steering ကို သုံးပါ။ Lap timer စရန် start/finish မျဉ်းကို ဖြတ်ပါ။",
+    note: "Circuit ပုံစံ အစစ်ပေါ်တွင် arcade မောင်းနှင်မှု simulation ဖြစ်သည် — telemetry အစစ် သို့မဟုတ် ကား physics အစစ် မဟုတ်ပါ။ Keyboard: WASD / arrow keys၊ S/↓ သို့မဟုတ် R ဖိထားရင် နောက်ဆုတ်သည်၊ T = track ပေါ် ပြန်ထား။ ဖုန်းတွင် screen ပေါ်က pedal၊ REV နှင့် RST button ကို သုံးပါ။ Lap timer စရန် start/finish မျဉ်းကို ဖြတ်ပါ။",
     circuit: "Circuit",
     speed: "အရှိန်",
     gear: "Gear",
@@ -194,6 +195,7 @@ const D = {
     soundOff: "ပိတ်ထား",
     throttle: "Throttle",
     brake: "Brake",
+    reverse: "နောက်ဆုတ် (ဖိထား)",
     steerLeft: "ဘယ် ကွေ့",
     steerRight: "ညာ ကွေ့",
     customTitle: "ကိုယ့်ကား",
@@ -1241,8 +1243,10 @@ export function DriveMode({
   const [zoomW, setZoomW] = useState(210);
   const [soundOn, setSoundOnState] = useState<boolean>(() => loadSettings().sound);
   const setSoundOn = (v: boolean) => { setSoundOnState(v); saveSettings({ sound: v }); };
-  const inputRef = useRef({ throttle: false, brake: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false });
+  const inputRef = useRef({ throttle: false, brake: false, reverse: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false });
   const engineRef = useRef<EngineSound | null>(null);
+  const resetRef = useRef<() => void>(() => {});
+  const resetCooldownRef = useRef(0);
   const camRef = useRef<{ cx: number; cy: number; w: number } | null>(null);
   const [, setFrame] = useState(0);
   const nowRef = useRef(0);
@@ -1331,6 +1335,7 @@ export function DriveMode({
       const inp = inputRef.current;
       if (code === "ArrowUp" || code === "KeyW") inp.throttle = down;
       else if (code === "ArrowDown" || code === "KeyS") inp.brake = down;
+      else if (code === "KeyR") inp.reverse = down;
       else if (code === "ArrowLeft" || code === "KeyA") inp.left = down;
       else if (code === "ArrowRight" || code === "KeyD") inp.right = down;
       else return false;
@@ -1351,6 +1356,7 @@ export function DriveMode({
       if (e.code === "KeyF") { document.querySelector<HTMLButtonElement>(".drive-icon-btn")?.click(); return; }
       if (e.code === "KeyM") { setMirrorOn(!mirrorRef.current); return; }
       if (e.code === "KeyO") { photoToggleRef.current(); return; }
+      if (e.code === "KeyT") { resetRef.current(); return; }
       if (set(e.code, true)) e.preventDefault();
     };
     const up = (e: KeyboardEvent) => { if (set(e.code, false)) e.preventDefault(); };
@@ -1359,7 +1365,7 @@ export function DriveMode({
     return () => {
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
-      inputRef.current = { throttle: false, brake: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false };
+      inputRef.current = { throttle: false, brake: false, reverse: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false };
     };
   }, []);
 
@@ -1408,6 +1414,7 @@ export function DriveMode({
         } catch { /* gamepad unavailable */ }
         let throttleIn = inp.throttle || inp.analogThrottle > 0.08;
         let brakeIn = inp.brake || inp.analogBrake > 0.08;
+        const reverseIn = inp.reverse;
         const wk = weekendRef.current;
         if (throttleIn && lightsOutAtRef.current !== null && wk.phase === "race") {
           const ms = Math.round(performance.now() - lightsOutAtRef.current);
@@ -1427,7 +1434,8 @@ export function DriveMode({
         }
         const held = inWeekend && (wk.phase === "lights" || wk.phase === "grid" || wk.flag === "red" || wk.pitTimer > 0);
         if (held) { throttleIn = false; brakeIn = Math.hypot(car.vx, car.vy) > 0.6; if (!brakeIn) { car.vx = 0; car.vy = 0; } }
-        brakingRef.current = brakeIn;
+        if (reverseIn && !held) throttleIn = false;
+        brakingRef.current = brakeIn || reverseIn;
         throttleRef.current = throttleIn;
         if (wk.pitTimer > 0) {
           wk.pitTimer -= dt;
@@ -1687,7 +1695,7 @@ export function DriveMode({
         car.elevation = geom.elevation[car.nearest] ?? 0;
         car.grade = Math.max(-0.085, Math.min(0.085, geom.grade[car.nearest] ?? 0));
         if (Math.abs(fwd) > 0.5 || throttleIn) fwd -= 9.81 * car.grade * 0.82 * dt;
-        if (brakeIn || car.brakePressure > 0.03) {
+        if (brakeIn || reverseIn || car.brakePressure > 0.03) {
           const balanceFactor = 0.82 + (su.brakeBalance - 50) * 0.016;
           // Dynamic lock-up threshold: front-biased balance, rain,
           // worn/cold tyres and off-track all lock earlier.
@@ -1700,11 +1708,12 @@ export function DriveMode({
           car.lockup = lockup;
           if (lockup) car.gripState = "under";
           if (fwd > 0.5) fwd -= (6.5 + 15.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * (0.72 + 0.28 * eraPerf.grip) * (0.8 + 0.17 * Math.min(3.6, car.gripG)) * dt; // era brakes + aero load shortens high-speed stops
-          else if (brakeIn) fwd = Math.max(-9, fwd - 6 * dt); // reverse
+          else if ((brakeIn || reverseIn) && !held) fwd = Math.max(-8.5, fwd - 11 * dt); // reverse gear, cap ~31 km/h; strong enough to pull out of gravel/desert
         }
         // Drag + rolling resistance (+ off-track drag)
-        fwd -= fwd * (car.offTrack ? 0.55 : 0.12) * dt;
-        fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), (car.offTrack ? 6 : 1.6) * dt);
+        const recovering = (brakeIn || reverseIn) && fwd <= 0.5;
+        fwd -= fwd * (car.offTrack ? (recovering ? 0.18 : 0.4) : 0.12) * dt;
+        if (!recovering) fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), (car.offTrack ? 3.2 : 1.6) * dt);
         if (car.offTrack && fwd > topSpeed) fwd = Math.max(topSpeed, fwd - 22 * dt);
         // Bleed speed down to the flag / limiter / queue cap instead
         // of coasting past it.
@@ -2362,6 +2371,7 @@ export function DriveMode({
   if (!geom || !carRef.current) return <p className="py-8 text-[var(--dim)]">—</p>;
   const car = carRef.current;
   const speedKmh = Math.hypot(car.vx, car.vy) * 3.6;
+  const fwdKmh = (car.vx * Math.cos(car.heading) + car.vy * Math.sin(car.heading)) * 3.6;
   const { gear, rpm } = gearAndRpm(speedKmh, eraSoundOf(design.era));
   const currentLap = car.lapStart !== null ? nowRef.current - car.lapStart : null;
 
@@ -2393,10 +2403,21 @@ export function DriveMode({
   const labelScale = Math.max(6, cam.w / 55);
 
   const resetToTrack = () => {
+    if (nowRef.current < resetCooldownRef.current) return;
+    resetCooldownRef.current = nowRef.current + 3;
     const p = pointAtArc(geom, car.arc);
     car.x = p.x; car.y = p.y; car.heading = p.heading;
-    car.vx = 0; car.vy = 0;
+    car.vx = 0; car.vy = 0; car.offTrack = false; camRef.current = null;
+    const wk = weekendRef.current;
+    if (wk.mode === "weekend" && (wk.phase === "race" || wk.phase === "qualifying")) {
+      wk.penalties += 5; wk.lapDirty = true;
+      pushRadio("Reset to track — 5 second penalty (arcade).", "Track ပေါ် ပြန်ထားပြီ — ၅ စက္ကန့် penalty (arcade)။");
+    } else {
+      pushRadio("Reset to track.", "Track ပေါ် ပြန်ထားပြီ။");
+    }
+    buzzRef.current(40);
   };
+  resetRef.current = resetToTrack;
   const backToStart = () => {
     weekendRef.current.pitPhase = "none";
     weekendRef.current.pitTimer = 0;
@@ -2675,7 +2696,7 @@ export function DriveMode({
   }
   const padButton = (
     label: string,
-    key: "throttle" | "brake" | "left" | "right",
+    key: "throttle" | "brake" | "reverse" | "left" | "right",
     symbol: string,
     accent = false,
   ) => (
@@ -2874,7 +2895,7 @@ export function DriveMode({
             <span className="text-3xl font-bold">{Math.round(loadSettings().units === "mph" ? speedKmh * 0.621371 : speedKmh)}</span>
             <span className="ml-1 text-sm text-[var(--dim)]">{loadSettings().units === "mph" ? "mph" : "km/h"}</span>
           </span>
-          <span className="tnum"><span className="eyebrow hud-label mr-2">{t.gear}</span><span className="text-xl font-bold">{speedKmh < 1 ? "N" : gear}</span></span>
+          <span className="tnum"><span className="eyebrow hud-label mr-2">{t.gear}</span><span className="text-xl font-bold" style={fwdKmh < -1 ? { color: "var(--accent)" } : undefined}>{fwdKmh < -1 ? "R" : speedKmh < 1 ? "N" : gear}</span></span>
           <span className="tnum hud-optional hidden sm:inline"><span className="eyebrow mr-2">{t.rpm}</span><span className="font-bold">{Math.round(rpm / 100) * 100}</span></span>
           <span className="tnum hud-lap"><span className="eyebrow hud-label mr-2">{t.currentLap}</span><span className="text-xl font-bold">{currentLap !== null ? fmtTime(currentLap) : t.crossLine}</span></span>
           <span className="tnum hud-optional"><span className="eyebrow mr-2">{t.lastLap}</span><span className="font-bold">{fmtTime(car.lastLap)}</span></span>
@@ -3351,6 +3372,16 @@ export function DriveMode({
               CAM
             </button>
           </div>
+          <button
+            type="button"
+            className="drive-icon-btn absolute left-2 border font-bold"
+            style={{ top: 176, background: "rgba(14,14,18,0.82)", color: car.offTrack ? "#ffd12e" : "#9b978c", borderColor: car.offTrack ? "#ffd12e" : "var(--border)", fontSize: 10, letterSpacing: "0.06em", display: photoMode ? "none" : undefined }}
+            aria-label={`${t.resetCar} (T)`}
+            title={`${t.resetCar} (T)`}
+            onClick={resetToTrack}
+          >
+            RST
+          </button>
           {!photoMode && portrait && (
             <div className="absolute left-1/2 top-2 -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.82)", color: "#ffd12e", borderColor: "var(--border)" }}>
               ⟳ {t.rotateHint}
@@ -3547,6 +3578,7 @@ export function DriveMode({
               {padButton(t.steerRight, "right", "▶")}
             </div>
             <div className="pointer-events-auto flex gap-2">
+              {padButton(t.reverse, "reverse", "REV")}
               {padButton(t.brake, "brake", "BRAKE")}
               {padButton(t.throttle, "throttle", "GAS", true)}
             </div>
