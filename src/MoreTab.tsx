@@ -212,7 +212,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
           {toggle(t.coach, settings.coach, (v) => update({ coach: v }))}
           {toggle(t.coachVoice, settings.coachVoice, (v) => update({ coachVoice: v }))}
           <button type="button" className="text-link font-bold" style={{minHeight:44}} onClick={() => { const ok = voiceQueue.speakTest(settings.coachVolume); if (!ok) window.alert(lang === "my" ? "ဒီ browser မှာ coach အသံ (TTS) မရပါ — Chrome မှာ ဖွင့်ကြည့်ပါ" : "Coach voice (TTS) unavailable in this browser — try Chrome"); }}>
-            {lang === "my" ? "♪ Coach အသံ စမ်းရန်" : "♪ Test coach voice"}
+            {lang === "my" ? "Coach အသံ စမ်းရန်" : "Test coach voice"}
           </button>
           {toggle(t.racingLine, settings.racingLine, (v) => update({ racingLine: v }))}
           {choice(t.lineLevel, settings.racingLineLevel, [["full", t.lineFull], ["braking", t.lineBraking], ["minimal", t.lineMinimal]], (v) => update({ racingLineLevel: v }))}

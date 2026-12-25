@@ -326,7 +326,7 @@ export function ExploreTab({
         <div className="mt-4 flex flex-wrap gap-6">
           {outline && (
             <svg viewBox="0 0 280 280" className="h-56 w-56 flex-none border" style={{ borderColor: "var(--border)", background: "var(--panel)" }} role="img" aria-label={outline.name}>
-              <path d={outlinePath} fill="none" stroke="#9b978c" strokeWidth="7" strokeLinejoin="round" />
+              <path d={outlinePath} fill="none" stroke="#a8a294" strokeWidth="7" strokeLinejoin="round" />
               <path d={outlinePath} fill="none" stroke="#2b2b31" strokeWidth="4.5" strokeLinejoin="round" />
               <path d={outlinePath} fill="none" stroke="#e8e4da" strokeWidth="1" strokeDasharray="5 5" />
             </svg>

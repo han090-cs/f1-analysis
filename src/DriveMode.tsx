@@ -420,16 +420,16 @@ interface CarDesign {
   driver?: DriverDesign;
 }
 const DEFAULT_CAR: CarDesign = {
-  body: "#e10600",
-  stripe: "#f2f0ea",
-  wing: "#16161d",
+  body: "#d63c22",
+  stripe: "#ede9df",
+  wing: "#1a1917",
   wingStyle: "standard",
   number: "90",
   team: "HanSis Racing",
   era: "2026",
   aiMixedEras: false,
   pattern: "classic",
-  driver: { helmet: "#ffd12e", helmetStripe: "#16161d", suit: "#e10600", gloves: "#f2f0ea", pattern: "stripe" },
+  driver: { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: "#d63c22", gloves: "#ede9df", pattern: "stripe" },
 };
 /** Era selector metadata. Power/top-speed/grip/downforce are arcade
  *  figures; ERA_PERF below derives the actual driving multipliers
@@ -495,10 +495,10 @@ const ERA_SOUND: Record<CarEra, EraSoundProfile> = {
   "2026": { pitch: 1, brightness: 1, sub: 1, scream: 1, noise: 1, redlineRpm: 13600, gears: 8, topKmh: 338 },
 };
 const eraSoundOf = (era: CarEra | undefined): EraSoundProfile => ERA_SOUND[era ?? "2026"] ?? (ERA_SOUND["2026"] as EraSoundProfile);
-const SWATCHES = ["#e10600", "#3671c6", "#27a79c", "#f47600", "#ffd12e", "#229971", "#f2f0ea", "#16161d", "#7a1fa2", "#e87ab0"];
+const SWATCHES = ["#d63c22", "#3671c6", "#27a79c", "#f47600", "#ffd12e", "#229971", "#ede9df", "#1a1917", "#7a1fa2", "#e87ab0"];
 
 export type Compound = "soft" | "medium" | "hard" | "inter" | "wet";
-const COMPOUND_COLOR: Record<Compound, string> = { soft: "#e10600", medium: "#ffd12e", hard: "#f2f0ea", inter: "#2fbf71", wet: "#3671c6" };
+const COMPOUND_COLOR: Record<Compound, string> = { soft: "#d63c22", medium: "#ffd12e", hard: "#ede9df", inter: "#43a673", wet: "#3671c6" };
 const COMPOUND_LETTER: Record<Compound, string> = { soft: "S", medium: "M", hard: "H", inter: "I", wet: "W" };
 const POINTS = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1];
 type Phase = "idle" | "qualifying" | "grid" | "formation" | "lights" | "race" | "finished";
@@ -612,7 +612,7 @@ export function CarShape({ design, steer = 0, braking = false, drsOpen = false, 
       {!classic && <rect x={2.45} y={-1.0} width={0.14} height={2.0} fill={stripe} opacity={0.85} />}
       {/* rear wing + DRS flap */}
       {!classic && <rect x={-2.85} y={-rearWingW} width={rearWingDepth} height={rearWingW * 2} rx={0.05} fill={wing} />}
-      {!classic && <rect x={drsOpen ? -3.05 : -2.92} y={-rearWingW * 0.92} width={0.1} height={rearWingW * 1.84} fill={drsOpen ? "#2fbf71" : stripe} opacity={0.9} />}
+      {!classic && <rect x={drsOpen ? -3.05 : -2.92} y={-rearWingW * 0.92} width={0.1} height={rearWingW * 1.84} fill={drsOpen ? "#43a673" : stripe} opacity={0.9} />}
       {!classic && <rect x={-2.85} y={-rearWingW} width={0.13} height={rearWingW * 2} fill={stripe} opacity={0.85} />}
       {!classic && <rect x={-2.5} y={-0.07} width={0.35} height={0.14} fill={carbon} />}
       {/* livery pattern overlay */}
@@ -648,12 +648,12 @@ export function DriverFigure({ driver, helmetOn = true, wave = false }: {
     <svg viewBox="0 0 100 124" className="block h-full w-full" role="img" aria-label="Driver">
       {/* legs */}
       <path d="M38 78 L34 118 L46 118 L49 88 L51 88 L54 118 L66 118 L62 78 Z" fill={d.suit} />
-      <rect x="32" y="116" width="15" height="6" rx="2" fill="#16161d" />
-      <rect x="53" y="116" width="15" height="6" rx="2" fill="#16161d" />
+      <rect x="32" y="116" width="15" height="6" rx="2" fill="#1a1917" />
+      <rect x="53" y="116" width="15" height="6" rx="2" fill="#1a1917" />
       {/* torso suit + chest stripe + harness */}
       <path d="M32 42 Q50 34 68 42 L64 80 L36 80 Z" fill={d.suit} />
       <path d="M32 52 L68 52 L66 62 L34 62 Z" fill={d.helmetStripe} opacity={0.9} />
-      <path d="M40 40 L48 78 M60 40 L52 78" stroke="#16161d" strokeWidth="4" fill="none" opacity={0.75} />
+      <path d="M40 40 L48 78 M60 40 L52 78" stroke="#1a1917" strokeWidth="4" fill="none" opacity={0.75} />
       {/* arms + gloves */}
       {wave ? (
         <>
@@ -852,15 +852,15 @@ function LapTrace({ analysis, label, thisLap, bestLabel }: {
       <figcaption className="eyebrow">{label}</figcaption>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 block w-full" role="img" aria-label={label}>
         {[1 / 3, 2 / 3].map((f) => (
-          <line key={f} x1={f * W} y1={0} x2={f * W} y2={H} stroke="#2c2c35" strokeDasharray="3 3" />
+          <line key={f} x1={f * W} y1={0} x2={f * W} y2={H} stroke="#35332c" strokeDasharray="3 3" />
         ))}
-        <path d={speedLine(bst)} fill="none" stroke="#9b978c" strokeWidth={1.4} strokeDasharray="4 2" />
-        <path d={speedLine(cur)} fill="none" stroke="#e10600" strokeWidth={1.8} />
-        <path d={pedalLine(cur, "throttle")} fill="none" stroke="#2fbf71" strokeWidth={1.3} />
+        <path d={speedLine(bst)} fill="none" stroke="#a8a294" strokeWidth={1.4} strokeDasharray="4 2" />
+        <path d={speedLine(cur)} fill="none" stroke="#d63c22" strokeWidth={1.8} />
+        <path d={pedalLine(cur, "throttle")} fill="none" stroke="#43a673" strokeWidth={1.3} />
         <path d={pedalLine(cur, "brake")} fill="none" stroke="#ffd12e" strokeWidth={1.3} />
-        <text x={2} y={10} fontSize={9} fill="#e10600" fontWeight={700}>{thisLap}</text>
-        <text x={2} y={21} fontSize={9} fill="#9b978c" fontWeight={700}>{bestLabel}</text>
-        <text x={W - 2} y={H - 14} fontSize={9} fill="#2fbf71" textAnchor="end">THR</text>
+        <text x={2} y={10} fontSize={9} fill="#d63c22" fontWeight={700}>{thisLap}</text>
+        <text x={2} y={21} fontSize={9} fill="#a8a294" fontWeight={700}>{bestLabel}</text>
+        <text x={W - 2} y={H - 14} fontSize={9} fill="#43a673" textAnchor="end">THR</text>
         <text x={W - 2} y={H - 3} fontSize={9} fill="#ffd12e" textAnchor="end">BRK</text>
       </svg>
     </figure>
@@ -2679,7 +2679,7 @@ export function DriveMode({
               if (inWeekend && wk.phase === "race" && !wk.finished && car.lapCount >= wk.raceLaps) {
                 wk.finished = true;
                 const entries = [
-                  { code: "YOU", color: "#e10600", dist: wk.playerDist - wk.penalties * 26 },
+                  { code: "YOU", color: "#d63c22", dist: wk.playerDist - wk.penalties * 26 },
                   ...aiRef.current.map((a) => ({ code: a.code, color: a.color, dist: a.dist })),
                 ].sort((a, b) => b.dist - a.dist);
                 const leaderDist = entries[0]?.dist ?? 0;
@@ -3243,7 +3243,7 @@ export function DriveMode({
       className={`drive-pad${small ? " drive-pad-small" : ""} flex select-none items-center justify-center border font-bold`}
       style={{ touchAction: "none", WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none",
         background: accent ? "rgba(225,6,0,0.55)" : "rgba(22,22,29,0.45)",
-        color: "#fff", borderColor: "rgba(242,240,234,0.35)",
+        color: "#fff", borderColor: "rgba(237,233,223,0.35)",
         fontFamily: "'Barlow Condensed', sans-serif", fontSize: small ? 13 : 15, letterSpacing: "0.08em",
       }}
       onPointerDown={(e) => {
@@ -3506,7 +3506,7 @@ export function DriveMode({
           <span className="hud-shift flex items-center gap-1" aria-label="Shift lights">
             {Array.from({ length: 10 }, (_, i) => {
               const on = rpm > 6500 + i * 620;
-              return <span key={i} style={{ width: 10, height: 10, borderRadius: "50%", background: on ? (i < 5 ? "#2fbf71" : i < 8 ? "#ffd12e" : "#e10600") : "#2c2c35", display: "inline-block" }} />;
+              return <span key={i} style={{ width: 10, height: 10, borderRadius: "50%", background: on ? (i < 5 ? "#43a673" : i < 8 ? "#ffd12e" : "#d63c22") : "#35332c", display: "inline-block" }} />;
             })}
           </span>
           <span className="tnum hud-optional text-sm" title={lang === "my" ? "Tyre အပူချိန် FL FR RL RR" : "Tyre temps FL FR RL RR"}>
@@ -3555,7 +3555,7 @@ export function DriveMode({
               height: 44,
               padding: "0 12px",
               borderRadius: 7,
-              border: `2px solid ${soundOn && audioReady ? "#2fbf71" : soundOn ? "#ffd12e" : "#e10600"}`,
+              border: `2px solid ${soundOn && audioReady ? "#43a673" : soundOn ? "#ffd12e" : "#d63c22"}`,
               background: soundOn && audioReady ? "#14532d" : soundOn ? "#5a4a00" : "#7f1d1d",
               color: "#fff",
               fontSize: 13,
@@ -3565,7 +3565,7 @@ export function DriveMode({
               cursor: "pointer",
             }}
           >
-            ♪ {soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}
+            {soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}
           </button>
           {/* Track status is never hud-optional: it was the right-hand
               item clipped/hidden at 915px (audit defect 7). */}
@@ -3726,7 +3726,7 @@ export function DriveMode({
               const x = pt.x - Math.sin(pt.heading) * lane;
               const y = pt.y + Math.cos(pt.heading) * lane;
               return (
-                <rect key={`slot${slot}`} x={-3.1} y={-1.3} width={6.2} height={2.6} fill="none" stroke="#f2f0ea" strokeWidth={0.35} opacity={0.75}
+                <rect key={`slot${slot}`} x={-3.1} y={-1.3} width={6.2} height={2.6} fill="none" stroke="#ede9df" strokeWidth={0.35} opacity={0.75}
                   transform={`translate(${x} ${y}) rotate(${(pt.heading * 180) / Math.PI})`} />
               );
             })}
@@ -3758,8 +3758,8 @@ export function DriveMode({
                 if (Math.abs(x - cam.cx) > cam.w * 0.72 || Math.abs(y - cam.cy) > camH * 0.95) return null;
                 return (
                   <g key={`board${corner.index}-${d}`}>
-                    <rect x={x - 3.4} y={y - 2.2} width={6.8} height={4.4} fill="#f2f0ea" stroke="#16161d" strokeWidth={0.3} />
-                    <text x={x} y={y + 1.5} fontSize={3.6} fontWeight={700} fill="#16161d" textAnchor="middle">{d}</text>
+                    <rect x={x - 3.4} y={y - 2.2} width={6.8} height={4.4} fill="#ede9df" stroke="#1a1917" strokeWidth={0.3} />
+                    <text x={x} y={y + 1.5} fontSize={3.6} fontWeight={700} fill="#1a1917" textAnchor="middle">{d}</text>
                   </g>
                 );
               }),
@@ -3776,8 +3776,8 @@ export function DriveMode({
               const ny = Math.cos(p.heading);
               return (
                 <g key={arc}>
-                  <line x1={p.x - nx * ROAD_HALF} y1={p.y - ny * ROAD_HALF} x2={p.x + nx * ROAD_HALF} y2={p.y + ny * ROAD_HALF} stroke="#9b978c" strokeWidth={1.2} />
-                  <text x={p.x + nx * (ROAD_HALF + labelScale * 0.7)} y={p.y + ny * (ROAD_HALF + labelScale * 0.7)} fontSize={labelScale} fontWeight={700} fill="#9b978c" textAnchor="middle">
+                  <line x1={p.x - nx * ROAD_HALF} y1={p.y - ny * ROAD_HALF} x2={p.x + nx * ROAD_HALF} y2={p.y + ny * ROAD_HALF} stroke="#a8a294" strokeWidth={1.2} />
+                  <text x={p.x + nx * (ROAD_HALF + labelScale * 0.7)} y={p.y + ny * (ROAD_HALF + labelScale * 0.7)} fontSize={labelScale} fontWeight={700} fill="#a8a294" textAnchor="middle">
                     S{i + 2}
                   </text>
                 </g>
@@ -3800,12 +3800,12 @@ export function DriveMode({
                         y={-ROAD_HALF / cells}
                         width={2.2}
                         height={(ROAD_HALF * 2) / cells}
-                        fill={i % 2 ? "#101014" : "#f2f0ea"}
+                        fill={i % 2 ? "#101014" : "#ede9df"}
                         transform={`translate(${p.x + nx * off} ${p.y + ny * off}) rotate(${(p.heading * 180) / Math.PI})`}
                       />
                     );
                   })}
-                  <text x={p.x + nx * (ROAD_HALF + labelScale * 0.8)} y={p.y + ny * (ROAD_HALF + labelScale * 0.8)} fontSize={labelScale} fontWeight={700} fill="#f2f0ea" textAnchor="middle">
+                  <text x={p.x + nx * (ROAD_HALF + labelScale * 0.8)} y={p.y + ny * (ROAD_HALF + labelScale * 0.8)} fontSize={labelScale} fontWeight={700} fill="#ede9df" textAnchor="middle">
                     S/F
                   </text>
                 </g>
@@ -3815,10 +3815,10 @@ export function DriveMode({
             {geom.drsZone.map((z, i) => {
               if (!z || i % 6 !== 0) return null;
               const p = pointAtArc(geom, i / SAMPLES);
-              return <circle key={`drs${i}`} cx={p.x} cy={p.y} r={1.6} fill="#2fbf71" opacity={0.55} />;
+              return <circle key={`drs${i}`} cx={p.x} cy={p.y} r={1.6} fill="#43a673" opacity={0.55} />;
             })}
             {/* racing line assist: green throttle / yellow lift / red brake */}
-            {feel.racingLine && (["#2fbf71", "#ffd12e", "#e10600"] as const).map((color, zone) => {
+            {feel.racingLine && (["#43a673", "#ffd12e", "#d63c22"] as const).map((color, zone) => {
               if (feel.racingLineLevel === "braking" && zone === 0) return null;
               const minimal = feel.racingLineLevel === "minimal";
               return (
@@ -3826,7 +3826,7 @@ export function DriveMode({
                   key={`line${zone}`}
                   d={overlayPaths.line[zone]}
                   fill="none"
-                  stroke={minimal ? "#f2f0ea" : color}
+                  stroke={minimal ? "#ede9df" : color}
                   strokeWidth={minimal ? 0.5 : 0.85}
                   strokeLinecap="round"
                   opacity={minimal ? 0.4 : 0.82}
@@ -3843,7 +3843,7 @@ export function DriveMode({
               return (
                 <g opacity={0.45}>
                   <g transform={`translate(${g.x} ${g.y}) rotate(${(g.h * 180) / Math.PI}) scale(2.1)`}>
-                    <CarShape design={{ ...design, body: "#9b978c", stripe: "#f2f0ea", wing: "#3a3a44" }} />
+                    <CarShape design={{ ...design, body: "#a8a294", stripe: "#ede9df", wing: "#3a3a44" }} />
                   </g>
                   <text x={g.x} y={g.y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#c9c5ba" textAnchor="middle">GHOST</text>
                 </g>
@@ -3859,7 +3859,7 @@ export function DriveMode({
               return (
                 <g opacity={0.75}>
                   <g transform={`translate(${g.x} ${g.y}) rotate(${(g.h * 180) / Math.PI}) scale(2.1)`}>
-                    <CarShape design={{ body: "#ffd12e", stripe: "#16161d", wing: "#16161d", wingStyle: "standard", number: "", team: rivalGhost.name }} />
+                    <CarShape design={{ body: "#ffd12e", stripe: "#1a1917", wing: "#1a1917", wingStyle: "standard", number: "", team: rivalGhost.name }} />
                   </g>
                   <text x={g.x} y={g.y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#ffd12e" textAnchor="middle">{rivalGhost.name}</text>
                 </g>
@@ -3875,9 +3875,9 @@ export function DriveMode({
               return (
                 <g key={ai.code}>
                   <g transform={`translate(${x} ${y}) rotate(${(p.heading * 180) / Math.PI}) scale(2.1)`}>
-                    <CarShape design={{ body: ai.color, stripe: "#f2f0ea", wing: "#16161d", wingStyle: "standard", number: "", team: ai.code }} compound={ai.compound} />
+                    <CarShape design={{ body: ai.color, stripe: "#ede9df", wing: "#1a1917", wingStyle: "standard", number: "", team: ai.code }} compound={ai.compound} />
                   </g>
-                  <text x={x} y={y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#f2f0ea" textAnchor="middle">{ai.code}</text>
+                  <text x={x} y={y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#ede9df" textAnchor="middle">{ai.code}</text>
                 </g>
               );
             })}
@@ -3891,8 +3891,8 @@ export function DriveMode({
               return (
                 <g>
                   <g transform={`translate(${x} ${y}) rotate(${(p.heading * 180) / Math.PI}) scale(2.1)`}>
-                    <CarShape design={{ body: "#c0c4cc", stripe: "#ff7a00", wing: "#16161d", wingStyle: "standard", number: "SC", team: "Safety Car" }} />
-                    <rect x={-0.3} y={-0.62} width={0.6} height={1.24} rx={0.08} fill="#16161d" />
+                    <CarShape design={{ body: "#c0c4cc", stripe: "#ff7a00", wing: "#1a1917", wingStyle: "standard", number: "SC", team: "Safety Car" }} />
+                    <rect x={-0.3} y={-0.62} width={0.6} height={1.24} rx={0.08} fill="#1a1917" />
                     <circle cx={0} cy={-0.32} r={0.19} fill="#ff7a00" opacity={flash ? 1 : 0.25} />
                     <circle cx={0} cy={0.32} r={0.19} fill="#ffd12e" opacity={flash ? 0.25 : 1} />
                   </g>
@@ -3926,7 +3926,7 @@ export function DriveMode({
             {remoteRef?.current && remoteRef.current.circuitId === outlineId && Date.now() - remoteRef.current.ts < 4000 && (
               <g>
                 <g transform={`translate(${remoteRef.current.x} ${remoteRef.current.y}) rotate(${(remoteRef.current.h * 180) / Math.PI}) scale(2.1)`}>
-                  <CarShape design={{ body: remoteRef.current.color, stripe: "#f2f0ea", wing: "#16161d", wingStyle: "standard", number: remoteRef.current.number ?? "", team: remoteRef.current.name }} />
+                  <CarShape design={{ body: remoteRef.current.color, stripe: "#ede9df", wing: "#1a1917", wingStyle: "standard", number: remoteRef.current.number ?? "", team: remoteRef.current.name }} />
                 </g>
                 <text x={remoteRef.current.x} y={remoteRef.current.y - labelScale * 0.9} fontSize={labelScale * 0.8} fontWeight={700} fill="#ffd12e" textAnchor="middle">{remoteRef.current.name}</text>
               </g>
@@ -3941,16 +3941,16 @@ export function DriveMode({
           <svg
             viewBox={`${geom.bounds.minX} ${geom.bounds.minY} ${geom.bounds.w} ${geom.bounds.h}`}
             className="drive-minimap absolute right-2 top-2"
-            style={{ display: photoMode ? "none" : undefined, background: "rgba(14,14,18,0.75)", border: "1px solid var(--border)" }}
+            style={{ display: photoMode ? "none" : undefined, background: "rgba(18,17,16,0.75)", border: "1px solid var(--border)" }}
             aria-hidden="true"
           >
-            <path d={geom.path} fill="none" stroke="#9b978c" strokeWidth={geom.bounds.w / 90} />
+            <path d={geom.path} fill="none" stroke="#a8a294" strokeWidth={geom.bounds.w / 90} />
             {(opponentsOn || mode === "weekend") && aiRef.current.map((ai) => {
               const p = pointAtArc(geom, ai.arc);
               return <circle key={ai.code} cx={p.x} cy={p.y} r={geom.bounds.w / 80} fill={ai.color} />;
             })}
             {remoteRef?.current && remoteRef.current.circuitId === outlineId && (
-              <circle cx={remoteRef.current.x} cy={remoteRef.current.y} r={geom.bounds.w / 60} fill="#ffd12e" stroke="#16161d" strokeWidth={geom.bounds.w / 220} />
+              <circle cx={remoteRef.current.x} cy={remoteRef.current.y} r={geom.bounds.w / 60} fill="#ffd12e" stroke="#1a1917" strokeWidth={geom.bounds.w / 220} />
             )}
             <circle cx={car.x} cy={car.y} r={geom.bounds.w / 55} fill="var(--accent)" stroke="#fff" strokeWidth={geom.bounds.w / 220} />
           </svg>
@@ -3961,7 +3961,7 @@ export function DriveMode({
             <button
               type="button"
               className="drive-icon-btn border font-bold"
-              style={{ background: "rgba(14,14,18,0.82)", color: "#f2f0ea", borderColor: "var(--border)" }}
+              style={{ background: "rgba(18,17,16,0.82)", color: "#ede9df", borderColor: "var(--border)" }}
               aria-label={isFullscreen || immersive ? t.exitFullscreen : t.fullscreen}
               title={isFullscreen || immersive ? t.exitFullscreen : t.fullscreen}
               onClick={() => void toggleFullscreen()}
@@ -3971,7 +3971,7 @@ export function DriveMode({
             <button
               type="button"
               className="drive-icon-btn border font-bold"
-              style={{ background: "rgba(14,14,18,0.82)", color: "#f2f0ea", borderColor: "var(--border)" }}
+              style={{ background: "rgba(18,17,16,0.82)", color: "#ede9df", borderColor: "var(--border)" }}
               aria-label={paused ? t.resume : t.pause}
               title={paused ? t.resume : t.pause}
               onClick={() => setPaused(!paused)}
@@ -3981,7 +3981,7 @@ export function DriveMode({
             <button
               type="button"
               className="drive-icon-btn drive-mir-btn border font-bold"
-              style={{ background: "rgba(14,14,18,0.82)", color: mirrorOn ? "#ffd12e" : "#9b978c", borderColor: mirrorOn ? "#ffd12e" : "var(--border)", fontSize: 10, letterSpacing: "0.06em" }}
+              style={{ background: "rgba(18,17,16,0.82)", color: mirrorOn ? "#ffd12e" : "#a8a294", borderColor: mirrorOn ? "#ffd12e" : "var(--border)", fontSize: 10, letterSpacing: "0.06em" }}
               aria-label={`${t.mirror} ${mirrorOn ? t.on : t.off}`}
               aria-pressed={mirrorOn}
               title={`${t.mirror} ${mirrorOn ? t.on : t.off}`}
@@ -3992,7 +3992,7 @@ export function DriveMode({
             <button
               type="button"
               className="drive-icon-btn border font-bold"
-              style={{ background: "rgba(14,14,18,0.82)", color: cameraMode !== "chase" || !followCam ? "#ffd12e" : "#f2f0ea", borderColor: cameraMode !== "chase" ? "#ffd12e" : "var(--border)", fontSize: 10, letterSpacing: "0.06em" }}
+              style={{ background: "rgba(18,17,16,0.82)", color: cameraMode !== "chase" || !followCam ? "#ffd12e" : "#ede9df", borderColor: cameraMode !== "chase" ? "#ffd12e" : "var(--border)", fontSize: 10, letterSpacing: "0.06em" }}
               aria-label={lang === "my" ? `Camera ပြောင်းရန် — လက်ရှိ ${cameraMode}` : `Switch camera — current ${cameraMode}`}
               title={lang === "my" ? `Camera ပြောင်းရန် — လက်ရှိ ${cameraMode}` : `Switch camera — current ${cameraMode}`}
               onClick={cycleCamera}
@@ -4003,7 +4003,7 @@ export function DriveMode({
           <button
             type="button"
             className={`drive-icon-btn absolute left-2 z-10 border font-bold${car.offTrack ? " drive-rst-alert" : ""}`}
-            style={{ top: 206, width: 56, minWidth: 56, background: "rgba(14,14,18,0.82)", color: car.offTrack ? "#ffd12e" : "#f2f0ea", borderColor: car.offTrack ? "#ffd12e" : "var(--border)", fontSize: 11, letterSpacing: "0.06em", display: photoMode ? "none" : undefined }}
+            style={{ top: 206, width: 56, minWidth: 56, background: "rgba(18,17,16,0.82)", color: car.offTrack ? "#ffd12e" : "#ede9df", borderColor: car.offTrack ? "#ffd12e" : "var(--border)", fontSize: 11, letterSpacing: "0.06em", display: photoMode ? "none" : undefined }}
             aria-label={`${t.resetCar} (T)`}
             title={`${t.resetCar} (T)`}
             onClick={resetToTrack}
@@ -4013,12 +4013,12 @@ export function DriveMode({
           {/* Stuck/off-track hint: REV + RST are the two controls a
               phone driver needs exactly then, so name them in place. */}
           {!photoMode && car.offTrack && speedKmh < 10 && (
-            <div className="pointer-events-none absolute bottom-24 left-1/2 -translate-x-1/2 whitespace-nowrap border px-3 py-1 text-xs font-bold" style={{ background: "rgba(14,14,18,0.85)", color: "#ffd12e", borderColor: "#ffd12e" }} role="status">
+            <div className="pointer-events-none absolute bottom-24 left-1/2 -translate-x-1/2 whitespace-nowrap border px-3 py-1 text-xs font-bold" style={{ background: "rgba(18,17,16,0.85)", color: "#ffd12e", borderColor: "#ffd12e" }} role="status">
               {lang === "my" ? "REV ဖိထားပြီး နောက်ဆုတ် · ⟲ RST = track ပေါ် ပြန်ထား" : "Hold REV to reverse · ⟲ RST = back on track"}
             </div>
           )}
           {!photoMode && portrait && (
-            <div className="absolute left-1/2 top-2 -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.82)", color: "#ffd12e", borderColor: "var(--border)" }}>
+            <div className="absolute left-1/2 top-2 -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(18,17,16,0.82)", color: "#ffd12e", borderColor: "var(--border)" }}>
               ⟳ {t.rotateHint}
             </div>
           )}
@@ -4026,16 +4026,16 @@ export function DriveMode({
           {!photoMode && soundToast && (
             <div
               className="pointer-events-none absolute left-1/2 top-12 z-20 w-max max-w-[92%] -translate-x-1/2 border px-3 py-2 text-center text-sm font-bold"
-              style={{ background: "rgba(10,14,10,0.92)", color: "#d9f2df", borderColor: soundOn && audioReady ? "#2fbf71" : "#ffd12e" }}
+              style={{ background: "rgba(10,14,10,0.92)", color: "#d9f2df", borderColor: soundOn && audioReady ? "#43a673" : "#ffd12e" }}
               role="status"
               aria-live="polite"
             >
-              ♪ {soundToast}
+              {soundToast}
             </div>
           )}
           {/* live timing tower (Race Weekend) */}
           {!photoMode && mode === "weekend" && standings.length > 0 && (phase === "race" || phase === "formation" || phase === "lights" || phase === "grid") && (
-            <div className={`drive-timing-tower tnum absolute hidden border px-2 py-1 text-xs min-[480px]:block${towerOpen ? " drive-tower-open" : ""}`} style={{ background: "rgba(14,14,18,0.82)", borderColor: "var(--border)", color: "#f2f0ea" }} aria-label="Live timing tower">
+            <div className={`drive-timing-tower tnum absolute hidden border px-2 py-1 text-xs min-[480px]:block${towerOpen ? " drive-tower-open" : ""}`} style={{ background: "rgba(18,17,16,0.82)", borderColor: "var(--border)", color: "#ede9df" }} aria-label="Live timing tower">
               <button type="button" className="drive-tower-toggle" aria-expanded={towerOpen} onClick={() => setTowerOpen(!towerOpen)}>{towerOpen ? "▴ TWR" : "▾ TWR"}</button>
               {standings.slice(0, 20).map((e, i) => (
                 <div key={e.code} className={e.code === "YOU" ? "font-bold" : ""} style={e.code === "YOU" ? { color: "#ffd12e" } : undefined}>
@@ -4050,7 +4050,7 @@ export function DriveMode({
           {/* flag banner */}
           {!photoMode && mode === "weekend" && flag !== "green" && (
             <div className="serif absolute left-1/2 top-14 -translate-x-1/2 px-4 py-1 text-xl font-bold"
-              style={{ background: flag === "red" ? "#c8102e" : "#ffd12e", color: flag === "red" ? "#fff" : "#16161d" }}>
+              style={{ background: flag === "red" ? "#c8102e" : "#ffd12e", color: flag === "red" ? "#fff" : "#1a1917" }}>
               {flag === "yellow" ? t.flagYellow : flag === "safety" ? t.flagSafety : t.flagRed}
               {flag !== "red" && <span className="ml-2 text-sm font-bold">{t.noOvertaking}</span>}
             </div>
@@ -4059,13 +4059,13 @@ export function DriveMode({
           {!photoMode && phase === "lights" && (
             <div className="absolute left-1/2 top-[16%] flex -translate-x-1/2 gap-2 border px-4 py-3" style={{ background: "rgba(10,10,14,0.92)", borderColor: "var(--border)" }} aria-label="Start lights">
               {Array.from({ length: 5 }, (_, i) => (
-                <span key={i} style={{ width: 34, height: 34, borderRadius: "50%", display: "inline-block", background: lights > i ? "#e10600" : "#2c2c35", boxShadow: lights > i ? "0 0 18px #e10600" : "none" }} />
+                <span key={i} style={{ width: 34, height: 34, borderRadius: "50%", display: "inline-block", background: lights > i ? "#d63c22" : "#35332c", boxShadow: lights > i ? "0 0 18px #d63c22" : "none" }} />
               ))}
             </div>
           )}
           {/* engineer radio */}
           {!photoMode && radio && mode === "weekend" && (
-            <div className="absolute bottom-24 left-1/2 w-max max-w-[92%] -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(14,14,18,0.85)", color: "#f2f0ea", borderColor: "var(--accent)" }}>
+            <div className="absolute bottom-24 left-1/2 w-max max-w-[92%] -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(18,17,16,0.85)", color: "#ede9df", borderColor: "var(--accent)" }}>
               <span className="eyebrow mr-2" style={{ color: "var(--accent)" }}>{t.radio}</span>{radio}
             </div>
           )}
@@ -4073,9 +4073,9 @@ export function DriveMode({
           {!photoMode && cockpit && !view3d && (
             <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 100 62" preserveAspectRatio="none" aria-hidden="true">
               <path d="M0,62 L0,44 Q28,34 38,40 L62,40 Q72,34 100,44 L100,62 Z" fill="rgba(10,10,14,0.92)" />
-              <path d="M38,40 Q50,30 62,40" fill="none" stroke="#16161d" strokeWidth="2.6" />
-              <rect x="46.5" y="34" width="7" height="9" fill="#16161d" />
-              <circle cx="50" cy="52" r="6.5" fill="none" stroke="#2c2c35" strokeWidth="1.6" transform={`rotate(${car.steer * 70} 50 52)`} />
+              <path d="M38,40 Q50,30 62,40" fill="none" stroke="#1a1917" strokeWidth="2.6" />
+              <rect x="46.5" y="34" width="7" height="9" fill="#1a1917" />
+              <circle cx="50" cy="52" r="6.5" fill="none" stroke="#35332c" strokeWidth="1.6" transform={`rotate(${car.steer * 70} 50 52)`} />
               <rect x="43" y="50.8" width="14" height="2.2" fill={design.body} transform={`rotate(${car.steer * 70} 50 52)`} />
             </svg>
           )}
@@ -4089,7 +4089,7 @@ export function DriveMode({
                 ].filter((b) => b.behind > -6 && b.behind < 130).sort((a, b) => a.behind - b.behind).slice(0, 4).map((b) => (
                   <span key={b.code} className="absolute top-1/2 -translate-y-1/2 text-center" style={{ left: `${Math.max(2, Math.min(88, 46 - b.behind * 0.34))}%` }}>
                     <span className="block h-2.5 w-2.5 rounded-full border border-white" style={{ background: b.color }} />
-                    <span className="block text-[9px] font-bold leading-none" style={{ color: "#f2f0ea" }}>{b.code}</span>
+                    <span className="block text-[9px] font-bold leading-none" style={{ color: "#ede9df" }}>{b.code}</span>
                   </span>
                 ))}
                 <span className="absolute right-1 top-1/2 -translate-y-1/2 text-[9px] font-bold" style={{ color: "var(--dim)" }}>YOU</span>
@@ -4106,10 +4106,10 @@ export function DriveMode({
                   ))}
                   <span className="ml-2 font-bold" style={{ color: COMPOUND_COLOR[wk.pitPending ?? car.compound] }}>{COMPOUND_LETTER[wk.pitPending ?? car.compound]}</span>
                 </div>
-                <div className="mt-1 text-center text-sm font-bold" style={{ color: "#f2f0ea" }}>
+                <div className="mt-1 text-center text-sm font-bold" style={{ color: "#ede9df" }}>
                   {t.pitCrew} — {t.repairing} · {Math.max(0, wk.pitTimer).toFixed(1)}s
                 </div>
-                <div className="mt-1 h-1.5 w-full" style={{ background: "#2c2c35" }}>
+                <div className="mt-1 h-1.5 w-full" style={{ background: "#35332c" }}>
                   <div className="h-full" style={{ width: `${Math.max(0, Math.min(100, (1 - wk.pitTimer / 3) * 100))}%`, background: "var(--accent)" }} />
                 </div>
               </div>
@@ -4118,11 +4118,11 @@ export function DriveMode({
           {/* pause overlay */}
           {!photoMode && paused && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3" style={{ background: "rgba(8,8,12,0.72)" }} role="dialog" aria-label={t.pause}>
-              <div className="serif text-3xl font-bold" style={{ color: "#f2f0ea" }}>{t.pause}</div>
+              <div className="serif text-3xl font-bold" style={{ color: "#ede9df" }}>{t.pause}</div>
               <div className="flex flex-wrap justify-center gap-2 px-3">
                 <button type="button" className="driver-toggle font-bold" onClick={() => setPaused(false)}>{t.resume}</button>
                 <button type="button" className="driver-toggle font-bold" onClick={() => { setPaused(false); backToStart(); }}>{t.restart}</button>
-                <button type="button" className="driver-toggle font-bold" aria-pressed={soundOn && audioReady} onClick={toggleSound}>♪ {soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}</button>
+                <button type="button" className="driver-toggle font-bold" aria-pressed={soundOn && audioReady} onClick={toggleSound}>{soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}</button>
                 <button type="button" className="driver-toggle font-bold" onClick={() => void toggleFullscreen()}>{isFullscreen || immersive ? t.exitFullscreen : t.fullscreen}</button>
               </div>
             </div>
@@ -4142,7 +4142,7 @@ export function DriveMode({
           {/* photo mode toolbar (HUD hidden, drag to orbit) */}
           {photoMode && (
             <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-center gap-2 p-3" role="toolbar" aria-label={t.photoMode}>
-              <span className="border px-3 py-2 text-sm font-bold" style={{ background: "rgba(10,10,14,0.85)", color: "#f2f0ea", borderColor: "var(--border)" }}>
+              <span className="border px-3 py-2 text-sm font-bold" style={{ background: "rgba(10,10,14,0.85)", color: "#ede9df", borderColor: "var(--border)" }}>
                 {t.photoMode} — {t.photoHint}
               </span>
               <button type="button" className="driver-toggle font-bold" aria-label={t.zoomOut}
@@ -4157,7 +4157,7 @@ export function DriveMode({
           {!photoMode && analysisOpen && analysis && !podiumShow && (
             <div
               className="absolute bottom-20 right-2 max-h-[78%] w-[min(350px,88vw)] overflow-y-auto border p-3 text-sm"
-              style={{ background: "rgba(12,12,17,0.94)", borderColor: "var(--border)", color: "#f2f0ea" }}
+              style={{ background: "rgba(12,12,17,0.94)", borderColor: "var(--border)", color: "#ede9df" }}
               role="dialog" aria-label={t.lapAnalysis}
             >
               <div className="flex items-baseline justify-between gap-2">
@@ -4249,21 +4249,21 @@ export function DriveMode({
           {/* formation tyre-warming meter */}
           {!photoMode && mode === "weekend" && phase === "formation" && (
             <div className="absolute left-1/2 top-12 w-[min(420px,86%)] -translate-x-1/2 border px-3 py-2 text-center" style={{ background: "rgba(10,10,14,0.88)", borderColor: "var(--border)" }} role="status">
-              <div className="text-sm font-bold" style={{ color: "#f2f0ea" }}>{t.formationWarm}</div>
+              <div className="text-sm font-bold" style={{ color: "#ede9df" }}>{t.formationWarm}</div>
               <div className="mt-1 h-3 w-full border" style={{ borderColor: "var(--border)", background: "#1c1c22" }}>
                 <div className="h-full" style={{
                   width: `${Math.max(0, Math.min(100, ((car.tyreTemp - 45) / 75) * 100))}%`,
-                  background: car.tyreTemp >= 92 && car.tyreTemp <= 114 ? "#2fbf71" : car.tyreTemp > 114 ? "#e10600" : "#3671c6",
+                  background: car.tyreTemp >= 92 && car.tyreTemp <= 114 ? "#43a673" : car.tyreTemp > 114 ? "#d63c22" : "#3671c6",
                 }} />
               </div>
-              <div className="tnum mt-1 text-sm font-bold" style={{ color: car.tyreTemp >= 92 ? "#2fbf71" : "#7aa7c7" }}>
+              <div className="tnum mt-1 text-sm font-bold" style={{ color: car.tyreTemp >= 92 ? "#43a673" : "#7aa7c7" }}>
                 {Math.round(car.tyreTemp)}°C — {car.tyreTemp >= 92 ? t.tyreReady : t.tyreColdStart}
               </div>
             </div>
           )}
           {/* slipstream / DRS train badge */}
           {!photoMode && (wk.drsTrain >= 2 || wk.slipstream > 0.35) && speedKmh > 130 && (
-            <div className="absolute left-1/2 top-[22%] -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(10,20,14,0.85)", color: "#2fbf71", borderColor: "#2fbf71" }} role="status">
+            <div className="absolute left-1/2 top-[22%] -translate-x-1/2 border px-3 py-1 text-sm font-bold" style={{ background: "rgba(10,20,14,0.85)", color: "#43a673", borderColor: "#43a673" }} role="status">
               {wk.drsTrain >= 2 ? `${t.drsTrain} ×${wk.drsTrain + 1}` : t.slipstream}
             </div>
           )}
@@ -4271,7 +4271,7 @@ export function DriveMode({
           {!photoMode && weatherPrompt && (
             <div className="absolute bottom-28 left-1/2 w-[min(460px,94%)] -translate-x-1/2 border p-3 text-center" style={{ background: "rgba(10,14,22,0.94)", borderColor: "#3671c6" }} role="alertdialog" aria-label={t.weatherCall}>
               <div className="eyebrow" style={{ color: "#7aa7c7" }}>{t.weatherCall}</div>
-              <div className="mt-1 font-bold" style={{ color: "#f2f0ea" }}>{weatherPrompt.toRain ? t.weatherRainSoon : t.weatherDrySoon}</div>
+              <div className="mt-1 font-bold" style={{ color: "#ede9df" }}>{weatherPrompt.toRain ? t.weatherRainSoon : t.weatherDrySoon}</div>
               <div className="mt-2 flex flex-wrap justify-center gap-2">
                 {(weatherPrompt.toRain ? (["inter", "wet"] as const) : (["soft", "medium"] as const)).map((c) => (
                   <button key={c} type="button" className="driver-toggle font-bold" style={{ minHeight: 48, padding: "10px 18px" }}
@@ -4290,27 +4290,27 @@ export function DriveMode({
           {/* pit stop mini-game */}
           {!photoMode && !podiumShow && pitGame && wk.pitTimer > 0 && (
             <div className="absolute bottom-24 left-1/2 w-[min(480px,94%)] -translate-x-1/2 border p-3 text-center" style={{ background: "rgba(10,10,14,0.94)", borderColor: "#ffd12e" }} role="dialog" aria-label={t.pitGame}>
-              <div className="font-bold" style={{ color: "#f2f0ea" }}>{t.pitGame}</div>
+              <div className="font-bold" style={{ color: "#ede9df" }}>{t.pitGame}</div>
               <div className="tnum mt-1 flex items-center justify-center gap-2 text-sm font-bold">
                 {[t.pitJack, "FL", "FR", "RL", "RR", t.pitDrop].map((label, i) => (
                   <span key={label} style={{
                     padding: "3px 8px", border: "1px solid var(--border)",
-                    background: i < pitGame.step ? (pitGame.results[i] === "perfect" ? "#2fbf71" : pitGame.results[i] === "good" ? "#ffd12e" : "#e10600") : i === pitGame.step ? "#f2f0ea" : "#23232c",
-                    color: i <= pitGame.step ? "#16161d" : "#9b978c",
+                    background: i < pitGame.step ? (pitGame.results[i] === "perfect" ? "#43a673" : pitGame.results[i] === "good" ? "#ffd12e" : "#d63c22") : i === pitGame.step ? "#ede9df" : "#23232c",
+                    color: i <= pitGame.step ? "#1a1917" : "#a8a294",
                   }}>{label}</span>
                 ))}
                 <span style={{ color: "#ffd12e" }}>{wk.pitTimer.toFixed(1)}s</span>
               </div>
-              <div className="relative mt-2 h-6 w-full border" style={{ borderColor: "var(--border)", background: "#2c2c35" }}>
+              <div className="relative mt-2 h-6 w-full border" style={{ borderColor: "var(--border)", background: "#35332c" }}>
                 <div className="absolute top-0 h-full" style={{ left: "33%", width: "34%", background: "rgba(255,209,46,0.45)" }} />
-                <div className="absolute top-0 h-full" style={{ left: "43%", width: "14%", background: "#2fbf71" }} />
+                <div className="absolute top-0 h-full" style={{ left: "43%", width: "14%", background: "#43a673" }} />
                 <div className="absolute top-0 h-full" style={{ left: `${pitNeedle(pitGame.startedAt) * 100}%`, width: 4, background: "#fff", transform: "translateX(-2px)" }} />
               </div>
-              <button type="button" className="driver-toggle mt-2 w-full font-bold" style={{ minHeight: 56, fontSize: 19, background: "#e10600", color: "#fff" }}
+              <button type="button" className="driver-toggle mt-2 w-full font-bold" style={{ minHeight: 56, fontSize: 19, background: "#d63c22", color: "#fff" }}
                 aria-label={t.pitGame} onPointerDown={(e) => { e.preventDefault(); pitTap(); }}>
                 {pitGame.step === 0 ? t.pitJack : pitGame.step >= 5 ? t.pitDrop : `${t.pitGun} ${["FL", "FR", "RL", "RR"][pitGame.step - 1] ?? ""}`} — TAP
               </button>
-              <div className="mt-1 text-xs" style={{ color: "#9b978c" }}>{t.pitGameNote}</div>
+              <div className="mt-1 text-xs" style={{ color: "#a8a294" }}>{t.pitGameNote}</div>
             </div>
           )}
           {/* podium celebration */}
@@ -4320,7 +4320,7 @@ export function DriveMode({
                 {Array.from({ length: 70 }, (_, i) => (
                   <span key={i} className="confetti-piece" style={{
                     left: `${(i * 13.7) % 100}%`,
-                    background: ["#e10600", "#ffd12e", "#2fbf71", "#3671c6", "#f2f0ea"][i % 5],
+                    background: ["#d63c22", "#ffd12e", "#43a673", "#3671c6", "#ede9df"][i % 5],
                     animationDelay: `${(i % 14) * 0.22}s`,
                     animationDuration: `${2.6 + (i % 7) * 0.35}s`,
                   }} />
@@ -4339,19 +4339,19 @@ export function DriveMode({
                   <div key={r.code} className="flex flex-col items-center">
                     <div style={{ height: i === 1 ? 86 : 68, width: i === 1 ? 70 : 55 }}>
                       <DriverFigure
-                        driver={r.code === "YOU" ? (design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" })
-                          : { helmet: r.color, helmetStripe: "#f2f0ea", suit: r.color, gloves: "#16161d", pattern: (["stripe", "split", "band"] as const)[i % 3] as DriverPattern }}
+                        driver={r.code === "YOU" ? (design.driver ?? { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: design.body, gloves: "#ede9df", pattern: "stripe" })
+                          : { helmet: r.color, helmetStripe: "#ede9df", suit: r.color, gloves: "#1a1917", pattern: (["stripe", "split", "band"] as const)[i % 3] as DriverPattern }}
                         wave={i === 1}
                       />
                     </div>
-                    <div className="tnum font-bold" style={{ color: "#f2f0ea" }}>{r.code}</div>
+                    <div className="tnum font-bold" style={{ color: "#ede9df" }}>{r.code}</div>
                     <div className="flex w-24 items-start justify-center border pt-1" style={{
                       height: i === 1 ? 56 : i === 0 ? 42 : 30,
                       background: i === 1 ? "#3a3a44" : "#23232c", borderColor: "var(--border)",
                     }}>
                       <span className="serif text-2xl font-bold" style={{ color: i === 1 ? "#ffd12e" : "#c8ccd4" }}>{i === 1 ? 1 : i === 0 ? 2 : 3}</span>
                     </div>
-                    <div className="tnum text-sm" style={{ color: "#9b978c" }}>{r.points} {t.points}</div>
+                    <div className="tnum text-sm" style={{ color: "#a8a294" }}>{r.points} {t.points}</div>
                   </div>
                 ))}
               </div>
@@ -4362,10 +4362,10 @@ export function DriveMode({
           )}
           {/* grid walk */}
           {!photoMode && gridWalk && (
-            <div className="absolute inset-0 z-20 flex flex-col" style={{ background: "linear-gradient(180deg,#141c2c 0%,#23232c 58%,#2c2c35 58.2%,#1c1c22 100%)" }} role="dialog" aria-label={t.gridWalk}>
+            <div className="absolute inset-0 z-20 flex flex-col" style={{ background: "linear-gradient(180deg,#1a1917 0%,#22211d 58%,#35332c 58.2%,#171613 100%)" }} role="dialog" aria-label={t.gridWalk}>
               <div className="flex flex-wrap items-center gap-3 px-3 py-2">
-                <span className="serif text-xl font-bold" style={{ color: "#f2f0ea" }}>{t.gridWalk}</span>
-                <span className="hidden text-sm min-[560px]:inline" style={{ color: "#9b978c" }}>{t.gridWalkNote}</span>
+                <span className="serif text-xl font-bold" style={{ color: "#ede9df" }}>{t.gridWalk}</span>
+                <span className="hidden text-sm min-[560px]:inline" style={{ color: "#a8a294" }}>{t.gridWalkNote}</span>
                 <button type="button" className="driver-toggle ml-auto font-bold" style={{ minHeight: 44 }} onClick={() => setGridWalk(false)}>{t.gridWalkClose} ✕</button>
               </div>
               <div className="grid-walk-scroll flex flex-1 items-end gap-1 overflow-x-auto px-4 pb-3" style={{ scrollSnapType: "x proximity" }}>
@@ -4383,14 +4383,14 @@ export function DriveMode({
                       <span className="tnum font-bold" style={{ color: "#ffd12e" }}>P{i + 1}</span>
                       <span className="flex items-end">
                         <span style={{ width: 44, height: 56, display: "block" }}>
-                          <DriverFigure driver={code === "YOU" ? (design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" })
-                            : { helmet: color, helmetStripe: "#f2f0ea", suit: color, gloves: "#16161d", pattern: (["stripe", "split", "band", "plain"] as const)[i % 4] as DriverPattern }} />
+                          <DriverFigure driver={code === "YOU" ? (design.driver ?? { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: design.body, gloves: "#ede9df", pattern: "stripe" })
+                            : { helmet: color, helmetStripe: "#ede9df", suit: color, gloves: "#1a1917", pattern: (["stripe", "split", "band", "plain"] as const)[i % 4] as DriverPattern }} />
                         </span>
                         <svg viewBox="-4.2 -2.1 8.4 4.2" style={{ width: 132, display: "block" }} aria-hidden="true">
-                          <CarShape design={{ ...design, body: color, stripe: code === "YOU" ? design.stripe : "#f2f0ea", number: code === "YOU" ? design.number : "" }} compound={compound} />
+                          <CarShape design={{ ...design, body: color, stripe: code === "YOU" ? design.stripe : "#ede9df", number: code === "YOU" ? design.number : "" }} compound={compound} />
                         </svg>
                       </span>
-                      <span className="tnum font-bold" style={{ color: "#f2f0ea" }}>
+                      <span className="tnum font-bold" style={{ color: "#ede9df" }}>
                         {code} <span className="team-bar mx-1 inline-block" style={{ background: COMPOUND_COLOR[compound] }} />{COMPOUND_LETTER[compound]}
                       </span>
                     </button>
@@ -4405,7 +4405,7 @@ export function DriveMode({
                 const q = quali.find((r) => r.code === gridSel);
                 return (
                   <div className="mx-3 mb-3 border p-3" style={{ background: "rgba(10,10,14,0.94)", borderColor: "#ffd12e" }} role="status">
-                    <span className="tnum text-lg font-bold" style={{ color: "#f2f0ea" }}>P{pos} · {gridSel}</span>
+                    <span className="tnum text-lg font-bold" style={{ color: "#ede9df" }}>P{pos} · {gridSel}</span>
                     <span className="ml-3" style={{ color: "#c8ccd4" }}>
                       {t.teamLabel}: {gridSel === "YOU" ? design.team : `Team ${gridSel}`}
                       {" · "}{t.compound}: <span className="team-bar mx-1 inline-block" style={{ background: COMPOUND_COLOR[compound] }} />{compound}
@@ -4420,14 +4420,14 @@ export function DriveMode({
           {/* start sequence: helmet in hand -> walk -> helmet on ->
               climb in -> wheel attached -> engine start (skippable) */}
           {!photoMode && startSeq && (
-            <div className="absolute inset-0 z-30 flex flex-col" style={{ background: "linear-gradient(180deg,#101623 0%,#1d2739 55%,#26262e 55.2%,#17171d 100%)" }}
+            <div className="absolute inset-0 z-30 flex flex-col" style={{ background: "linear-gradient(180deg,#171613 0%,#22211d 55%,#35332c 55.2%,#141311 100%)" }}
               role="dialog" aria-label={t.startSeq} data-start-stage={startStage}
               onPointerDown={skipStartSeq}>
               <div className="flex items-center gap-3 px-3 py-2">
-                <span className="eyebrow" style={{ color: "#9b978c" }}>{t.startSeq}</span>
+                <span className="eyebrow" style={{ color: "#a8a294" }}>{t.startSeq}</span>
                 <span className="flex gap-1" aria-hidden="true">
                   {[0, 1, 2, 3, 4].map((i) => (
-                    <span key={i} style={{ width: 26, height: 5, background: i <= startStage ? "#e10600" : "#3a3a44", display: "inline-block" }} />
+                    <span key={i} style={{ width: 26, height: 5, background: i <= startStage ? "#d63c22" : "#3a3a44", display: "inline-block" }} />
                   ))}
                 </span>
                 <button type="button" className="driver-toggle ml-auto font-bold" style={{ minHeight: 48, padding: "10px 22px" }}
@@ -4449,7 +4449,7 @@ export function DriveMode({
                   opacity: startStage >= 3 ? 0 : 1,
                 }}>
                   <DriverFigure
-                    driver={design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" }}
+                    driver={design.driver ?? { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: design.body, gloves: "#ede9df", pattern: "stripe" }}
                     helmetOn={startStage >= 1}
                     wave={startStage === 4}
                   />
@@ -4457,22 +4457,22 @@ export function DriveMode({
                 {/* steering wheel attaches at stage 3 */}
                 {startStage >= 3 && (
                   <svg viewBox="0 0 100 100" className="absolute" style={{ width: 76, left: "66%", bottom: "37%" }} aria-hidden="true">
-                    <circle cx="50" cy="50" r="38" fill="none" stroke="#16161d" strokeWidth="11" />
-                    <rect x="14" y="45" width="72" height="10" fill="#16161d" />
+                    <circle cx="50" cy="50" r="38" fill="none" stroke="#1a1917" strokeWidth="11" />
+                    <rect x="14" y="45" width="72" height="10" fill="#1a1917" />
                     <rect x="34" y="34" width="32" height="26" fill="#0a0c12" stroke="#3a3a44" />
                     {[0, 1, 2, 3, 4].map((i) => (
-                      <circle key={i} cx={34 + i * 8} cy="28" r="3.2" fill={startStage >= 4 ? (i < 3 ? "#2fbf71" : "#e10600") : "#3a3a44"} />
+                      <circle key={i} cx={34 + i * 8} cy="28" r="3.2" fill={startStage >= 4 ? (i < 3 ? "#43a673" : "#d63c22") : "#3a3a44"} />
                     ))}
-                    <text x="50" y="53" textAnchor="middle" fontSize="17" fontWeight="900" fill="#f2f0ea">N</text>
+                    <text x="50" y="53" textAnchor="middle" fontSize="17" fontWeight="900" fill="#ede9df">N</text>
                   </svg>
                 )}
                 {startStage >= 4 && (
-                  <div className="tnum absolute font-bold" style={{ right: "8%", bottom: "52%", color: "#2fbf71", fontSize: 21 }}>
+                  <div className="tnum absolute font-bold" style={{ right: "8%", bottom: "52%", color: "#43a673", fontSize: 21 }}>
                     ENGINE START ▸▸
                   </div>
                 )}
               </div>
-              <div className="px-4 pb-4 text-center text-lg font-bold" style={{ color: "#f2f0ea" }} role="status">
+              <div className="px-4 pb-4 text-center text-lg font-bold" style={{ color: "#ede9df" }} role="status">
                 {[t.seqWalk, t.seqHelmet, t.seqClimb, t.seqWheel, t.seqEngine][startStage]}
               </div>
             </div>
@@ -4563,7 +4563,7 @@ export function DriveMode({
             aria-label={`${t.sound} ${soundOn ? t.soundOn : t.soundOff}`}
             onClick={toggleSound}
           >
-            ♪ {soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}
+            {soundOn ? (audioReady ? t.soundBtnOn : t.soundBtnTap) : t.soundBtnOff}
           </button>
         </div>
         <div className="drive-extra mt-1 flex flex-wrap items-center gap-x-5 gap-y-1">
@@ -4702,7 +4702,7 @@ export function DriveMode({
               aria-label={`${t.elevation}: ${Math.round(geom.relief)}m`}>
               <path d={`${overlayPaths.elevProfile} L100,30 L0,30 Z`} fill="rgba(255,179,92,0.18)" stroke="none" />
               <path d={overlayPaths.elevProfile} fill="none" stroke="#ffb35c" strokeWidth={0.7} vectorEffect="non-scaling-stroke" />
-              <line x1={car.arc * 100} y1={0} x2={car.arc * 100} y2={30} stroke="#e10600" strokeWidth={0.7} vectorEffect="non-scaling-stroke" />
+              <line x1={car.arc * 100} y1={0} x2={car.arc * 100} y2={30} stroke="#d63c22" strokeWidth={0.7} vectorEffect="non-scaling-stroke" />
             </svg>
             <p className="tnum text-sm text-[var(--dim)]">
               {t.elevationNote} {Math.round(geom.relief)}m · {Math.round(car.elevation)}m
@@ -4729,7 +4729,7 @@ export function DriveMode({
                 <CarShape design={design} />
               </svg>
               <div style={{ width: 92, height: 116 }} className="flex-none pb-1" aria-label={t.driverTitle}>
-                <DriverFigure driver={design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" }} />
+                <DriverFigure driver={design.driver ?? { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: design.body, gloves: "#ede9df", pattern: "stripe" }} />
               </div>
             </div>
             <div className="flex items-baseline justify-between px-3 pb-3">
@@ -4809,16 +4809,16 @@ export function DriveMode({
               <span className="eyebrow">{t.driverTitle}</span>
               <p className="mt-1 text-sm text-[var(--dim)]">{t.driverNote}</p>
               <div className="mt-2 space-y-3">
-                {swatchRow(t.helmetColour, design.driver?.helmet ?? "#ffd12e", (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), helmet: c } }))}
-                {swatchRow(t.helmetStripe, design.driver?.helmetStripe ?? "#16161d", (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), helmetStripe: c } }))}
-                {swatchRow(t.suitColour, design.driver?.suit ?? design.body, (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), suit: c } }))}
-                {swatchRow(t.gloveColour, design.driver?.gloves ?? "#f2f0ea", (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), gloves: c } }))}
+                {swatchRow(t.helmetColour, design.driver?.helmet ?? "#ffd12e", (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: design.body, gloves: "#ede9df", pattern: "stripe" as DriverPattern }), helmet: c } }))}
+                {swatchRow(t.helmetStripe, design.driver?.helmetStripe ?? "#1a1917", (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: design.body, gloves: "#ede9df", pattern: "stripe" as DriverPattern }), helmetStripe: c } }))}
+                {swatchRow(t.suitColour, design.driver?.suit ?? design.body, (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: design.body, gloves: "#ede9df", pattern: "stripe" as DriverPattern }), suit: c } }))}
+                {swatchRow(t.gloveColour, design.driver?.gloves ?? "#ede9df", (c) => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: design.body, gloves: "#ede9df", pattern: "stripe" as DriverPattern }), gloves: c } }))}
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="eyebrow w-36 flex-none">{t.driverPattern}</span>
                   {([["stripe", t.patStripe], ["split", t.patSplit], ["band", t.patBand], ["plain", t.patPlain]] as [DriverPattern, string][]).map(([pat, label]) => (
                     <button key={pat} type="button" className="driver-toggle" aria-pressed={(design.driver?.pattern ?? "stripe") === pat}
                       aria-label={`${t.driverPattern}: ${label}`}
-                      onClick={() => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#16161d", suit: design.body, gloves: "#f2f0ea", pattern: "stripe" as DriverPattern }), pattern: pat } })}>
+                      onClick={() => updateDesign({ driver: { ...(design.driver ?? { helmet: "#ffd12e", helmetStripe: "#1a1917", suit: design.body, gloves: "#ede9df", pattern: "stripe" as DriverPattern }), pattern: pat } })}>
                       {label}
                     </button>
                   ))}

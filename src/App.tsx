@@ -321,7 +321,7 @@ export function App() {
     status: { state: "idle", lastSuccessAt: null },
   };
   const tabBar = (
-    <nav className="tabbar mt-3" role="tablist" aria-label="Sections">
+    <nav className="tabbar" role="tablist" aria-label="Sections">
       {tabs.map((tb) => (
         <button
           key={tb.id}
@@ -332,7 +332,7 @@ export function App() {
           className="text-tab"
           onClick={() => setTab(tb.id)}
         >
-          {tb.label}
+          <span className="tab-index" aria-hidden="true">{String(tabs.indexOf(tb) + 1).padStart(2, "0")}</span>{tb.label}
         </button>
       ))}
     </nav>
@@ -343,13 +343,13 @@ export function App() {
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6">
         {/* Masthead */}
         <div className="checker" aria-hidden="true" />
-        <header className="pt-4">
-          <div className="flex items-start justify-between gap-4">
+        <header className="masthead">
+          <div className="masthead-top">
             <div>
               <div className="eyebrow">{t.eyebrow}</div>
-              <h1 className="serif whitespace-nowrap text-[27px] font-bold leading-none tracking-wide sm:text-3xl">{t.title}<span style={{ color: "var(--accent)" }}>.</span></h1>
+              <h1 className="serif masthead-title">{t.title}<span style={{ color: "var(--accent)" }}>.</span></h1>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="masthead-actions">
               <button
                 type="button"
                 className="text-link whitespace-nowrap"
@@ -389,7 +389,7 @@ export function App() {
             </div>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-2">
+          <div className="race-controls">
             <label className="flex flex-col">
               <span className="eyebrow">{t.season}</span>
               <select

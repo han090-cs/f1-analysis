@@ -134,10 +134,10 @@ const T = {
 } as const;
 
 const COMPOUND_COLORS: Record<string, string> = {
-  SOFT: "#e10600",
+  SOFT: "#d63c22",
   MEDIUM: "#ffd12e",
-  HARD: "#f2f0ea",
-  INTERMEDIATE: "#2fbf71",
+  HARD: "#ede9df",
+  INTERMEDIATE: "#43a673",
   WET: "#3671c6",
 };
 
@@ -377,7 +377,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
 
   const colorOf = (num: number | null) => {
     const c = num !== null ? driverByNum.get(num)?.team_colour : undefined;
-    return c ? `#${c}` : "#f2f0ea";
+    return c ? `#${c}` : "#ede9df";
   };
   const codeOf = (num: number | null) =>
     (num !== null ? driverByNum.get(num)?.name_acronym : undefined) ?? "—";
@@ -390,7 +390,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
       out.push({
         id: "b",
         code: codeOf(effectiveCompareNum),
-        color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#f2f0ea" : colorOf(effectiveCompareNum),
+        color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#ede9df" : colorOf(effectiveCompareNum),
         points: tracePoints(compareCarQ.data ?? [], pick),
       });
     }
@@ -538,7 +538,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
               <LineChart
                 series={[
                   ...mkSeries((d) => d.throttle),
-                  { id: "brake", code: "BRK", color: "#e10600", points: tracePoints(carQ.data ?? [], (d) => d.brake) },
+                  { id: "brake", code: "BRK", color: "#d63c22", points: tracePoints(carQ.data ?? [], (d) => d.brake) },
                 ]}
                 yFormat={(v) => `${Math.round(v)}%`}
                 xLabel={t.xLap}
@@ -622,7 +622,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
                   <LineChart
                     series={[
                       { id: "da", code: codeOf(activeDriver), color: colorOf(activeDriver), points: distA.map((d) => ({ x: d.pct, y: d.speed })) },
-                      { id: "db", code: codeOf(effectiveCompareNum), color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#f2f0ea" : colorOf(effectiveCompareNum), points: distB.map((d) => ({ x: d.pct, y: d.speed })) },
+                      { id: "db", code: codeOf(effectiveCompareNum), color: colorOf(effectiveCompareNum) === colorOf(activeDriver) ? "#ede9df" : colorOf(effectiveCompareNum), points: distB.map((d) => ({ x: d.pct, y: d.speed })) },
                     ]}
                     yFormat={(v) => `${Math.round(v)}`}
                     xLabel="% lap"
@@ -633,7 +633,7 @@ export function TelemetryTab({ race, lang }: { race: RaceData; lang: Lang }) {
                 <div>
                   <div className="eyebrow">{t.deltaTrace}</div>
                   <LineChart
-                    series={[{ id: "delta", code: `${codeOf(activeDriver)}−${codeOf(effectiveCompareNum)}`, color: "#e10600", points: deltaPoints }]}
+                    series={[{ id: "delta", code: `${codeOf(activeDriver)}−${codeOf(effectiveCompareNum)}`, color: "#d63c22", points: deltaPoints }]}
                     yFormat={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}s`}
                     xLabel="% lap"
                     ariaLabel={t.deltaTrace}
