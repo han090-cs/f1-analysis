@@ -37,6 +37,10 @@ export class EngineSound {
   private screechFilter: BiquadFilterNode | null = null;
   private crowdGain: GainNode | null = null;
   private crowdFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private rivals: { osc: OscillatorNode; gain: GainNode; pan: StereoPannerNode | null }[] = [];
+  private prevThrottle = 0;
   private running = false;
   private lastGear = 0;
   private level = 0; // current master target, for smooth envelopes
@@ -180,6 +184,10 @@ export class EngineSound {
     const crowd = mkNoise("lowpass", 720, 0.3);
     this.crowdFilter = crowd.f;
     this.crowdGain = crowd.g;
+    // Wind rush: broad band-passed noise, gain follows road speed.
+    const wind = mkNoise("bandpass", 640, 0.45);
+    this.windFilter = wind.f;
+    this.windGain = wind.g;
 
     return ctx;
   }
@@ -222,6 +230,9 @@ export class EngineSound {
     this.harm2Gain = this.harm3Gain = this.subGain = null;
     this.noiseGain = this.rumbleGain = null;
     this.screechGain = this.crowdGain = null;
+    this.windGain = null;
+    this.windFilter = null;
+    this.rivals = [];
     this.screechFilter = this.crowdFilter = null;
     this.noiseFilter = null;
     if (ctx) window.setTimeout(() => void ctx.close().catch(() => undefined), 380);
@@ -232,7 +243,7 @@ export class EngineSound {
    * 0..1, crowd swell 0..1 (near grandstands / start-finish), kerb rumble
    * 0..1. All zero = silent. Only audible while the engine sound is on.
    */
-  setFx(fx: { slip?: number; crowd?: number; kerb?: number }): void {
+  setFx(fx: { slip?: number; crowd?: number; kerb?: number; wind?: number }): void {
     if (!this.ctx || !this.running) return;
     const t = this.ctx.currentTime;
     const slip = Math.min(1, Math.max(0, fx.slip ?? 0));
@@ -241,11 +252,60 @@ export class EngineSound {
     const crowd = Math.min(1, Math.max(0, fx.crowd ?? 0));
     this.crowdGain?.gain.setTargetAtTime(crowd * 0.035, t, 0.35);
     this.crowdFilter?.frequency.setTargetAtTime(560 + crowd * 520, t, 0.4);
+    const wind = Math.min(1, Math.max(0, fx.wind ?? 0));
+    this.windGain?.gain.setTargetAtTime(wind * wind * 0.045, t, 0.12);
+    this.windFilter?.frequency.setTargetAtTime(480 + wind * 900, t, 0.15);
     const kerb = Math.min(1, Math.max(0, fx.kerb ?? 0));
     if (kerb > 0) {
       // Kerb buzz: amplitude-modulated rumble via quick gain steps.
       this.rumbleGain?.gain.setTargetAtTime(0.02 + kerb * 0.05, t, 0.02);
     }
+  }
+
+  /**
+   * Spatial rival engines (nearest AI cars): one detuned saw voice per
+   * rival, panned left/right by relative side, quieter with distance,
+   * pitch from the rival's own speed. Empty list = silent.
+   */
+  setRivals(list: { dist: number; pan: number; speedKmh: number }[]): void {
+    if (!this.ctx || !this.running || !this.master) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    while (this.rivals.length < 3) {
+      const osc = ctx.createOscillator();
+      osc.type = "sawtooth";
+      osc.frequency.value = 200;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const filt = ctx.createBiquadFilter();
+      filt.type = "lowpass";
+      filt.frequency.value = 1800;
+      osc.connect(filt);
+      filt.connect(gain);
+      let pan: StereoPannerNode | null = null;
+      if (typeof ctx.createStereoPanner === "function") {
+        pan = ctx.createStereoPanner();
+        gain.connect(pan);
+        pan.connect(this.master);
+      } else {
+        gain.connect(this.master);
+      }
+      osc.start();
+      this.rivals.push({ osc, gain, pan });
+    }
+    this.rivals.forEach((voice, i) => {
+      const r = list[i];
+      if (!r) {
+        voice.gain.gain.setTargetAtTime(0, t, 0.08);
+        return;
+      }
+      const { rpm } = gearAndRpm(r.speedKmh);
+      const fundamental = Math.max(48, (rpm / 60) * 3 / 2);
+      voice.osc.frequency.setTargetAtTime(fundamental * 1.01, t, 0.06);
+      const level = 0.05 / (1 + r.dist * 0.16);
+      voice.gain.gain.setTargetAtTime(level, t, 0.07);
+      voice.pan?.pan.setTargetAtTime(Math.max(-1, Math.min(1, r.pan)) * 0.85, t, 0.07);
+    });
   }
 
   /** Short synthesized thud for a collision (strength 0..1). */
@@ -326,7 +386,7 @@ export class EngineSound {
           const base = osc === this.oscB ? 11 : 0;
           osc.detune.cancelScheduledValues(t);
           osc.detune.setValueAtTime(base, t);
-          osc.detune.linearRampToValueAtTime(base + 340, t + 0.045);
+          osc.detune.linearRampToValueAtTime(base + 420, t + 0.045);
           osc.detune.setTargetAtTime(base, t + 0.055, 0.055);
         }
         this.filter?.frequency.cancelScheduledValues(t);
@@ -335,10 +395,20 @@ export class EngineSound {
       } else {
         // Upshift ignition cut: momentary level dip, pitch falls via rpm.
         this.master?.gain.cancelScheduledValues(t);
-        this.master?.gain.setTargetAtTime(this.level * 0.45, t, 0.012);
+        this.master?.gain.setTargetAtTime(this.level * 0.35, t, 0.012);
         this.master?.gain.setTargetAtTime(this.level, t + 0.05, 0.045);
       }
     }
+    // Lift-off exhaust crackle: a few short noise pops when the
+    // throttle snaps shut at high rpm.
+    if (this.prevThrottle > 0.75 && thr < 0.25 && rpmFrac > 0.45 && this.noiseGain) {
+      for (let i = 0; i < 3; i++) {
+        const at = t + 0.03 + i * 0.07 + Math.random() * 0.03;
+        this.noiseGain.gain.setValueAtTime(0.05, at);
+        this.noiseGain.gain.exponentialRampToValueAtTime(0.004, at + 0.035);
+      }
+    }
+    this.prevThrottle = thr;
     this.lastGear = gear;
   }
 }

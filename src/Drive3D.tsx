@@ -10,6 +10,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import coneUrl from "./models/cone.glb";
 import tyreUrl from "./models/tyre.glb";
 import treePineUrl from "./models/tree-pine.glb";
@@ -184,8 +185,8 @@ function buildCar(body: string, stripe: string, wing: string, ghost = false): Ca
   g.add(proc);
   const paint = (color: string, rough = 0.34) =>
     new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(color), roughness: rough, metalness: 0.08,
-      clearcoat: ghost ? 0 : 0.85, clearcoatRoughness: 0.22,
+      color: new THREE.Color(color), roughness: rough, metalness: 0.18,
+      clearcoat: ghost ? 0 : 1, clearcoatRoughness: 0.12, envMapIntensity: 1.15,
       transparent: ghost, opacity: ghost ? 0.35 : 1, depthWrite: !ghost,
     });
   const flat = (color: string, rough = 0.6) =>
@@ -722,12 +723,15 @@ export function Drive3D(props: Props) {
     const host = hostRef.current;
     if (!host) return;
     const quality0 = stateRef.current.quality ?? "auto";
-    let pixelRatioCap = quality0 === "low" ? 1 : quality0 === "medium" ? 1.5 : 2;
+    // Auto starts at 1.75x (phone perf/AA balance) and steps by 0.25;
+    // high may reach 2x, medium is capped at 1.35x.
+    let pixelRatioCap = quality0 === "low" ? 1 : quality0 === "medium" ? 1.35 : quality0 === "high" ? 2 : 1.75;
     const renderer = new THREE.WebGLRenderer({ antialias: quality0 !== "low", powerPreference: "high-performance" });
     renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
     renderer.shadowMap.enabled = quality0 !== "low";
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(renderer.domElement);
     renderer.domElement.style.display = "block";
     renderer.domElement.style.width = "100%";
@@ -735,18 +739,24 @@ export function Drive3D(props: Props) {
     renderer.domElement.style.touchAction = "none";
 
     const scene = new THREE.Scene();
+    // Image-based lighting so clearcoat paint + carbon actually reflect
+    // something (intensity per time-of-day in applySky).
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.5;
     const camera = new THREE.PerspectiveCamera(62, 1.6, 0.5, 4200);
     const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x2a2f26, 1.15);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
     sun.castShadow = quality0 !== "low";
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(quality0 === "medium" ? 1024 : 2048, quality0 === "medium" ? 1024 : 2048);
+    sun.shadow.radius = 3;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;
-    sun.shadow.camera.left = -75;
-    sun.shadow.camera.right = 75;
-    sun.shadow.camera.top = 75;
-    sun.shadow.camera.bottom = -75;
+    sun.shadow.camera.left = -90;
+    sun.shadow.camera.right = 90;
+    sun.shadow.camera.top = 90;
+    sun.shadow.camera.bottom = -90;
     sun.shadow.camera.far = 420;
     scene.add(sun);
     scene.add(sun.target);
@@ -944,7 +954,7 @@ export function Drive3D(props: Props) {
       }
     });
     const cloudMat = new THREE.SpriteMaterial({ map: cloudTex, transparent: true, opacity: 0.75, depthWrite: false, fog: false });
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 34; i++) {
       const cloud = new THREE.Sprite(cloudMat);
       const ang = rand() * Math.PI * 2;
       const dist = span * (0.7 + rand() * 0.9);
@@ -1406,7 +1416,7 @@ export function Drive3D(props: Props) {
     }
     crew.visible = false;
     scene.add(crew);
-    const mirrorCam = new THREE.PerspectiveCamera(48, 3.2, 0.5, 900);
+    const mirrorCam = new THREE.PerspectiveCamera(54, 3.4, 0.5, 900);
     const ghost = buildCar("#f2f0ea", "#9b978c", "#55555f", true);
     ghost.group.visible = false;
     scene.add(ghost.group);
@@ -1650,7 +1660,7 @@ export function Drive3D(props: Props) {
       const [top, horizon] = domeCols[tod];
       skyUniforms.top.value.set(rain && tod === "day" ? "#54626e" : top);
       skyUniforms.horizon.value.set(rain && tod === "day" ? "#93a1ab" : horizon);
-      cloudMat.opacity = tod === "night" ? 0.14 : rain ? 0.92 : 0.72;
+      cloudMat.opacity = tod === "night" ? 0.12 : rain ? 0.88 : 0.55;
       cloudMat.color.set(tod === "sunset" ? "#f0b28a" : rain ? "#8b98a3" : "#ffffff");
       // Wet road: darker + reflective sheen in rain.
       asphaltMat.roughness = rain ? 0.34 : 0.96;
@@ -1661,6 +1671,7 @@ export function Drive3D(props: Props) {
       sun.intensity = sky.sun * (rain ? 0.45 : 1);
       sun.color.set(sky.sunColor);
       renderer.toneMappingExposure = sky.exposure;
+      scene.environmentIntensity = tod === "day" ? (rain ? 0.35 : 0.55) : tod === "sunset" ? 0.4 : 0.22;
       floodHeadMat.emissiveIntensity = tod === "night" ? 2.4 : tod === "sunset" ? 1.1 : 0;
       for (const lm of lampMats) lm.emissiveIntensity = tod === "night" ? 1.6 : tod === "sunset" ? 0.8 : 0.05;
       windowMat.emissiveIntensity = tod === "day" ? 0.15 : 0.9;
@@ -1714,10 +1725,10 @@ export function Drive3D(props: Props) {
         fpsAccum += dt;
         fpsFrames += 1;
         fpsTimer += dt;
-        if (fpsTimer > 2.5 && fpsFrames > 20) {
+        if (fpsTimer > 2 && fpsFrames > 20) {
           const fps = fpsFrames / fpsAccum;
-          if (fps < 34 && pixelRatioCap > 1) {
-            pixelRatioCap = Math.max(1, pixelRatioCap - 0.5);
+          if (fps < 38 && pixelRatioCap > 1) {
+            pixelRatioCap = Math.max(1, pixelRatioCap - 0.25);
             renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
             resize();
             if (pixelRatioCap <= 1.25) {
@@ -1725,7 +1736,7 @@ export function Drive3D(props: Props) {
               sun.castShadow = false;
             }
           } else if (fps > 57 && pixelRatioCap < 2) {
-            pixelRatioCap = Math.min(2, pixelRatioCap + 0.5);
+            pixelRatioCap = Math.min(2, pixelRatioCap + 0.25);
             renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
             resize();
           }
@@ -1812,31 +1823,58 @@ export function Drive3D(props: Props) {
         // Close chase camera: the car stays large in frame; the camera
         // eases back/up and aims a little further ahead with speed.
         // Height/distance multipliers + FOV effect come from settings.
-        const back = (8.9 + speed * 0.034) * (st.cameraDistance ?? 1);
-        const up = (2.85 + speed * 0.009) * (st.cameraHeight ?? 1);
-        const desired = new THREE.Vector3(car.x - fx * back, carY + up, car.y - fy * back);
-        const lookAhead = 7.5 + speed * 0.14;
-        const desiredLook = new THREE.Vector3(car.x + fx * lookAhead, carY + 0.72, car.y + fy * lookAhead);
+        // Camera looks into the corner: it offsets opposite the steer
+        // and aims toward the apex side, so the road ahead opens up.
+        const steerNow = car.steer ?? 0;
+        const back = (8.6 + speed * 0.02) * (st.cameraDistance ?? 1);
+        const up = (2.55 + speed * 0.006) * (st.cameraHeight ?? 1);
+        const latOff = -steerNow * Math.min(1.6, speed * 0.02);
+        // Velocity feed-forward cancels chase lag (at 58 m/s a plain
+        // lerp trails ~13 m extra and the car shrinks in frame).
+        const desired = new THREE.Vector3(
+          car.x + car.vx * 0.07 - fx * back - fy * latOff, carY + up,
+          car.y + car.vy * 0.07 - fy * back + fx * latOff);
+        const lookAhead = 7 + speed * 0.13;
+        const lookLat = steerNow * Math.min(4.5, speed * 0.055);
+        const desiredLook = new THREE.Vector3(
+          car.x + fx * lookAhead - fy * lookLat, carY + 0.72, car.y + fy * lookAhead + fx * lookLat);
         if (camPos.distanceTo(desired) > 25) {
           // First frame / reset / teleport: snap instead of a long swoop
           // during which the car is out of frame.
           camPos.copy(desired);
           lookTarget.copy(desiredLook);
         }
-        camPos.lerp(desired, 1 - Math.exp(-dt * 5.2));
+        camPos.lerp(desired, 1 - Math.exp(-dt * (4.6 + speed * 0.05)));
         camera.position.copy(camPos);
-        lookTarget.lerp(desiredLook, 1 - Math.exp(-dt * 6));
+        // Subtle speed/off-track shake (chase only; cockpit shakes more).
+        const shake = (car.offTrack ? 0.05 : 0.012) * Math.min(1, speed / 55);
+        if (shake > 0.004 && !st.photoMode) {
+          camera.position.y += Math.sin(now / 31) * shake;
+          camera.position.x += Math.sin(now / 47) * shake * 0.6;
+        }
+        lookTarget.lerp(desiredLook, 1 - Math.exp(-dt * 7));
         camera.lookAt(lookTarget);
-        const targetFov = st.fovEffect === false ? 62 : 60 + Math.min(11, speed * 0.12);
+        const targetFov = st.fovEffect === false ? 62 : 59 + Math.min(11, speed * 0.12);
         if (Math.abs(camera.fov - targetFov) > 0.05) {
-          camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 3);
+          camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 2.2));
           camera.updateProjectionMatrix();
         }
         if (st.cameraMode === "cockpit" && !st.photoMode) {
           // Driver eye point: just above/behind the halo, looking ahead.
-          camera.position.set(car.x + fx * 0.32, carY + 1.24, car.y + fy * 0.32);
-          camera.lookAt(car.x + fx * 42, carY + 0.78, car.y + fy * 42);
-          if (Math.abs(camera.fov - 66) > 0.05) { camera.fov = 66; camera.updateProjectionMatrix(); }
+          const cShake = (car.offTrack ? 0.035 : 0.01) * Math.min(1, speed / 50);
+          camera.position.set(
+            car.x + fx * 0.55 - fy * (car.steer ?? 0) * 0.14,
+            carY + 1.32 + Math.sin(now / 29) * cShake,
+            car.y + fy * 0.55 + fx * (car.steer ?? 0) * 0.14);
+          camera.lookAt(
+            car.x + fx * 42 - fy * (car.steer ?? 0) * 5,
+            carY + 0.78,
+            car.y + fy * 42 + fx * (car.steer ?? 0) * 5);
+          const cockpitFov = st.fovEffect === false ? 66 : 66 + Math.min(6, speed * 0.07);
+          if (Math.abs(camera.fov - cockpitFov) > 0.05) {
+            camera.fov += (cockpitFov - camera.fov) * (1 - Math.exp(-dt * 2.2));
+            camera.updateProjectionMatrix();
+          }
         }
         if (st.photoMode && st.photoRef) {
           // Photo mode orbit camera (drag in DriveMode updates orbit).
@@ -1978,8 +2016,8 @@ export function Drive3D(props: Props) {
         mirrorCam.lookAt(carNow.x - fx2 * 60, mirrorY + 0.9, carNow.y - fy2 * 60);
         const w = host.clientWidth;
         const h = host.clientHeight;
-        const mw = Math.min(170, Math.floor(w * 0.2));
-        const mh = Math.floor(mw / 3.2);
+        const mw = Math.min(190, Math.floor(w * 0.22));
+        const mh = Math.floor(mw / 3.4);
         const mx = Math.floor((w - mw) / 2);
         const my = h - mh - 8;
         const playerWasVisible = player.group.visible;

@@ -32,12 +32,15 @@ const DEFAULTS: F1Settings = {
   coachVoice: false,
   racingLine: true,
   racingLineLevel: "full",
-  steerSensitivity: 1,
-  throttleCurve: 1,
-  brakeCurve: 1,
+  // 2026-12-25 driving-feel polish defaults (Ko Han: all areas needed
+  // a bit more): slightly keener steering, sharper initial pedal bite,
+  // a touch closer/lower chase camera.
+  steerSensitivity: 1.05,
+  throttleCurve: 0.92,
+  brakeCurve: 0.9,
   fovEffect: true,
-  cameraHeight: 1,
-  cameraDistance: 1,
+  cameraHeight: 0.96,
+  cameraDistance: 0.94,
 };
 
 const clampNum = (v: unknown, lo: number, hi: number, fallback: number): number =>
@@ -61,7 +64,16 @@ function sanitize(s: F1Settings): F1Settings {
 export function loadSettings(): F1Settings {
   try {
     const raw = window.localStorage.getItem(KEY);
-    if (raw) return sanitize({ ...DEFAULTS, ...(JSON.parse(raw) as Partial<F1Settings>) });
+    if (raw) {
+      const stored = JSON.parse(raw) as Partial<F1Settings>;
+      // Untouched pre-polish defaults (all 1.00) adopt the new feel
+      // defaults; any slider the user actually moved is kept as-is.
+      const untouched = stored.steerSensitivity === 1 && stored.throttleCurve === 1
+        && stored.brakeCurve === 1 && stored.cameraHeight === 1 && stored.cameraDistance === 1;
+      return sanitize(untouched
+        ? { ...DEFAULTS, ...stored, steerSensitivity: DEFAULTS.steerSensitivity, throttleCurve: DEFAULTS.throttleCurve, brakeCurve: DEFAULTS.brakeCurve, cameraHeight: DEFAULTS.cameraHeight, cameraDistance: DEFAULTS.cameraDistance }
+        : { ...DEFAULTS, ...stored });
+    }
     // Migrate older single-purpose keys.
     const mirror = window.localStorage.getItem("f1-mirror");
     const coach = window.localStorage.getItem("f1-coach");

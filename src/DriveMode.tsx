@@ -600,6 +600,7 @@ interface CarState {
   sectors: (number | null)[]; lapCount: number;
   tyreWear: number; fuel: number; drsOpen: boolean; compound: Compound;
   damage: number; slip: number; brakePressure: number; gripState: "grip" | "under" | "over";
+  lockup: boolean; wheelspin: number; // 0..1 traction loss (feel polish)
   tyreTemp: number; // °C, arcade model (grip window ~95–112)
   elevation: number; // estimated metres at the car
   grade: number; // estimated rise/run at the car
@@ -1057,7 +1058,7 @@ export function DriveMode({
       lapStart: null, sectorStart: null, sector: 0,
       lastLap: null, bestLap: null, sectors: [null, null, null], lapCount: 0,
       tyreWear: 0, fuel: 100, drsOpen: false, compound: rainOn ? "wet" : "medium",
-      damage: 0, slip: 0, brakePressure: 0, gripState: "grip" as const,
+      damage: 0, slip: 0, brakePressure: 0, lockup: false, wheelspin: 0, gripState: "grip" as const,
       tyreTemp: 72, elevation: 0, grade: 0,
     };
   };
@@ -1199,10 +1200,19 @@ export function DriveMode({
         const su = setupRef.current;
         const tiltSteer = tiltRef.current.on ? tiltRef.current.steer : 0;
         const feelNow = feelRef.current;
-        const steerTarget = Math.max(-1, Math.min(1,
-          ((inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0) + inp.analogSteer + tiltSteer)
-          * feelNow.steerSensitivity));
-        car.steer += (steerTarget - car.steer) * Math.min(1, dt * (6 + feelNow.steerSensitivity * 4));
+        // Steering feel: centre-precision curve (small inputs stay
+        // gentle, full lock still full), speed-sensitive lock so 300
+        // km/h inputs are ~25% calmer than at 90 km/h, and asymmetric
+        // smoothing — quick to apply, quicker to centre (catch slides).
+        const steerRaw = Math.max(-1, Math.min(1,
+          (inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0) + inp.analogSteer + tiltSteer));
+        const speedKmhNow = Math.abs(fwdSpeed) * 3.6;
+        const speedLock = 1 / (1 + Math.max(0, speedKmhNow - 90) * 0.0016);
+        const steerTarget = Math.sign(steerRaw) * Math.pow(Math.abs(steerRaw), 1.28)
+          * feelNow.steerSensitivity * speedLock;
+        const centring = Math.abs(steerTarget) < Math.abs(car.steer) || Math.sign(steerTarget) !== Math.sign(car.steer);
+        const steerRate = centring ? 13 : 7.5 + feelNow.steerSensitivity * 3.5;
+        car.steer += (steerTarget - car.steer) * (1 - Math.exp(-dt * steerRate));
         const wingGrip = 0.9 + su.wing * 0.028; // setup: wing angle
         const pressureGrip = 1.06 - Math.abs(su.pressure - 22) * 0.018; // setup: tyre pressure
         const damageGrip = 1 - car.damage * 0.004;
@@ -1214,9 +1224,11 @@ export function DriveMode({
         const understeerAmt = Math.max(0, steerDemand - frontLimit);
         const oversteerAmt = Math.max(0, Math.abs(car.slip) - 0.16) * (throttleIn ? 1.25 : 0.8);
         car.gripState = oversteerAmt > 0.05 ? "over" : understeerAmt > 0.04 ? "under" : "grip";
-        const maxYaw = (1.9 / (1 + Math.abs(fwdSpeed) * 0.045)) * Math.min(1.12, wingGrip) * damageGrip;
+        const maxYaw = (1.98 / (1 + Math.abs(fwdSpeed) * 0.042)) * Math.min(1.12, wingGrip) * damageGrip;
         if (Math.abs(fwdSpeed) > 0.5) {
-          const yawAnswer = Math.max(0.32, 1 - understeerAmt * 2.6);
+          // Front lock-up (computed below from last frame's pressure)
+          // kills steering answer until the pedal eases.
+          const yawAnswer = Math.max(0.32, 1 - understeerAmt * 2.6) * (car.lockup ? 0.42 : 1);
           car.heading += car.steer * maxYaw * yawAnswer * dt * Math.sign(fwdSpeed) * Math.min(1, Math.abs(fwdSpeed) / 8);
           // Oversteer: rear steps out — extra yaw in steer direction that
           // counter-steering (steer against slip) can catch.
@@ -1230,7 +1242,7 @@ export function DriveMode({
         let fwd = car.vx * nfx + car.vy * nfy;
         let lat = -car.vx * nfy + car.vy * nfx;
         const compoundGrip = car.compound === "soft" ? 1.08 : car.compound === "hard" ? 0.94 : car.compound === "wet" ? (rain ? 1.15 : 0.8) : 1;
-        const grip = (car.offTrack ? 3.2 : 7.5) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * tempGrip * (1 - car.tyreWear * 0.003) * wingGrip * pressureGrip * damageGrip;
+        const grip = (car.offTrack ? 3.0 : 8.2) * (rain ? (car.compound === "wet" ? 0.72 : 0.45) : 1) * compoundGrip * tempGrip * (1 - car.tyreWear * 0.003) * wingGrip * pressureGrip * damageGrip;
         lat *= Math.exp(-grip * dt);
         // Longitudinal forces
         const inDrs = geom.drsZone[car.nearest] ?? false;
@@ -1252,14 +1264,26 @@ export function DriveMode({
           ? 9 / feelNow.throttleCurve
           : 14;
         pedalRef.current.throttle += (throttleTarget - pedalRef.current.throttle) * Math.min(1, dt * pedalRate);
+        // Traction: full throttle at low speed / while sliding spins
+        // the rears — acceleration is cut, tyres heat and screech.
+        car.wheelspin = Math.min(1, pedalRef.current.throttle
+          * Math.max(0, (20 - Math.abs(fwd)) / 20) * (rain ? 1.35 : 1)
+          + Math.max(0, Math.abs(car.slip) - 0.18) * pedalRef.current.throttle * 1.6);
         if (pedalRef.current.throttle > 0.01) {
-          fwd += 16 * fuelFactor * pedalRef.current.throttle * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
+          fwd += 16.5 * fuelFactor * pedalRef.current.throttle
+            * (1 - 0.38 * car.wheelspin)
+            * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.7) * dt;
         }
         // Brake pressure ramps (analog pedals set it directly); balance
         // shifts stopping power vs front lock-up (lock = steer dies).
         const brakeRaw = Math.max(inp.analogBrake, inp.brake ? 1 : 0.75);
         const brakeTarget = brakeIn ? Math.pow(brakeRaw, feelNow.brakeCurve) : 0;
-        car.brakePressure += (brakeTarget - car.brakePressure) * Math.min(1, dt * (brakeTarget > car.brakePressure ? 7 / feelNow.brakeCurve : 11));
+        // Brake bite: fast initial ramp to ~55% pressure (the pedal
+        // "bites"), then a slower squeeze to full; fast release.
+        const brakeRate = brakeTarget > car.brakePressure
+          ? (car.brakePressure < 0.55 ? 11 : 6.5) / feelNow.brakeCurve
+          : 13;
+        car.brakePressure += (brakeTarget - car.brakePressure) * (1 - Math.exp(-dt * brakeRate));
         // Estimated elevation: gravity along the grade (uphill slows,
         // downhill helps). Clamped so the arcade car stays drivable.
         car.elevation = geom.elevation[car.nearest] ?? 0;
@@ -1267,9 +1291,17 @@ export function DriveMode({
         if (Math.abs(fwd) > 0.5 || throttleIn) fwd -= 9.81 * car.grade * 0.82 * dt;
         if (brakeIn || car.brakePressure > 0.03) {
           const balanceFactor = 0.82 + (su.brakeBalance - 50) * 0.016;
-          const lockup = car.brakePressure > 0.93 && su.brakeBalance >= 60 && Math.abs(fwd) > 24;
+          // Dynamic lock-up threshold: front-biased balance, rain,
+          // worn/cold tyres and off-track all lock earlier.
+          const lockThreshold = 0.985
+            - Math.max(0, su.brakeBalance - 56) * 0.008
+            - (rain ? 0.07 : 0) - car.tyreWear * 0.0006
+            - (car.tyreTemp < 82 ? 0.04 : 0) - (car.offTrack ? 0.05 : 0);
+          const lockup = car.brakePressure > lockThreshold && Math.abs(fwd) > 18;
+          if (lockup && !car.lockup) buzzRef.current([26, 30, 26]);
+          car.lockup = lockup;
           if (lockup) car.gripState = "under";
-          if (fwd > 0.5) fwd -= (6 + 15 * car.brakePressure) * balanceFactor * (lockup ? 0.72 : 1) * dt;
+          if (fwd > 0.5) fwd -= (6.5 + 15.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * dt;
           else if (brakeIn) fwd = Math.max(-9, fwd - 6 * dt); // reverse
         }
         // Drag + rolling resistance (+ off-track drag)
@@ -1418,9 +1450,14 @@ export function DriveMode({
         car.offTrack = Math.sqrt(bestD) > ROAD_HALF + 1.2;
         // Kerb haptics: buzz while riding the kerb edge at speed.
         const centreDist = Math.sqrt(bestD);
-        if (centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && Math.abs(fwd) > 16 && nowRef.current - wk.kerbBuzzAt > 0.22) {
+        if (centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && Math.abs(fwd) > 16 && nowRef.current - wk.kerbBuzzAt > 0.16) {
           wk.kerbBuzzAt = nowRef.current;
-          buzzRef.current(14);
+          buzzRef.current(Math.round(10 + Math.min(14, Math.abs(fwd) * 0.22)));
+        }
+        // Off-track rumble cue (gravel/grass), distinct from kerb buzz.
+        if (car.offTrack && Math.abs(fwd) > 12 && nowRef.current - wk.kerbBuzzAt > 0.3) {
+          wk.kerbBuzzAt = nowRef.current;
+          buzzRef.current(18);
         }
         // Collisions with AI / P2P remote: wing damage + speed loss.
         wk.collisionCooldown = Math.max(0, wk.collisionCooldown - dt);
@@ -1626,14 +1663,33 @@ export function DriveMode({
           engineRef.current.setDrive({
             rpm: throttleIn && kmh < 5 ? 9500 : rpm,
             gear,
-            throttle: throttleIn ? 1 : brakeIn ? 0.05 : 0.25,
+            throttle: Math.max(pedalRef.current.throttle, brakeIn ? 0.05 : 0.18),
             replaySpeed: 1,
           });
           engineRef.current.setFx({
-            slip: Math.min(1, Math.abs(car.slip) * 3.2) * (kmh > 40 ? 1 : 0.3),
+            slip: Math.max(
+              Math.min(1, Math.abs(car.slip) * 3.2) * (kmh > 40 ? 1 : 0.3),
+              car.lockup ? 0.85 : 0,
+              car.wheelspin * 0.55,
+            ),
             crowd: Math.max(0, 1 - Math.min(car.arc, 1 - car.arc) / 0.045) * (inWeekend ? 0.9 : 0.45),
-            kerb: centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && kmh > 60 ? 0.8 : 0,
+            kerb: centreDist > ROAD_HALF - 0.6 && centreDist < ROAD_HALF + 2.4 && kmh > 60 ? 0.8 : car.offTrack && kmh > 45 ? 0.45 : 0,
+            wind: Math.min(1, kmh / 320),
           });
+          // Spatial rival engines: nearest 3 AI cars, panned by side.
+          if (optsRef.current.opponents || inWeekend) {
+            const rivals = aiRef.current.map((ai) => {
+              const p = pointAtArc(geom, ai.arc);
+              const rx = p.x - Math.sin(p.heading) * ai.lane - car.x;
+              const ry = p.y + Math.cos(p.heading) * ai.lane - car.y;
+              const dist = Math.hypot(rx, ry);
+              const side = (rx * -Math.sin(car.heading) + ry * Math.cos(car.heading)) / Math.max(1, dist);
+              return { dist, pan: Math.max(-1, Math.min(1, side)), speedKmh: ai.speed * 3.6 };
+            }).filter((r) => r.dist < 90).sort((a, b) => a.dist - b.dist).slice(0, 3);
+            engineRef.current.setRivals(rivals);
+          } else {
+            engineRef.current.setRivals([]);
+          }
         }
       }
       setFrame((f) => f + 1);
