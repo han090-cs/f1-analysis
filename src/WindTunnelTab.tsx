@@ -1,7 +1,7 @@
 // Indoor Lab suite — separate indoor test facilities (NOT the circuit):
 // Wind Tunnel / Dyno / Suspension Rig / Brake Dyno / Tyre Rig /
 // Garage / Weather Radar / Simulator Room, all rendered as one polished
-// generic brick-built lab (matte bricks, plates, tiles, studs — no brand
+// realistic lab, brick-built car/driver only (no brand
 // marks). Every number is a simplified teaching estimate, not real team
 // data, not CFD. No external assets: canvas + SVG only.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -62,12 +62,11 @@ function EraButtons({ eraId, setEraId }: { eraId: string; setEraId: (id: string)
 }
 
 
-/* ===================== Brick-built lab rendering =====================
-   One shared, generic brick system for every lab room: a fixed module
-   grid, matte plastic shading (soft top light, dark seam, no gloss),
-   studs on exposed top faces, smooth printed tiles for labels, and a
-   stepped-plate car with a block-built driver. No brand marks — just
-   bricks, plates and tiles at one consistent scale. */
+/* ===================== Realistic lab, brick car =====================
+   Style split (Ko Han 2026-12-25): the CAR and DRIVER are generic
+   brick-built; the lab itself is realistic — concrete-panel walls,
+   polished concrete floor, steel/glass equipment. Studs/seams only
+   appear on the car/driver (inBrickCar gate below). No brand marks. */
 
 type Ctx2D = CanvasRenderingContext2D;
 
@@ -138,6 +137,7 @@ function stud(ctx: Ctx2D, cx: number, topY: number, r: number, color: string) {
   ctx.stroke();
 }
 
+let inBrickCar = false;
 interface BrickOpts {
   /** Studs along the exposed top face (side view). 0 = smooth tile. */
   studs?: number;
@@ -182,7 +182,7 @@ function brick(ctx: Ctx2D, x: number, y: number, w: number, h: number, color: st
   ctx.moveTo(x + r, y + h - 1.4);
   ctx.lineTo(x + w - r, y + h - 1.4);
   ctx.stroke();
-  const seams = opts.seams ?? 0;
+  const seams = inBrickCar ? (opts.seams ?? 0) : Math.min(opts.seams ?? 0, 1);
   if (seams > 0) {
     ctx.strokeStyle = BR.seam;
     ctx.lineWidth = 1.6;
@@ -194,7 +194,7 @@ function brick(ctx: Ctx2D, x: number, y: number, w: number, h: number, color: st
       ctx.stroke();
     }
   }
-  const n = opts.studs ?? 0;
+  const n = inBrickCar ? (opts.studs ?? 0) : 0;
   if (n > 0) {
     const sr = Math.min(9, (w / n) * 0.3, h * 0.42 + 3);
     for (let i = 0; i < n; i++) {
@@ -215,44 +215,43 @@ function labelTile(ctx: Ctx2D, x: number, y: number, w: number, h: number, text:
   ctx.textBaseline = "alphabetic";
 }
 
-/** Front-facing brick wall: staggered courses, subtle shade variation. */
+/** Realistic lab wall: large concrete/steel panels, panel joints,
+ *  vents, cable trunking and subtle grime — no brick courses. */
 function brickWall(ctx: Ctx2D, x: number, y: number, w: number, h: number, base: string = BR.wall, courseH = 30, brickW = 92) {
-  ctx.fillStyle = shade(base, -30);
-  ctx.fillRect(x, y, w, h);
-  let row = 0;
-  for (let cy = y; cy < y + h; cy += courseH, row++) {
-    const off = row % 2 ? -brickW / 2 : 0;
-    for (let cx = x + off; cx < x + w; cx += brickW) {
-      const bx = Math.max(cx, x);
-      const bw = Math.min(cx + brickW, x + w) - bx;
-      if (bw < 8) continue;
-      const vary = ((row * 7 + Math.round(cx / brickW) * 13) % 5 - 2) * 4;
-      brick(ctx, bx + 1.5, cy + 1.5, bw - 3, Math.min(courseH, y + h - cy) - 3, base, { shadow: false, radius: 2 });
-      if (vary !== 0) {
-        ctx.fillStyle = vary > 0 ? `rgba(255,255,255,${vary / 220})` : `rgba(0,0,0,${-vary / 160})`;
-        rrPath(ctx, bx + 1.5, cy + 1.5, bw - 3, Math.min(courseH, y + h - cy) - 3, 2);
-        ctx.fill();
-      }
-    }
+  void courseH; void brickW;
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, shade(base, 22)); g.addColorStop(0.55, base); g.addColorStop(1, shade(base, -26));
+  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+  const pw = 190, ph = 150;
+  ctx.strokeStyle = "rgba(8,10,14,0.55)"; ctx.lineWidth = 2;
+  for (let px = x; px <= x + w; px += pw) { ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y + h); ctx.stroke(); }
+  for (let py = y; py <= y + h; py += ph) { ctx.beginPath(); ctx.moveTo(x, py); ctx.lineTo(x + w, py); ctx.stroke(); }
+  ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.lineWidth = 1;
+  for (let px = x + 2; px <= x + w; px += pw) { ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px, y + h); ctx.stroke(); }
+  // Acoustic perforation dots in upper panels + vents + trunking.
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  for (let px = x + 14; px < x + w - 10; px += 17) for (let py = y + 34; py < y + 96; py += 15) { ctx.beginPath(); ctx.arc(px, py, 2.1, 0, 7); ctx.fill(); }
+  for (let vx = x + 60; vx < x + w - 90; vx += 380) {
+    ctx.fillStyle = "rgba(10,12,16,0.65)"; ctx.fillRect(vx, y + h * 0.16, 86, 40);
+    ctx.fillStyle = "rgba(200,212,224,0.5)";
+    for (let i = 0; i < 5; i++) ctx.fillRect(vx + 5, y + h * 0.16 + 5 + i * 7, 76, 3);
   }
+  ctx.fillStyle = "rgba(16,19,25,0.8)"; ctx.fillRect(x, y + h - 26, w, 12);
+  ctx.fillStyle = "rgba(255,255,255,0.14)"; ctx.fillRect(x, y + h - 26, w, 2);
+  for (let i = 0; i < 40; i++) { const gx = x + ((i * 173) % Math.max(1, Math.floor(w))); const gg = ctx.createLinearGradient(0, y, 0, y + h); gg.addColorStop(0, "rgba(0,0,0,0.10)"); gg.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = gg; ctx.fillRect(gx, y, 5 + (i % 4) * 3, h * 0.6); }
 }
 
-/** Studded baseplate floor strip with a front edge, seen slightly from above. */
+/** Polished concrete lab floor: expansion joints, sheen, safety line. */
 function baseplate(ctx: Ctx2D, x: number, y: number, w: number, h: number, color: string = BR.plate) {
-  ctx.fillStyle = shade(color, -22);
-  ctx.fillRect(x, y + h * 0.55, w, h * 0.45);
-  ctx.fillStyle = shade(color, 8);
-  ctx.fillRect(x, y, w, h * 0.58);
-  ctx.strokeStyle = BR.seam;
-  ctx.lineWidth = 1.4;
-  ctx.strokeRect(x, y, w, h);
-  const step = 46;
-  for (let rowI = 0; rowI < 2; rowI++) {
-    const sy = y + h * (0.2 + rowI * 0.26);
-    for (let sx = x + step / 2 + (rowI ? step / 2 : 0); sx < x + w - 8; sx += step) {
-      stud(ctx, sx, sy - 5, 8.5, color);
-    }
-  }
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, shade(color, 26)); g.addColorStop(0.35, shade(color, 6)); g.addColorStop(1, shade(color, -30));
+  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.lineWidth = 2;
+  for (let px = x; px <= x + w; px += 170) { ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px - 26, y + h); ctx.stroke(); }
+  ctx.beginPath(); ctx.moveTo(x, y + h * 0.55); ctx.lineTo(x + w, y + h * 0.55); ctx.stroke();
+  ctx.fillStyle = "rgba(240,180,0,0.75)"; ctx.fillRect(x, y + 3, w, 4);
+  ctx.fillStyle = "rgba(255,255,255,0.07)"; ctx.fillRect(x, y + h * 0.18, w, h * 0.16);
+  for (let i = 0; i < 260; i++) { ctx.fillStyle = i % 2 ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.16)"; ctx.fillRect(x + ((i * 211) % Math.max(1, Math.floor(w))), y + ((i * 37) % Math.max(1, Math.floor(h))), 3, 2); }
 }
 
 /** Ceiling beam of plates with warm translucent light tiles. */
@@ -277,9 +276,9 @@ function ceilingLights(ctx: Ctx2D, W: number, y: number, count: number, warm = t
   }
 }
 
-/** Shared room shell: brick wall, ceiling lights, baseplate floor.
+/** Shared room shell: realistic panel wall, ceiling lights, concrete floor.
  *  Static, so it is rendered once to an offscreen plate and blitted —
- *  redrawing ~200 wall bricks per frame would saturate a phone. */
+ *  redrawing the wall per frame would saturate a phone. */
 const roomCache = new Map<string, HTMLCanvasElement>();
 function brickRoom(ctx: Ctx2D, W: number, H: number, opts: { wall?: string; floorY?: number; lights?: number } = {}) {
   const floorY = opts.floorY ?? H * 0.86;
@@ -309,7 +308,7 @@ function brickRoom(ctx: Ctx2D, W: number, H: number, opts: { wall?: string; floo
   return floorY;
 }
 
-/** Transparent brick-framed glass panel (control room / test section). */
+/** Transparent steel-framed glass panel (control room / test section). */
 function glassPanel(ctx: Ctx2D, x: number, y: number, w: number, h: number, frame: string = BR.lightGrey) {
   ctx.fillStyle = BR.glass;
   ctx.fillRect(x, y, w, h);
@@ -481,6 +480,7 @@ interface BrickCarOpts {
  * modern = stepped nose, halo, airbox fin, front + rear wing plates.
  */
 function drawBrickCar(ctx: Ctx2D, o: BrickCarOpts) {
+  inBrickCar = true;
   const L = o.carW;
   const e = o.era;
   const body = o.body;
@@ -641,16 +641,16 @@ function drawBrickCar(ctx: Ctx2D, o: BrickCarOpts) {
   brickWheel(ctx, fx, -wr, wr, o.spin ?? 0, body);
   brickWheel(ctx, rx, -wr * 1.03, wr * 1.03, o.spin ?? 0, body);
   ctx.restore();
+  inBrickCar = false;
   return { fx: o.cx + (o.flip ?? 1) * fx * (o.squash ?? 1), rx: o.cx + (o.flip ?? 1) * rx * (o.squash ?? 1), wr };
 }
 
-/** CSS stud pattern for panel backgrounds around SVG rooms. */
+/** Steel panel background around SVG rooms. */
 const brickPanelStyle: CSSProperties = {
   borderColor: "var(--border)",
   backgroundColor: "#20262f",
   backgroundImage:
-    "radial-gradient(circle at 50% 42%, rgba(255,255,255,0.13) 0 5px, rgba(0,0,0,0.35) 6px 8px, transparent 9px)",
-  backgroundSize: "34px 34px",
+    "linear-gradient(180deg, rgba(255,255,255,0.06), rgba(0,0,0,0.22))",
   borderRadius: 8,
   boxShadow: "inset 0 1px 0 rgba(255,255,255,0.14), 0 10px 24px rgba(0,0,0,0.35)",
 };

@@ -2515,116 +2515,84 @@ export function Drive3D(props: Props) {
 
     // Procedural textures: grass, asphalt, kerb stripes, runoff gravel
     const grassTex = canvasTexture((ctx, s) => {
-      // Brick baseplate: flat matte plate, stud grid, plate seams.
-      ctx.fillStyle = theme.grassBase;
-      ctx.fillRect(0, 0, s, s);
-      // Two-tone plate checker at large scale (subtle).
-      ctx.fillStyle = "rgba(255,255,240,0.05)";
-      ctx.fillRect(0, 0, s / 2, s / 2); ctx.fillRect(s / 2, s / 2, s / 2, s / 2);
-      ctx.fillStyle = "rgba(0,0,0,0.05)";
-      ctx.fillRect(s / 2, 0, s / 2, s / 2); ctx.fillRect(0, s / 2, s / 2, s / 2);
-      const cell = s / 8;
-      for (let gy = 0; gy < 8; gy++) for (let gx = 0; gx < 8; gx++) {
-        const cxp = gx * cell + cell / 2, cyp = gy * cell + cell / 2, r = cell * 0.3;
-        ctx.fillStyle = "rgba(0,0,0,0.20)";
-        ctx.beginPath(); ctx.arc(cxp, cyp + r * 0.16, r, 0, 7); ctx.fill();
-        ctx.fillStyle = "rgba(255,255,255,0.13)";
-        ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
-        ctx.fillStyle = "rgba(255,255,255,0.10)";
-        ctx.beginPath(); ctx.arc(cxp - r * 0.25, cyp - r * 0.3, r * 0.55, 0, 7); ctx.fill();
+      // Realistic turf: mown stripes + thousands of blade speckles,
+      // dry patches and soil flecks (circuit is realistic; only the
+      // car/driver are brick-built).
+      ctx.fillStyle = theme.grassBase; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 8; i++) { ctx.fillStyle = i % 2 ? "rgba(255,255,235,0.055)" : "rgba(0,40,10,0.06)"; ctx.fillRect((i * s) / 8, 0, s / 8, s); }
+      for (let i = 0; i < 26000; i++) {
+        const x = rand() * s, y = rand() * s, l = 2 + rand() * 5;
+        ctx.strokeStyle = ["rgba(20,70,25,0.5)","rgba(70,140,55,0.45)","rgba(130,175,80,0.35)","rgba(165,160,90,0.28)"][i % 4] as string;
+        ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rand() - 0.5) * 2, y - l); ctx.stroke();
       }
-      ctx.strokeStyle = "rgba(0,0,0,0.22)"; ctx.lineWidth = 3;
-      ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
-      ctx.beginPath(); ctx.moveTo(s / 2, 0); ctx.lineTo(s / 2, s);
-      ctx.moveTo(0, s / 2); ctx.lineTo(s, s / 2); ctx.stroke();
+      for (let i = 0; i < 900; i++) { ctx.fillStyle = "rgba(90,70,40,0.18)"; ctx.fillRect(rand() * s, rand() * s, 2, 1.5); }
     }, 150, 512);
     // Ribbon UVs: u runs along the lap, v across the road, so the
     // canvas x-axis is along-track and y-axis is across-track.
     const asphaltTex = canvasTexture((ctx, s) => {
-      // Brick road tiles: matte dark-grey plates with seams.
-      ctx.fillStyle = "#3b3e46";
-      ctx.fillRect(0, 0, s, s);
-      const cols = 6, rows = 8, tw = s / cols, th = s / rows;
-      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-        const v = (r * 7 + c * 3) % 3;
-        ctx.fillStyle = ["rgba(255,255,255,0.045)", "rgba(0,0,0,0.05)", "rgba(255,255,255,0.015)"][v] as string;
-        ctx.fillRect(c * tw, r * th, tw, th);
-        ctx.strokeStyle = "rgba(10,10,14,0.38)"; ctx.lineWidth = 3;
-        ctx.strokeRect(c * tw + 1.5, r * th + 1.5, tw - 3, th - 3);
-        ctx.strokeStyle = "rgba(255,255,255,0.10)"; ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.moveTo(c * tw + 4, r * th + 4); ctx.lineTo((c + 1) * tw - 4, r * th + 4); ctx.stroke();
+      // Realistic asphalt: dark bitumen, aggregate stone speckle,
+      // rubbered-in racing bands, tar seams, cracks and patching.
+      ctx.fillStyle = "#33363c"; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 70; i++) { ctx.fillStyle = i % 2 ? "rgba(255,255,255,0.028)" : "rgba(0,0,0,0.05)"; ctx.beginPath(); ctx.ellipse(rand() * s, rand() * s, 30 + rand() * 90, 14 + rand() * 40, rand() * 3, 0, 7); ctx.fill(); }
+      for (let i = 0; i < 30000; i++) {
+        ctx.fillStyle = ["rgba(210,214,220,0.10)","rgba(140,146,155,0.12)","rgba(12,13,16,0.22)","rgba(95,98,105,0.14)"][i % 4] as string;
+        ctx.fillRect(rand() * s, rand() * s, 1.6, 1.3);
       }
-      // Faint rubbered bands where tyres run (kept subtle, clean toy).
-      for (const y0 of [0.27, 0.66]) {
-        const grad = ctx.createLinearGradient(0, s * y0, 0, s * (y0 + 0.1));
-        grad.addColorStop(0, "rgba(8,8,10,0)");
-        grad.addColorStop(0.5, "rgba(8,8,10,0.16)");
-        grad.addColorStop(1, "rgba(8,8,10,0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, s * y0, s, s * 0.1);
+      for (const y0 of [0.24, 0.63]) {
+        const grad = ctx.createLinearGradient(0, s * y0, 0, s * (y0 + 0.14));
+        grad.addColorStop(0, "rgba(5,5,7,0)"); grad.addColorStop(0.5, "rgba(5,5,7,0.34)"); grad.addColorStop(1, "rgba(5,5,7,0)");
+        ctx.fillStyle = grad; ctx.fillRect(0, s * y0, s, s * 0.14);
       }
+      ctx.strokeStyle = "rgba(10,10,12,0.55)"; ctx.lineWidth = 3;
+      for (const y of [0.08, 0.5, 0.92]) { ctx.beginPath(); ctx.moveTo(0, s * y); ctx.lineTo(s, s * y + (rand() - 0.5) * 8); ctx.stroke(); }
+      ctx.lineWidth = 1.4; ctx.strokeStyle = "rgba(15,15,18,0.5)";
+      for (let i = 0; i < 14; i++) { let x = rand() * s, y = rand() * s; ctx.beginPath(); ctx.moveTo(x, y); for (let k = 0; k < 6; k++) { x += (rand() - 0.3) * 36; y += (rand() - 0.5) * 22; ctx.lineTo(x, y); } ctx.stroke(); }
     }, 1, 512);
     // Ribbon stack note: only the outer ~12% of the painted-runoff
     // canvas (top + bottom strips) is visible beyond the kerb, and
     // only the outer ~6% of the kerb canvas beyond the asphalt — so
     // the detail below is concentrated in those edge strips.
     const paintedRunoffTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#2e6b3e";
-      ctx.fillRect(0, 0, s, s);
+      // Painted asphalt runoff: worn paint over aggregate, tyre scuffs.
+      ctx.fillStyle = "#2e6b3e"; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 16000; i++) { ctx.fillStyle = ["rgba(255,255,255,0.07)","rgba(0,0,0,0.14)","rgba(190,200,180,0.10)"][i % 3] as string; ctx.fillRect(rand() * s, rand() * s, 2, 1.6); }
       const strip = s * 0.125;
       for (const top of [true, false]) {
         const y0 = top ? 0 : s - strip;
-        ctx.fillStyle = "rgba(255,255,255,0.06)";
-        ctx.fillRect(0, y0, s, strip / 2);
-        // Stud row along the visible strip.
-        for (let i = 0; i < 8; i++) {
-          const cxp = (i + 0.5) * (s / 8), cyp = y0 + strip / 2, r = strip * 0.3;
-          ctx.fillStyle = "rgba(0,0,0,0.22)";
-          ctx.beginPath(); ctx.arc(cxp, cyp + 2, r, 0, 7); ctx.fill();
-          ctx.fillStyle = "rgba(255,255,255,0.16)";
-          ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
-        }
-        ctx.fillStyle = "rgba(240,238,228,0.95)";
-        ctx.fillRect(0, top ? 1 : s - 5, s, 4);
-        ctx.fillStyle = "rgba(8,14,10,0.5)";
-        ctx.fillRect(0, top ? strip - 3 : s - strip, s, 3);
-        ctx.fillStyle = "rgba(0,0,0,0.28)";
-        for (let i = 0; i < 4; i++) ctx.fillRect((i * s) / 4, y0, 3, strip);
+        for (let i = 0; i < 22; i++) { ctx.strokeStyle = "rgba(15,15,17,0.35)"; ctx.lineWidth = 3 + rand() * 5; const x = rand() * s; ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x + (rand() - 0.5) * 70, y0 + strip); ctx.stroke(); }
+        ctx.fillStyle = "rgba(240,238,228,0.95)"; ctx.fillRect(0, top ? 1 : s - 5, s, 4);
+        ctx.fillStyle = "rgba(8,14,10,0.5)"; ctx.fillRect(0, top ? strip - 3 : s - strip, s, 3);
       }
     });
     const kerbTex = canvasTexture((ctx, s) => {
+      // Painted concrete kerb: red/white blocks, chipped + rubber-scuffed.
       for (let i = 0; i < 4; i++) {
-        ctx.fillStyle = i % 2 ? "#f2efe6" : theme.kerb;
-        ctx.fillRect((i * s) / 4, 0, s / 4, s);
-        ctx.fillStyle = "rgba(255,255,255,0.14)";
-        ctx.fillRect((i * s) / 4, 0, s / 4, s * 0.05);
-        ctx.fillRect((i * s) / 4, s * 0.95, s / 4, s * 0.05);
-        ctx.fillStyle = "rgba(20,16,14,0.55)";
-        ctx.fillRect((i * s) / 4, 0, 4, s);
-        // Studs in the visible edge strips.
-        for (const top of [true, false]) {
-          const cxp = (i + 0.5) * (s / 4), cyp = top ? s * 0.045 : s * 0.955, r = s * 0.026;
-          ctx.fillStyle = "rgba(0,0,0,0.20)";
-          ctx.beginPath(); ctx.arc(cxp, cyp + 2, r, 0, 7); ctx.fill();
-          ctx.fillStyle = "rgba(255,255,255,0.22)";
-          ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
-        }
+        ctx.fillStyle = i % 2 ? "#e9e5da" : theme.kerb; ctx.fillRect((i * s) / 4, 0, s / 4, s);
+        ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fillRect((i * s) / 4, 0, s / 4, s * 0.05); ctx.fillRect((i * s) / 4, s * 0.95, s / 4, s * 0.05);
+        ctx.fillStyle = "rgba(20,16,14,0.55)"; ctx.fillRect((i * s) / 4, 0, 4, s);
       }
+      for (let i = 0; i < 9000; i++) { ctx.fillStyle = ["rgba(60,55,48,0.22)","rgba(255,255,255,0.16)","rgba(20,18,16,0.28)"][i % 3] as string; ctx.fillRect(rand() * s, rand() * s, 2.4, 1.8); }
+      for (let i = 0; i < 30; i++) { ctx.strokeStyle = "rgba(18,17,18,0.42)"; ctx.lineWidth = 4 + rand() * 7; const x = rand() * s; ctx.beginPath(); ctx.moveTo(x, rand() > 0.5 ? 0 : s); ctx.lineTo(x + (rand() - 0.5) * 90, s / 2 + (rand() - 0.5) * s * 0.5); ctx.stroke(); }
     });
     const gravelTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#c9b183";
-      ctx.fillRect(0, 0, s, s);
-      const cell = s / 8;
-      for (let gy = 0; gy < 8; gy++) for (let gx = 0; gx < 8; gx++) {
-        const cxp = gx * cell + cell / 2, cyp = gy * cell + cell / 2, r = cell * 0.3;
-        ctx.fillStyle = "rgba(90,70,40,0.25)";
-        ctx.beginPath(); ctx.arc(cxp, cyp + 2, r, 0, 7); ctx.fill();
-        ctx.fillStyle = "rgba(255,246,220,0.35)";
-        ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
+      // Gravel trap: thousands of individual stones with shading.
+      ctx.fillStyle = "#a68f66"; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 15000; i++) {
+        const x = rand() * s, y = rand() * s, r = 1.4 + rand() * 3.2;
+        ctx.fillStyle = ["#c9b183","#b39b6e","#8f7a54","#d8c49a","#77644a"][i % 5] as string;
+        ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.72, rand() * 3, 0, 7); ctx.fill();
+        ctx.fillStyle = "rgba(255,250,230,0.25)"; ctx.fillRect(x - r * 0.4, y - r * 0.5, r * 0.7, 1.2);
       }
-      ctx.strokeStyle = "rgba(90,70,40,0.35)"; ctx.lineWidth = 3;
-      ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
     });
+    // Realistic concrete for pit building / grandstand structure:
+    // panel joints, formwork lines, weathering streaks, speckle.
+    const envConcreteTex = canvasTexture((ctx, s) => {
+      ctx.fillStyle = "#cfc9ba"; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 12000; i++) { ctx.fillStyle = ["rgba(90,84,70,0.14)","rgba(255,255,250,0.16)","rgba(60,56,48,0.10)"][i % 3] as string; ctx.fillRect(rand() * s, rand() * s, 2, 1.6); }
+      ctx.strokeStyle = "rgba(80,74,62,0.55)"; ctx.lineWidth = 3;
+      for (let i = 0; i <= 4; i++) { ctx.beginPath(); ctx.moveTo((i * s) / 4, 0); ctx.lineTo((i * s) / 4, s); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, (i * s) / 4); ctx.lineTo(s, (i * s) / 4); ctx.stroke(); }
+      for (let i = 0; i < 26; i++) { const x = rand() * s; const g = ctx.createLinearGradient(0, 0, 0, s); g.addColorStop(0, "rgba(70,64,52,0.20)"); g.addColorStop(1, "rgba(70,64,52,0)"); ctx.fillStyle = g; ctx.fillRect(x, 0, 3 + rand() * 7, s * (0.3 + rand() * 0.7)); }
+    }, 1, 512);
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
     const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
@@ -2794,20 +2762,12 @@ export function Drive3D(props: Props) {
     // from every centreline point and hazed by fog; windows glow
     // after dark (emissive driven in applySky). One draw call.
     const skylineTex = canvasTexture((ctx, s) => {
-      // Muted brick facade: warm light wall, brick seams, small
-      // framed blue-grey windows (few warm-lit) — no checkerboard.
-      ctx.fillStyle = "#c7c0b2";
-      ctx.fillRect(0, 0, s, s);
-      for (let r = 0; r < 16; r++) {
-        ctx.fillStyle = r % 2 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.045)";
-        ctx.fillRect(0, (r * s) / 16, s, s / 32);
-        ctx.fillStyle = "rgba(80,72,60,0.35)";
-        ctx.fillRect(0, (r * s) / 16, s, 2);
-        for (let c = 0; c < 4; c++) {
-          const x = ((c + (r % 2) * 0.5) * s) / 4;
-          ctx.fillRect(x, (r * s) / 16, 2, s / 16);
-        }
-      }
+      // Realistic city facade: rendered concrete, floor slabs,
+      // framed blue-grey windows (few warm-lit).
+      ctx.fillStyle = "#c7c0b2"; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 5000; i++) { ctx.fillStyle = "rgba(90,82,68,0.12)"; ctx.fillRect(rand() * s, rand() * s, 2, 1.6); }
+      ctx.fillStyle = "rgba(80,72,60,0.4)";
+      for (let r = 0; r <= 12; r++) ctx.fillRect(0, (r * s) / 12, s, 2);
       for (let r = 0; r < 12; r++) {
         for (let c = 0; c < 8; c++) {
           const wx = 12 + c * 30, wy = 12 + r * 20;
@@ -3031,23 +2991,21 @@ export function Drive3D(props: Props) {
     // Armco barrier walls both sides (pit side open at the start
     // straight) with a red/white top band texture.
     const wallTex = canvasTexture((ctx, s) => {
-      // Brick barrier wall: white blocks, red top course, seams.
-      ctx.fillStyle = "#ece8dc"; ctx.fillRect(0, 0, s, s);
-      for (let r = 0; r < 4; r++) {
-        const y = r * (s / 4);
-        ctx.fillStyle = r === 0 ? "#c8102e" : r % 2 ? "rgba(0,0,0,0.05)" : "rgba(255,255,255,0.10)";
-        ctx.fillRect(0, y, s, s / 4);
-        ctx.fillStyle = "rgba(40,36,30,0.45)";
-        ctx.fillRect(0, y, s, 3);
-        for (let c = 0; c < 4; c++) {
-          const x = ((c + (r % 2) * 0.5) * s) / 4;
-          ctx.fillRect(x, y, 3, s / 4);
-        }
+      // Galvanised Armco: horizontal corrugated steel rails, bolt
+      // heads, scuffs and a worn red/white top edge.
+      ctx.fillStyle = "#9aa1a9"; ctx.fillRect(0, 0, s, s);
+      for (let r = 0; r < 3; r++) {
+        const y = s * (0.14 + r * 0.3);
+        const g = ctx.createLinearGradient(0, y, 0, y + s * 0.24);
+        g.addColorStop(0, "#c8ced6"); g.addColorStop(0.45, "#8d959f"); g.addColorStop(0.72, "#6e767f"); g.addColorStop(1, "#aab1ba");
+        ctx.fillStyle = g; ctx.fillRect(0, y, s, s * 0.24);
+        ctx.fillStyle = "rgba(30,34,40,0.55)"; ctx.fillRect(0, y + s * 0.24, s, 3);
       }
-      ctx.fillStyle = "rgba(255,255,255,0.35)";
-      ctx.fillRect(0, 0, s, 5);
+      for (let i = 0; i < 8; i++) { ctx.fillStyle = "#565d66"; ctx.beginPath(); ctx.arc((i + 0.5) * s / 8, s * 0.5, 5, 0, 7); ctx.fill(); ctx.fillStyle = "rgba(255,255,255,0.5)"; ctx.fillRect((i + 0.5) * s / 8 - 3, s * 0.5 - 3, 6, 2); }
+      for (let i = 0; i < 4000; i++) { ctx.fillStyle = ["rgba(60,64,70,0.20)","rgba(230,235,240,0.18)","rgba(120,90,60,0.14)"][i % 3] as string; ctx.fillRect(rand() * s, rand() * s, 2.4, 1.6); }
+      for (let i = 0; i < 4; i++) { ctx.fillStyle = i % 2 ? "#e9e5da" : "#c8102e"; ctx.fillRect((i * s) / 4, 0, s / 4, s * 0.09); }
     });
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.7, metalness: 0, side: THREE.DoubleSide });
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.42, metalness: 0.72, side: THREE.DoubleSide });
     for (const side of [-14.3, 14.3]) {
       const wall = new THREE.Mesh(wallGeometry(pts, heights, side, 1.02, side < 0), wallMat);
       wall.castShadow = true;
@@ -3177,9 +3135,9 @@ export function Drive3D(props: Props) {
     const start = pts[0] as [number, number];
     const startHeading = headingAt(0);
     const pitGroup = new THREE.Group();
-    const buildingMat = new THREE.MeshStandardMaterial({ color: "#ddd6c6", map: (() => { const t = brickTexture().clone(); t.repeat.set(20, 2); t.needsUpdate = true; return t; })(), roughness: 0.7 });
+    const buildingMat = new THREE.MeshStandardMaterial({ color: "#ddd6c6", map: (() => { const t = envConcreteTex.clone(); t.repeat.set(10, 1); t.needsUpdate = true; return t; })(), roughness: 0.88 });
     const glassTex = canvasTexture((ctx, s) => {
-      // Brick pit building windows: white frames, blue panes, few lit.
+      // Pit building curtain glass: aluminium frames, blue panes, few lit.
       ctx.fillStyle = "#ddd6c6"; ctx.fillRect(0, 0, s, s);
       for (let r = 0; r < 4; r++) for (let c = 0; c < 10; c++) {
         const wx = 6 + c * 25, wy = 8 + r * 62;
@@ -3552,11 +3510,14 @@ export function Drive3D(props: Props) {
         for (let x = 6; x < s; x += 13) {
           if (x % 128 > 112) continue;
           if (rand() > 0.9) continue;
-          // Brick figure: block torso + round head with cap.
+          // Spectator: shoulders/torso + skin-tone head with hair/cap.
           ctx.fillStyle = shirts[Math.floor(rand() * shirts.length)] as string;
-          ctx.fillRect(x - 4, y + rowH * 0.44, 8, rowH * 0.5);
-          ctx.fillStyle = "#f2c14e";
-          ctx.beginPath(); ctx.arc(x, y + rowH * 0.3, 3.6, 0, 7); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(x, y + rowH * 0.72, 4.6, rowH * 0.34, 0, Math.PI, 0); ctx.fill();
+          ctx.fillRect(x - 4.2, y + rowH * 0.62, 8.4, rowH * 0.36);
+          ctx.fillStyle = ["#e8b98a","#c98d5f","#8a5a3b","#f0c8a0"][Math.floor(rand() * 4)] as string;
+          ctx.beginPath(); ctx.arc(x, y + rowH * 0.34, 3.4, 0, 7); ctx.fill();
+          ctx.fillStyle = ["#2a2118","#4a3421","#111111","#6b5636"][Math.floor(rand() * 4)] as string;
+          ctx.beginPath(); ctx.arc(x, y + rowH * 0.3, 3.4, Math.PI, 0); ctx.fill();
           ctx.fillStyle = shirts[Math.floor(rand() * shirts.length)] as string;
           ctx.fillRect(x - 3.8, y + rowH * 0.3 - 4, 7.6, 3);
         }
@@ -3570,17 +3531,16 @@ export function Drive3D(props: Props) {
     }, 3, 512);
     crowdTex.repeat.set(7, 1);
     const standRoofTex = canvasTexture((ctx, s) => {
-      ctx.fillStyle = "#e8e4da"; ctx.fillRect(0, 0, s, s);
-      const cell = s / 8;
-      for (let gy = 0; gy < 8; gy++) for (let gx = 0; gx < 8; gx++) {
-        const cxp = gx * cell + cell / 2, cyp = gy * cell + cell / 2, r = cell * 0.3;
-        ctx.fillStyle = "rgba(0,0,0,0.16)";
-        ctx.beginPath(); ctx.arc(cxp, cyp + 2, r, 0, 7); ctx.fill();
-        ctx.fillStyle = "rgba(255,255,255,0.5)";
-        ctx.beginPath(); ctx.arc(cxp, cyp, r, 0, 7); ctx.fill();
+      // Corrugated metal grandstand roof: ribs, seams, weathering.
+      ctx.fillStyle = "#d9d5ca"; ctx.fillRect(0, 0, s, s);
+      for (let x = 0; x < s; x += 16) {
+        const g = ctx.createLinearGradient(x, 0, x + 16, 0);
+        g.addColorStop(0, "rgba(70,72,76,0.42)"); g.addColorStop(0.4, "rgba(255,255,255,0.34)"); g.addColorStop(1, "rgba(70,72,76,0.30)");
+        ctx.fillStyle = g; ctx.fillRect(x, 0, 16, s);
       }
-      ctx.strokeStyle = "rgba(90,86,76,0.4)"; ctx.lineWidth = 3;
-      ctx.strokeRect(1.5, 1.5, s - 3, s - 3);
+      ctx.fillStyle = "rgba(80,78,70,0.5)";
+      for (let y = 0; y <= s; y += 64) ctx.fillRect(0, y, s, 3);
+      for (let i = 0; i < 5000; i++) { ctx.fillStyle = "rgba(100,92,76,0.16)"; ctx.fillRect(rand() * s, rand() * s, 2.4, 1.6); }
     }, 6);
     const standSpots: [number, number, number][] = [];
     const standAt = (baseIdx: number, side: number, len0: number) => {
@@ -3593,7 +3553,7 @@ export function Drive3D(props: Props) {
             const off = side * offAbs;
             if (!footprintClear(idx, off, len / 2, -6.5, 7, 19)) continue;
             const grp = new THREE.Group();
-            const concrete = new THREE.MeshStandardMaterial({ color: "#d5cfbf", map: (() => { const t = brickTexture().clone(); t.repeat.set(14, 1); t.needsUpdate = true; return t; })(), roughness: 0.75 });
+            const concrete = new THREE.MeshStandardMaterial({ color: "#d5cfbf", map: (() => { const t = concreteTex.clone(); t.repeat.set(7, 1); t.needsUpdate = true; return t; })(), roughness: 0.9 });
             const crowdMat = new THREE.MeshStandardMaterial({ map: crowdTex, roughness: 0.95 });
             // Local +z points AWAY from the track: low front row
             // nearest the circuit, tiers rising behind it.
@@ -3962,29 +3922,6 @@ export function Drive3D(props: Props) {
           tdummy.updateMatrix();
           roofs.setMatrixAt(i, tdummy.matrix);
         });
-        // Roof studs (brick plate read from chase/TV cams).
-        {
-          const per = 12;
-          const roofStuds = new THREE.InstancedMesh(
-            new THREE.CylinderGeometry(0.55, 0.55, 0.4, 10),
-            new THREE.MeshStandardMaterial({ color: "#8a8474", roughness: 0.7 }),
-            places.length * per,
-          );
-          let si = 0;
-          for (const pl of places) {
-            for (let a = 0; a < 4; a++) for (let b = 0; b < 3; b++) {
-              const lx = (a / 3 - 0.5) * pl.w * 0.62;
-              const lz = (b / 2 - 0.5) * pl.d * 0.55;
-              const ca = Math.cos(pl.rotY), sa = Math.sin(pl.rotY);
-              tdummy.position.set(pl.x + lx * ca + lz * sa, pl.base + pl.h + 1.15, pl.y - lx * sa + lz * ca);
-              tdummy.rotation.set(0, 0, 0);
-              tdummy.scale.set(1, 1, 1);
-              tdummy.updateMatrix();
-              roofStuds.setMatrixAt(si++, tdummy.matrix);
-            }
-          }
-          scene.add(roofStuds);
-        }
         blocks.castShadow = quality0 !== "low";
         blocks.receiveShadow = true;
         scene.add(blocks, roofs);
@@ -4336,17 +4273,27 @@ export function Drive3D(props: Props) {
       scene.add(columns, arms);
     }
 
-    // Brick trees: brown trunk cylinder + two stacked tapered canopy
-    // tiers + crown stud, all instanced matte plastic. Set back from
-    // the runoff so they frame the track instead of crowding it.
+    // Realistic trees: bark-textured trunks + irregular foliage
+    // canopies (displaced icosahedrons, leaf-speckle texture).
     const treeCount = Math.round((quality0 === "low" ? 170 : quality0 === "medium" ? 300 : 430) * theme.treeDensity);
-    const treeBrickTex = brickTexture().clone();
-    treeBrickTex.repeat.set(3, 2);
-    treeBrickTex.needsUpdate = true;
-    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.32, 3, 8), new THREE.MeshStandardMaterial({ color: "#ffffff", map: treeBrickTex, roughness: 0.8 }), treeCount);
-    const canopy = new THREE.InstancedMesh(new THREE.CylinderGeometry(1.5, 2.35, 3.4, 10), new THREE.MeshStandardMaterial({ color: "#ffffff", map: treeBrickTex, roughness: 0.75 }), treeCount);
-    const canopyTop = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.9, 1.55, 3, 10), new THREE.MeshStandardMaterial({ color: "#ffffff", map: treeBrickTex, roughness: 0.75 }), treeCount);
-    const crownStud = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.38, 0.38, 0.4, 10), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.7 }), treeCount);
+    const barkTex = canvasTexture((ctx, s) => {
+      ctx.fillStyle = "#6b4a2e"; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 260; i++) { const x = rand() * s; ctx.strokeStyle = ["rgba(40,26,14,0.65)","rgba(140,102,64,0.55)","rgba(90,62,36,0.6)"][i % 3] as string; ctx.lineWidth = 1.5 + rand() * 3; ctx.beginPath(); ctx.moveTo(x, 0); ctx.bezierCurveTo(x + (rand() - 0.5) * 22, s * 0.33, x + (rand() - 0.5) * 22, s * 0.66, x + (rand() - 0.5) * 14, s); ctx.stroke(); }
+    }, 2, 256);
+    const leafTex = canvasTexture((ctx, s) => {
+      ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 22000; i++) {
+        ctx.fillStyle = ["rgba(18,55,22,0.55)","rgba(45,105,42,0.5)","rgba(95,155,70,0.42)","rgba(150,190,105,0.32)"][i % 4] as string;
+        ctx.beginPath(); ctx.ellipse(rand() * s, rand() * s, 2.6, 1.5, rand() * 3, 0, 7); ctx.fill();
+      }
+    }, 3, 512);
+    const canopyGeo = new THREE.IcosahedronGeometry(2.15, 1);
+    { const pos = canopyGeo.attributes.position as THREE.BufferAttribute; const v = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i); const d = 1 + (Math.sin(v.x * 4.1 + v.y * 3.3) + Math.cos(v.z * 4.7)) * 0.09; v.multiplyScalar(d); pos.setXYZ(i, v.x, v.y, v.z); }
+      canopyGeo.computeVertexNormals(); }
+    const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.34, 3.2, 7), new THREE.MeshStandardMaterial({ color: "#ffffff", map: barkTex, roughness: 1 }), treeCount);
+    const canopy = new THREE.InstancedMesh(canopyGeo, new THREE.MeshStandardMaterial({ color: "#ffffff", map: leafTex, roughness: 1, flatShading: true }), treeCount);
+    const canopyTop = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1.45, 1), new THREE.MeshStandardMaterial({ color: "#ffffff", map: leafTex, roughness: 1, flatShading: true }), treeCount);
     const dummy = new THREE.Object3D();
     let placedTrees = 0;
     const canopyPalette = theme.canopy;
@@ -4382,24 +4329,17 @@ export function Drive3D(props: Props) {
       dummy.updateMatrix();
       canopyTop.setMatrixAt(placedTrees, dummy.matrix);
       canopyTop.setColorAt(placedTrees, col.clone().multiplyScalar(1.16));
-      dummy.position.set(tx, topY + 1.65 * sc * (broadleaf ? 0.8 : 1), ty);
-      dummy.scale.set(sc, sc, sc);
-      dummy.updateMatrix();
-      crownStud.setMatrixAt(placedTrees, dummy.matrix);
-      crownStud.setColorAt(placedTrees, col.clone().multiplyScalar(1.28));
       placedTrees++;
     }
     trunk.count = placedTrees;
     canopy.count = placedTrees;
     canopyTop.count = placedTrees;
-    crownStud.count = placedTrees;
     canopy.castShadow = quality0 !== "low";
     canopyTop.castShadow = quality0 !== "low";
     const coneTrees = new THREE.Group();
     coneTrees.add(trunk);
     coneTrees.add(canopy);
     coneTrees.add(canopyTop);
-    coneTrees.add(crownStud);
     scene.add(coneTrees);
 
     // Floodlights around the lap (emissive heads; real light follows player)
@@ -5069,7 +5009,7 @@ export function Drive3D(props: Props) {
         [lightPostUrl, (t) => { instanced(t, lightPlaces); poles.visible = false; }],
       ];
       // Placements (deterministic; rejection-sampled against the whole lap).
-      // Trees/bushes/rocks are procedural brick builds above, so only
+      // Trees/bushes/rocks are procedural realistic builds above, so only
       // fence/barrier/cone/tyre/light GLBs load here.
       const fencePlaces: Placement[] = [];
       const fenceStepM = lowQ ? 14 : 9;
@@ -5143,9 +5083,9 @@ export function Drive3D(props: Props) {
       skyUniforms.top.value.set(rain && tod === "day" ? "#54626e" : top);
       skyUniforms.horizon.value.set(rain && tod === "day" ? "#93a1ab" : horizon);
       if (tod === "day" && !rain) {
-        // Brick-diorama sky: clean saturated blue, theme tint as blend.
-        skyUniforms.top.value.lerp(new THREE.Color("#1f66b0"), 0.55);
-        skyUniforms.horizon.value.lerp(new THREE.Color("#cfe6f5"), 0.5);
+        // Natural sky: soft blue zenith to pale hazy horizon.
+        skyUniforms.top.value.lerp(new THREE.Color("#4a7fb5"), 0.35);
+        skyUniforms.horizon.value.lerp(new THREE.Color("#d7e5ef"), 0.45);
       }
       cloudMats.forEach((cm, i) => {
         cm.opacity = (tod === "night" ? 0.1 : rain ? 0.85 : 0.4) * (i === 0 ? 1 : 0.72);
