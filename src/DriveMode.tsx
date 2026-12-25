@@ -757,7 +757,15 @@ export function DriveMode({
   const [paused, setPausedState] = useState(false);
   const pausedRef = useRef(false);
   const setPaused = (v: boolean) => { pausedRef.current = v; setPausedState(v); };
-  const [cockpit, setCockpit] = useState(false);
+  const [cameraMode, setCameraMode] = useState<"chase" | "cockpit" | "nose" | "tv" | "pod">("chase");
+  const cockpit = cameraMode === "cockpit";
+  const setCockpit = (v: boolean | ((c: boolean) => boolean)) =>
+    setCameraMode((m) => {
+      const next = typeof v === "function" ? (v as (c: boolean) => boolean)(m === "cockpit") : v;
+      return next ? "cockpit" : "chase";
+    });
+  const cycleCamera = () =>
+    setCameraMode((m) => (m === "chase" ? "cockpit" : m === "cockpit" ? "nose" : m === "nose" ? "pod" : m === "pod" ? "tv" : "chase"));
   const [mirrorOn, setMirrorOnState] = useState<boolean>(() => {
     const saved = loadSettings().mirror;
     if (saved !== null) return saved;
@@ -1081,7 +1089,7 @@ export function DriveMode({
     };
     const down = (e: KeyboardEvent) => {
       if (e.code === "KeyP" || e.code === "Escape") { setPaused(!pausedRef.current); return; }
-      if (e.code === "KeyC") { setCockpit((c) => !c); return; }
+      if (e.code === "KeyC") { cycleCamera(); return; }
       if (e.code === "KeyF") { document.querySelector<HTMLButtonElement>(".drive-icon-btn")?.click(); return; }
       if (e.code === "KeyM") { setMirrorOn(!mirrorRef.current); return; }
       if (e.code === "KeyO") { photoToggleRef.current(); return; }
@@ -1939,7 +1947,7 @@ export function DriveMode({
       carRef, aiRef, wk, geom, outlineId,
       actions: {
         startQualifying, endQualifying, startFormation, startLights, queuePit, backToStart,
-        resetToTrack, setPaused, setCockpit, setView3d, toggleFullscreen,
+        resetToTrack, setPaused, setCockpit, setCameraMode, setView3d, toggleFullscreen,
         enterPhoto, exitPhoto, savePhoto, updateFeel,
         showSyntheticAnalysis: () => {
           const mk = (slow: number): TelemetrySample[] => {
@@ -2248,7 +2256,7 @@ export function DriveMode({
                 quality={quality}
                 brakingRef={brakingRef}
                 throttleRef={throttleRef}
-                cameraMode={cockpit ? "cockpit" : "chase"}
+                cameraMode={cameraMode}
                 showMirror={mirrorOn}
                 remoteRef={remoteRef}
                 pitTimerRef={{ current: wk.pitTimer }}
@@ -2696,7 +2704,7 @@ export function DriveMode({
           {/* driving coach toast (compact, never blocks centre view) */}
           {!photoMode && coachOn && coachMsg && (
             <div
-              className="pointer-events-none absolute bottom-24 left-1/2 w-max max-w-[88%] -translate-x-1/2 border px-3 py-1.5 text-sm font-bold"
+              className="pointer-events-none absolute bottom-2 left-1/2 w-max max-w-[46%] -translate-x-1/2 border px-3 py-1.5 text-center text-xs font-bold"
               style={{ background: "rgba(10,14,10,0.88)", color: "#d9f2df", borderColor: "var(--good)" }}
               role="status"
               aria-live="polite"
@@ -2804,9 +2812,14 @@ export function DriveMode({
             <button type="button" className="text-link font-bold" aria-pressed={view3d} aria-label={t.view3d} onClick={() => setView3d(true)}>{t.view3d}</button>
           </span>
           <span className="flex items-center gap-1" role="group" aria-label="Camera">
-            <button type="button" className="text-link" aria-pressed={followCam && !cockpit} onClick={() => { setFollowCam(true); setCockpit(false); }}>{t.cameraFollow}</button>
-            <button type="button" className="text-link" aria-pressed={!followCam && !cockpit} onClick={() => { setFollowCam(false); setCockpit(false); }}>{t.cameraFull}</button>
-            <button type="button" className="text-link font-bold" aria-pressed={cockpit} aria-label={t.cameraCockpit} onClick={() => setCockpit(!cockpit)}>{t.cameraCockpit}</button>
+            <button type="button" className="text-link" aria-pressed={followCam && cameraMode === "chase"} onClick={() => { setFollowCam(true); setCameraMode("chase"); }}>{t.cameraFollow}</button>
+            <button type="button" className="text-link" aria-pressed={!followCam && cameraMode === "chase"} onClick={() => { setFollowCam(false); setCameraMode("chase"); }}>{t.cameraFull}</button>
+            {(["cockpit", "nose", "pod", "tv"] as const).map((m) => (
+              <button key={m} type="button" className="text-link font-bold" aria-pressed={cameraMode === m}
+                aria-label={`${m} camera`} onClick={() => setCameraMode(cameraMode === m ? "chase" : m)}>
+                {m === "cockpit" ? t.cameraCockpit : m === "nose" ? "Nose cam" : m === "pod" ? "Pod cam" : "TV cam"}
+              </button>
+            ))}
           </span>
           <button type="button" className="text-link" aria-pressed={mirrorOn} aria-label={`${t.mirror} ${mirrorOn ? t.on : t.off}`} onClick={() => setMirrorOn(!mirrorOn)}>
             {t.mirror} — {mirrorOn ? t.on : t.off}

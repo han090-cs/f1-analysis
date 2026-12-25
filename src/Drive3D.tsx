@@ -87,7 +87,7 @@ interface Props {
   quality?: Quality;
   brakingRef?: { current: boolean };
   throttleRef?: { current: boolean };
-  cameraMode?: "chase" | "cockpit";
+  cameraMode?: "chase" | "cockpit" | "nose" | "tv" | "pod";
   remoteRef?: { current: { name: string; color: string; circuitId: string; x: number; y: number; h: number; ts: number } | null };
   pitTimerRef?: { current: number };
   showMirror?: boolean;
@@ -744,7 +744,7 @@ export function Drive3D(props: Props) {
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environmentIntensity = 0.5;
-    const camera = new THREE.PerspectiveCamera(62, 1.6, 0.5, 4200);
+    const camera = new THREE.PerspectiveCamera(54, 1.6, 0.18, 4200);
     const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x2a2f26, 1.15);
     scene.add(hemi);
     const sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
@@ -819,6 +819,53 @@ export function Drive3D(props: Props) {
         if (d < bestD) { bestD = d; best = i; }
       }
       return heights[best] ?? 0;
+    };
+
+    // Distance to ANY centreline sample (spatial grid) — trackside
+    // structures must never intrude on another part of the circuit
+    // (hairpins/parallel legs) or hang over the racing surface.
+    // Track half-width 7.5 m, kerb 8.55, painted runoff 11.1,
+    // gravel 13.6, Armco wall 14.3 — scenery clears all of that.
+    const gridCell = 25;
+    const grid = new Map<string, [number, number][]>();
+    for (const pt of pts) {
+      const key = `${Math.floor(pt[0] / gridCell)},${Math.floor(pt[1] / gridCell)}`;
+      const arr = grid.get(key) ?? [];
+      arr.push(pt);
+      grid.set(key, arr);
+    }
+    const minTrackDist = (x: number, y: number, cap: number): number => {
+      let best = cap;
+      const r = Math.ceil(cap / gridCell);
+      const gx = Math.floor(x / gridCell), gy = Math.floor(y / gridCell);
+      for (let i = gx - r; i <= gx + r; i++) {
+        for (let j = gy - r; j <= gy + r; j++) {
+          for (const pt of grid.get(`${i},${j}`) ?? []) {
+            const d = Math.hypot(pt[0] - x, pt[1] - y);
+            if (d < best) best = d;
+          }
+        }
+      }
+      return best;
+    };
+    // Sample a structure footprint (track-local frame at idx, centre
+    // offset `off`, half-length along track, depth measured away from
+    // the track from the centre) and require every sample to stay at
+    // least minDist from every centreline point on the whole lap.
+    const footprintClear = (idx: number, off: number, halfLen: number, depthNear: number, depthFar: number, minDist: number) => {
+      const h = headingAt(idx);
+      const [cx0, cy0] = offsetPoint(idx, off);
+      const tx = Math.cos(h), ty = Math.sin(h);
+      const nx = -Math.sin(h), ny = Math.cos(h);
+      const sgn = off >= 0 ? 1 : -1;
+      for (let a = -halfLen; a <= halfLen + 0.01; a += 4) {
+        for (const d of [depthNear, (depthNear + depthFar) / 2, depthFar]) {
+          const x = cx0 + tx * a + nx * sgn * d;
+          const y = cy0 + ty * a + ny * sgn * d;
+          if (minTrackDist(x, y, minDist) < minDist) return false;
+        }
+      }
+      return true;
     };
 
     // Procedural textures: grass, asphalt, kerb stripes, runoff gravel
@@ -1064,54 +1111,62 @@ export function Drive3D(props: Props) {
         ctx.fillRect(6 + c * 25, 8 + r * 62, 19, 9);
       }
     }, 6);
-    const building = new THREE.Mesh(new THREE.BoxGeometry(168, 10.5, 15), buildingMat);
-    building.position.set(0, 5.25, -30);
+    // Straight structures on a curving circuit: shrink until the
+    // whole footprint clears every part of the lap (ends used to
+    // swing toward the track where the straight bends).
+    let pitHalf = 88;
+    while (pitHalf > 44 && !footprintClear(0, -9.9, pitHalf, 0, 0, 9.0)) pitHalf -= 8;
+    let bldHalf = 84;
+    while (bldHalf > 40 && !footprintClear(0, -31, bldHalf, -8, 8, 19)) bldHalf -= 8;
+    const building = new THREE.Mesh(new THREE.BoxGeometry(bldHalf * 2, 10.5, 14), buildingMat);
+    building.position.set(0, 5.25, -31);
     building.castShadow = true;
     pitGroup.add(building);
     glassTex.repeat.set(9, 1);
     const windowMat = new THREE.MeshStandardMaterial({ map: glassTex, roughness: 0.28, metalness: 0.35, emissive: new THREE.Color("#ffd98a"), emissiveIntensity: 0.15, emissiveMap: glassTex });
-    const facade = new THREE.Mesh(new THREE.BoxGeometry(168, 4.6, 0.25), windowMat);
-    facade.position.set(0, 7.9, -22.35);
+    const facade = new THREE.Mesh(new THREE.BoxGeometry(bldHalf * 2, 4.6, 0.25), windowMat);
+    facade.position.set(0, 7.9, -23.85);
     pitGroup.add(facade);
-    const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(172, 0.35, 17), new THREE.MeshStandardMaterial({ color: "#2c2f38", roughness: 0.6, metalness: 0.25 }));
-    roofSlab.position.set(0, 10.75, -30);
+    const roofSlab = new THREE.Mesh(new THREE.BoxGeometry(bldHalf * 2 + 4, 0.35, 16), new THREE.MeshStandardMaterial({ color: "#454a55", roughness: 0.6, metalness: 0.25 }));
+    roofSlab.position.set(0, 10.75, -31);
     roofSlab.castShadow = true;
     pitGroup.add(roofSlab);
     const teamColors = ["#c8102e", "#3671c6", "#f47600", "#27a79c", "#e80020", "#2293d1", "#b6babd", "#52e252", "#64c4ff", "#ff87bc"];
+    const garagePitch = (bldHalf * 2) / 10;
     for (let i = 0; i < 10; i++) {
-      const x = -75.6 + i * 16.8;
-      const garage = new THREE.Mesh(new THREE.BoxGeometry(13.5, 4.9, 0.3), new THREE.MeshStandardMaterial({ color: "#101216", roughness: 0.85 }));
-      garage.position.set(x, 2.45, -22.35);
+      const x = -bldHalf + (i + 0.5) * garagePitch;
+      const garage = new THREE.Mesh(new THREE.BoxGeometry(garagePitch - 3, 4.9, 0.3), new THREE.MeshStandardMaterial({ color: "#101216", roughness: 0.85 }));
+      garage.position.set(x, 2.45, -23.85);
       pitGroup.add(garage);
-      const header = new THREE.Mesh(new THREE.BoxGeometry(13.5, 1.15, 0.34), new THREE.MeshStandardMaterial({ color: teamColors[i], roughness: 0.5 }));
-      header.position.set(x, 5.45, -22.35);
+      const header = new THREE.Mesh(new THREE.BoxGeometry(garagePitch - 3, 1.15, 0.34), new THREE.MeshStandardMaterial({ color: teamColors[i], roughness: 0.5 }));
+      header.position.set(x, 5.45, -23.85);
       pitGroup.add(header);
       const doorLine = new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.9, 0.34), new THREE.MeshStandardMaterial({ color: "#3c4048", roughness: 0.7 }));
-      doorLine.position.set(x, 2.45, -22.33);
+      doorLine.position.set(x, 2.45, -23.83);
       pitGroup.add(doorLine);
       // Pit box markings on the lane in front of each garage.
-      const boxLine = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.04, 0.28), slotMat2);
+      const boxLine = new THREE.Mesh(new THREE.BoxGeometry(garagePitch - 3, 0.04, 0.28), slotMat2);
       boxLine.position.set(x, 0.07, -16.4);
       pitGroup.add(boxLine);
     }
     const pitSign = textSprite("PIT LANE", "#16161d", "#f2f0ea");
     pitSign.scale.set(13, 3.25, 1);
-    pitSign.position.set(0, 12.6, -27);
+    pitSign.position.set(0, 12.6, -28);
     pitGroup.add(pitSign);
-    const pitWall = new THREE.Mesh(new THREE.BoxGeometry(176, 1.05, 0.45), new THREE.MeshStandardMaterial({ color: "#cfccc2", roughness: 0.85 }));
+    const pitWall = new THREE.Mesh(new THREE.BoxGeometry(pitHalf * 2, 1.05, 0.45), new THREE.MeshStandardMaterial({ color: "#cfccc2", roughness: 0.85 }));
     pitWall.position.set(0, 0.52, -9.9);
     pitWall.castShadow = true;
     pitGroup.add(pitWall);
-    const pitRail = new THREE.Mesh(new THREE.BoxGeometry(176, 0.16, 0.55), new THREE.MeshStandardMaterial({ color: "#c8102e", roughness: 0.6 }));
+    const pitRail = new THREE.Mesh(new THREE.BoxGeometry(pitHalf * 2, 0.16, 0.55), new THREE.MeshStandardMaterial({ color: "#c8102e", roughness: 0.6 }));
     pitRail.position.set(0, 1.12, -9.9);
     pitGroup.add(pitRail);
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i <= Math.floor(pitHalf / 4); i++) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.5, 0.22), postMat2);
-      post.position.set(-84 + i * 8, 2.2, -9.9);
+      post.position.set(-pitHalf + i * 8, 2.2, -9.9);
       pitGroup.add(post);
     }
     const pitFence = new THREE.Mesh(
-      new THREE.BoxGeometry(176, 1.7, 0.05),
+      new THREE.BoxGeometry(pitHalf * 2, 1.7, 0.05),
       new THREE.MeshStandardMaterial({ color: "#9aa0ac", roughness: 0.5, metalness: 0.6, transparent: true, opacity: 0.32, side: THREE.DoubleSide }),
     );
     pitFence.position.set(0, 2.5, -9.9);
@@ -1124,7 +1179,7 @@ export function Drive3D(props: Props) {
     const gantry = new THREE.Group();
     const postMat = new THREE.MeshStandardMaterial({ color: "#3a3a44", roughness: 0.6 });
     const trussMat = new THREE.MeshStandardMaterial({ color: "#22242c", roughness: 0.45, metalness: 0.55 });
-    for (const side of [-10.6, 10.6]) {
+    for (const side of [-15.4, 15.4]) {
       for (const dx of [-0.55, 0.55]) {
         const leg = new THREE.Mesh(new THREE.BoxGeometry(0.32, 8.6, 0.32), trussMat);
         leg.position.set(dx, 4.3, side);
@@ -1142,14 +1197,14 @@ export function Drive3D(props: Props) {
       gantry.add(foot);
     }
     for (const [ty, tz] of [[8.35, 0], [7.35, 0]] as [number, number][]) {
-      const chord = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 21.6), trussMat);
+      const chord = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 31.6), trussMat);
       chord.position.set(0, ty, tz);
       chord.castShadow = true;
       gantry.add(chord);
     }
     for (let i = 0; i <= 12; i++) {
       const diag = new THREE.Mesh(new THREE.BoxGeometry(0.13, 1.25, 0.13), trussMat);
-      diag.position.set(0, 7.85, -10.2 + i * 1.7);
+      diag.position.set(0, 7.85, -14.4 + i * 2.4);
       diag.rotation.x = i % 2 ? 0.62 : -0.62;
       gantry.add(diag);
     }
@@ -1163,7 +1218,7 @@ export function Drive3D(props: Props) {
     });
     bannerTex.repeat.set(1, 1);
     const banner = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 1.5, 13),
+      new THREE.BoxGeometry(0.18, 1.5, 16),
       new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.55 }),
     );
     banner.position.set(0.32, 7.85, 0);
@@ -1221,62 +1276,96 @@ export function Drive3D(props: Props) {
       }
     }, 3);
     crowdTex.repeat.set(7, 1);
-    const standAt = (idx: number, off: number, len = 70) => {
-      const grp = new THREE.Group();
-      for (let tier = 0; tier < 5; tier++) {
-        const concrete = new THREE.MeshStandardMaterial({ color: "#4a4d55", roughness: 0.9 });
-        const crowdMat = new THREE.MeshStandardMaterial({ map: crowdTex, roughness: 0.95 });
-        const step = new THREE.Mesh(
-          new THREE.BoxGeometry(len, 1.6, 3.2),
-          [concrete, concrete, crowdMat, concrete, concrete, concrete],
-        );
-        step.position.set(0, 1 + tier * 1.55, tier * 3.1);
-        step.castShadow = true;
-        grp.add(step);
+    const standSpots: [number, number, number][] = [];
+    const standAt = (baseIdx: number, side: number, len0: number) => {
+      // Search length/setback/position until the whole footprint
+      // clears every part of the lap by >= 19 m; skip if none fits.
+      for (const len of [len0, len0 * 0.8, len0 * 0.62]) {
+        for (const offAbs of [30, 35, 40, 46]) {
+          for (const dFrac of [0, 0.01, -0.01, 0.025, -0.025]) {
+            const idx = Math.floor(baseIdx + dFrac * n);
+            const off = side * offAbs;
+            if (!footprintClear(idx, off, len / 2, -6.5, 7, 19)) continue;
+            const grp = new THREE.Group();
+            const concrete = new THREE.MeshStandardMaterial({ color: "#565a63", roughness: 0.9 });
+            const crowdMat = new THREE.MeshStandardMaterial({ map: crowdTex, roughness: 0.95 });
+            // Local +z points AWAY from the track: low front row
+            // nearest the circuit, tiers rising behind it.
+            for (let tier = 0; tier < 5; tier++) {
+              const step = new THREE.Mesh(
+                new THREE.BoxGeometry(len, 1.5, 2.7),
+                [concrete, concrete, crowdMat, concrete, concrete, concrete],
+              );
+              step.position.set(0, 0.95 + tier * 1.35, -4.5 + tier * 2.5);
+              step.castShadow = true;
+              grp.add(step);
+            }
+            const fascia = new THREE.Mesh(new THREE.BoxGeometry(len, 1.4, 0.3), new THREE.MeshStandardMaterial({ color: "#c8102e", roughness: 0.6 }));
+            fascia.position.set(0, 0.7, -6.1);
+            grp.add(fascia);
+            for (const sx of [-len / 2, len / 2]) {
+              const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.35, 7.6, 13), concrete);
+              sideWall.position.set(sx, 3.8, 0.4);
+              grp.add(sideWall);
+            }
+            const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 3, 0.28, 13.5), new THREE.MeshStandardMaterial({ color: "#cfd3d8", roughness: 0.5, metalness: 0.35 }));
+            roof.position.set(0, 9.4, 0.4);
+            roof.castShadow = true;
+            grp.add(roof);
+            const roofEdge = new THREE.Mesh(new THREE.BoxGeometry(len + 3, 0.55, 0.25), new THREE.MeshStandardMaterial({ color: "#16161d", roughness: 0.6 }));
+            roofEdge.position.set(0, 9.15, -6.3);
+            grp.add(roofEdge);
+            for (const px of [-len / 2 + 2, 0, len / 2 - 2]) {
+              const pole = new THREE.Mesh(new THREE.BoxGeometry(0.38, 9.4, 0.38), postMat);
+              pole.position.set(px, 4.7, 6.2);
+              grp.add(pole);
+            }
+            const [sx, sy] = offsetPoint(idx, off);
+            grp.position.set(sx, groundYAt(idx, 30), sy);
+            grp.rotation.y = -headingAt(idx) + (off > 0 ? 0 : Math.PI);
+            standsGroup.add(grp);
+            standSpots.push([sx, sy, len / 2 + 9]);
+            return;
+          }
+        }
       }
-      const fascia = new THREE.Mesh(new THREE.BoxGeometry(len, 1.5, 0.3), new THREE.MeshStandardMaterial({ color: "#16161d", roughness: 0.6 }));
-      fascia.position.set(0, 0.75, -2.1);
-      grp.add(fascia);
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 4, 0.35, 19), new THREE.MeshStandardMaterial({ color: "#1d1f27", roughness: 0.55, metalness: 0.3 }));
-      roof.position.set(0, 11.5, 7);
-      roof.rotation.x = 0.1;
-      grp.add(roof);
-      for (const px of [-len / 2 + 2, 0, len / 2 - 2]) {
-        const pole = new THREE.Mesh(new THREE.BoxGeometry(0.4, 11.5, 0.4), postMat);
-        pole.position.set(px, 5.7, 14.5);
-        grp.add(pole);
-      }
-      const [sx, sy] = offsetPoint(idx, off);
-      grp.position.set(sx, groundYAt(idx, 29), sy);
-      grp.rotation.y = -headingAt(idx) + (off > 0 ? Math.PI : 0);
-      standsGroup.add(grp);
     };
     const standsGroup = new THREE.Group();
     scene.add(standsGroup);
-    standAt(0, 38, 96);
-    standAt(Math.floor(n * 0.3), 33);
-    standAt(Math.floor(n * 0.55), -33);
-    standAt(Math.floor(n * 0.8), 33);
+    standAt(0, 1, 56);
+    standAt(Math.floor(n * 0.3), 1, 42);
+    standAt(Math.floor(n * 0.55), -1, 42);
+    standAt(Math.floor(n * 0.8), 1, 42);
 
     // Trees: instanced trunks + canopies, kept off the runoff
     const treeCount = quality0 === "low" ? 120 : 320;
     const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.32, 2.6, 6), new THREE.MeshStandardMaterial({ color: "#4a3626", roughness: 1 }), treeCount);
     const canopy = new THREE.InstancedMesh(new THREE.ConeGeometry(2.3, 7.5, 8), new THREE.MeshStandardMaterial({ color: "#3c6b38", roughness: 1 }), treeCount);
     const dummy = new THREE.Object3D();
+    let placedTrees = 0;
     for (let i = 0; i < treeCount; i++) {
-      const idx = Math.floor(rand() * n);
-      const off = (rand() > 0.5 ? 1 : -1) * (24 + rand() * 110);
-      const [tx, ty] = offsetPoint(idx, off);
-      const s = 0.8 + rand() * 1.2;
-      dummy.position.set(tx, groundYAt(idx, 40) + 1.3 * s, ty);
-      dummy.scale.set(s, s, s);
+      let tx = 0, ty = 0, tidx = 0, ok = false;
+      for (let attempt = 0; attempt < 14 && !ok; attempt++) {
+        tidx = Math.floor(rand() * n);
+        const off = (rand() > 0.5 ? 1 : -1) * (30 + rand() * 100);
+        [tx, ty] = offsetPoint(tidx, off);
+        ok = minTrackDist(tx, ty, 21) >= 20.5;
+      }
+      if (!ok) continue;
+      const sc = 0.7 + rand() * 1.0;
+      dummy.position.set(tx, groundYAt(tidx, 40) + 1.3 * sc, ty);
+      dummy.scale.set(sc, sc, sc);
       dummy.rotation.y = rand() * Math.PI;
       dummy.updateMatrix();
-      trunk.setMatrixAt(i, dummy.matrix);
-      dummy.position.y = groundYAt(idx, 40) + (2.6 + 3.4) * s;
+      trunk.setMatrixAt(placedTrees, dummy.matrix);
+      dummy.position.y = groundYAt(tidx, 40) + (2.6 + 3.4) * sc;
       dummy.updateMatrix();
-      canopy.setMatrixAt(i, dummy.matrix);
+      canopy.setMatrixAt(placedTrees, dummy.matrix);
+      canopy.setColorAt(placedTrees, new THREE.Color(["#3c6b38", "#2f5c33", "#4a7a3c", "#5d8438"][placedTrees % 4] as string));
+      placedTrees++;
     }
+    trunk.count = placedTrees;
+    canopy.count = placedTrees;
     canopy.castShadow = quality0 === "high";
     const coneTrees = new THREE.Group();
     coneTrees.add(trunk);
@@ -1286,27 +1375,48 @@ export function Drive3D(props: Props) {
     // Floodlights around the lap (emissive heads; real light follows player)
     const floodHeadMat = new THREE.MeshStandardMaterial({ color: "#2a2a33", emissive: new THREE.Color("#dfeaff"), emissiveIntensity: 0 });
     const floodCount = 28;
-    const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.22, 17, 6), postMat, floodCount);
-    const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 1.1, 0.35), floodHeadMat, floodCount);
+    const floodSpots: { idx: number; x: number; y: number; side: number }[] = [];
     for (let i = 0; i < floodCount; i++) {
       const idx = Math.floor((i / floodCount) * n);
-      const [fx, fy] = offsetPoint(idx, i % 2 ? 17 : -17);
-      dummy.position.set(fx, groundYAt(idx, 17) + 8.5, fy);
+      const first = i % 2 ? 1 : -1;
+      for (const side of [first, -first]) {
+        let done = false;
+        for (const offAbs of [19.5, 23, 27]) {
+          const [fx, fy] = offsetPoint(idx, side * offAbs);
+          if (minTrackDist(fx, fy, 18) < 17.5) continue;
+          floodSpots.push({ idx, x: fx, y: fy, side });
+          done = true;
+          break;
+        }
+        if (done) break;
+      }
+    }
+    const poles = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.22, 15, 6), postMat, Math.max(1, floodSpots.length));
+    const heads = new THREE.InstancedMesh(new THREE.BoxGeometry(2.6, 1.1, 0.35), floodHeadMat, Math.max(1, floodSpots.length));
+    floodSpots.forEach((spot, i) => {
+      dummy.position.set(spot.x, groundYAt(spot.idx, 20) + 7.5, spot.y);
       dummy.scale.set(1, 1, 1);
-      dummy.rotation.set(0, -headingAt(idx), 0);
+      dummy.rotation.set(0, -headingAt(spot.idx), 0);
       dummy.updateMatrix();
       poles.setMatrixAt(i, dummy.matrix);
-      dummy.position.y = groundYAt(idx, 17) + 16.4;
+      dummy.position.y = groundYAt(spot.idx, 20) + 14.6;
       dummy.updateMatrix();
       heads.setMatrixAt(i, dummy.matrix);
-    }
+    });
+    poles.count = floodSpots.length;
+    heads.count = floodSpots.length;
     scene.add(poles);
     scene.add(heads);
 
     // Sector + distance + DRS boards
     const boardAt = (arcFrac: number, off: number, label: string, bg = "#16161d", fg = "#f2f0ea") => {
       const idx = Math.floor(arcFrac * n) % n;
-      const [bx, by] = offsetPoint(idx, off);
+      let bx = 0, by = 0, ok = false;
+      for (const cand of [off, -off]) {
+        [bx, by] = offsetPoint(idx, cand);
+        if (minTrackDist(bx, by, 16) >= 15) { ok = true; break; }
+      }
+      if (!ok) return;
       const baseY = elevAtIdx(idx);
       const pole = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.4, 0.18), postMat);
       pole.position.set(bx, baseY + 1.7, by);
@@ -1315,9 +1425,9 @@ export function Drive3D(props: Props) {
       spr.position.set(bx, baseY + 4.6, by);
       scene.add(spr);
     };
-    boardAt(1 / 3, 12, "S2");
-    boardAt(2 / 3, 12, "S3");
-    boardAt(0.995, 12, "S1");
+    boardAt(1 / 3, 15.8, "S2");
+    boardAt(2 / 3, 15.8, "S3");
+    boardAt(0.995, 15.8, "S1");
     // Braking marker boards 150/100/50 before the slowest corners
     // (detected from curvature in DriveMode), on the outside of the turn.
     const cornerList: { i: number; sign: number }[] = [...(geom.corners ?? [])]
@@ -1327,7 +1437,7 @@ export function Drive3D(props: Props) {
     for (const c of cornerList) {
       for (const [distM, label] of [[150, "150"], [100, "100"], [50, "50"]] as [number, string][]) {
         const back = Math.round((distM / geom.total) * n);
-        boardAt((((c.i - back) % n) + n) % n / n, -c.sign * 11, label, "#f2f0ea", "#16161d");
+        boardAt((((c.i - back) % n) + n) % n / n, -c.sign * 15.8, label, "#f2f0ea", "#16161d");
       }
     }
     if (geom.drsZone) {
@@ -1336,7 +1446,7 @@ export function Drive3D(props: Props) {
         const prev = geom.drsZone?.[(i - 1 + n) % n];
         if (z && !prev && i - lastDrsBoard > n * 0.1) {
           lastDrsBoard = i;
-          boardAt(i / n, 11.5, "DRS", "#0d3d24", "#2fbf71");
+          boardAt(i / n, 15.8, "DRS", "#0d3d24", "#2fbf71");
         }
       });
     }
@@ -1416,7 +1526,7 @@ export function Drive3D(props: Props) {
     }
     crew.visible = false;
     scene.add(crew);
-    const mirrorCam = new THREE.PerspectiveCamera(54, 3.4, 0.5, 900);
+    const mirrorCam = new THREE.PerspectiveCamera(50, 3.8, 0.3, 900);
     const ghost = buildCar("#f2f0ea", "#9b978c", "#55555f", true);
     ghost.group.visible = false;
     scene.add(ghost.group);
@@ -1502,35 +1612,16 @@ export function Drive3D(props: Props) {
       parent.add(wrap);
       return wrap;
     };
-    // Distance to ANY centreline sample (spatial grid) — scenery must
-    // never land on another part of the circuit (hairpins/parallel legs).
-    const gridCell = 25;
-    const grid = new Map<string, [number, number][]>();
-    for (const pt of pts) {
-      const key = `${Math.floor(pt[0] / gridCell)},${Math.floor(pt[1] / gridCell)}`;
-      const arr = grid.get(key) ?? [];
-      arr.push(pt);
-      grid.set(key, arr);
-    }
-    const minTrackDist = (x: number, y: number, cap: number): number => {
-      let best = cap;
-      const r = Math.ceil(cap / gridCell);
-      const gx = Math.floor(x / gridCell), gy = Math.floor(y / gridCell);
-      for (let i = gx - r; i <= gx + r; i++) {
-        for (let j = gy - r; j <= gy + r; j++) {
-          for (const pt of grid.get(`${i},${j}`) ?? []) {
-            const d = Math.hypot(pt[0] - x, pt[1] - y);
-            if (d < best) best = d;
-          }
-        }
-      }
-      return best;
+    // Scenery also stays out of the grandstand footprints and the
+    // pit building strip (start-straight local frame).
+    const clearOfStands = (x: number, y: number) => {
+      if (!standSpots.every(([sx, sy, r]) => Math.hypot(sx - x, sy - y) > r)) return false;
+      const dx = x - start[0], dy = y - start[1];
+      const along = dx * Math.cos(startHeading) + dy * Math.sin(startHeading);
+      const lateral = -dx * Math.sin(startHeading) + dy * Math.cos(startHeading);
+      if (Math.abs(along) < 92 && lateral < -17 && lateral > -42) return false;
+      return Math.hypot(dx, dy) > 55;
     };
-    const standSpots: [number, number][] = [[0, 34], [Math.floor(n * 0.3), 28], [Math.floor(n * 0.55), -28], [Math.floor(n * 0.8), 28]]
-      .map(([idx, off]) => offsetPoint(idx as number, off as number));
-    const clearOfStands = (x: number, y: number) =>
-      standSpots.every(([sx, sy]) => Math.hypot(sx - x, sy - y) > 42) &&
-      Math.hypot(start[0] - x, start[1] - y) > 60;
     const lowQ = quality0 === "low";
     const gltfLoader = new GLTFLoader();
     const loadModel = async (url: string) => (await gltfLoader.loadAsync(modelUrl(url))).scene;
@@ -1555,15 +1646,15 @@ export function Drive3D(props: Props) {
       for (let attempt = 0; attempt < 2600 && treeCount2 < treeTarget; attempt++) {
         const idx = Math.floor(rand() * n);
         const side = rand() > 0.5 ? 1 : -1;
-        const [ax, ay] = offsetPoint(idx, side * (27 + rand() * 68));
+        const [ax, ay] = offsetPoint(idx, side * (32 + rand() * 72));
         const cluster = 2 + Math.floor(rand() * 4);
         for (let k = 0; k < cluster && treeCount2 < treeTarget; k++) {
-          const x = ax + (rand() - 0.5) * 26;
-          const y = ay + (rand() - 0.5) * 26;
-          if (minTrackDist(x, y, 20) < 17.5 || !clearOfStands(x, y)) continue;
+          const x = ax + (rand() - 0.5) * 20;
+          const y = ay + (rand() - 0.5) * 20;
+          if (minTrackDist(x, y, 21) < 20 || !clearOfStands(x, y)) continue;
           const pick = rand();
           const kind = pick < 0.5 ? "pine" : pick < 0.8 ? "oak" : "def";
-          const h = kind === "pine" ? 9 + rand() * 6 : kind === "oak" ? 7 + rand() * 4.5 : 8 + rand() * 5;
+          const h = kind === "pine" ? 8 + rand() * 5 : kind === "oak" ? 6.5 + rand() * 4 : 7 + rand() * 4.5;
           const w = kind === "pine" ? h * 0.36 : h * 0.52;
           treePlaces[kind].push({
             x, y: groundYAt(idx, 34), z: y, rotY: rand() * Math.PI * 2, scale: [w, h, w],
@@ -1575,16 +1666,16 @@ export function Drive3D(props: Props) {
       const bushPlaces: Placement[] = [];
       for (let attempt = 0; attempt < 700 && bushPlaces.length < (lowQ ? 40 : 90); attempt++) {
         const idx = Math.floor(rand() * n);
-        const [x, y] = offsetPoint(idx, (rand() > 0.5 ? 1 : -1) * (15.5 + rand() * 26));
-        if (minTrackDist(x, y, 18) < 14.5 || !clearOfStands(x, y)) continue;
+        const [x, y] = offsetPoint(idx, (rand() > 0.5 ? 1 : -1) * (18 + rand() * 26));
+        if (minTrackDist(x, y, 18) < 16.5 || !clearOfStands(x, y)) continue;
         const h = 1.1 + rand() * 1.1;
         bushPlaces.push({ x, y: groundYAt(idx, 22), z: y, rotY: rand() * Math.PI * 2, scale: [h * 1.7, h, h * 1.7] });
       }
       const rockPlaces: Placement[] = [];
       for (let attempt = 0; attempt < 400 && rockPlaces.length < 34; attempt++) {
         const idx = Math.floor(rand() * n);
-        const [x, y] = offsetPoint(idx, (rand() > 0.5 ? 1 : -1) * (17 + rand() * 44));
-        if (minTrackDist(x, y, 18) < 15 || !clearOfStands(x, y)) continue;
+        const [x, y] = offsetPoint(idx, (rand() > 0.5 ? 1 : -1) * (20 + rand() * 44));
+        if (minTrackDist(x, y, 18) < 17 || !clearOfStands(x, y)) continue;
         const h = 0.8 + rand() * 1.1;
         rockPlaces.push({ x, y: groundYAt(idx, 26), z: y, rotY: rand() * Math.PI * 2, scale: [h * 2.6, h, h * 3.2] });
       }
@@ -1595,7 +1686,11 @@ export function Drive3D(props: Props) {
         for (const side of [-15.5, 15.5]) {
           if (side < 0 && (idx < n * 0.045 || idx > n * 0.955)) continue; // pit lane/building side
           const [x, y] = offsetPoint(idx, side);
-          if (minTrackDist(x, y, 16) < 13.8) continue;
+          const fh = headingAt(idx);
+          const fHalf = (fenceStepM + 0.4) / 2;
+          if (minTrackDist(x, y, 16) < 14.6) continue;
+          if (minTrackDist(x + Math.cos(fh) * fHalf, y + Math.sin(fh) * fHalf, 16) < 14.2) continue;
+          if (minTrackDist(x - Math.cos(fh) * fHalf, y - Math.sin(fh) * fHalf, 16) < 14.2) continue;
           fencePlaces.push({ x, y: groundYAt(idx, 15.5), z: y, rotY: -headingAt(idx), scale: [fenceStepM + 0.4, 2.6, 0.25] });
         }
       }
@@ -1632,13 +1727,10 @@ export function Drive3D(props: Props) {
           }
         }
       }
-      const lightPlaces: Placement[] = [];
-      for (let i = 0; i < floodCount; i++) {
-        const idx = Math.floor((i / floodCount) * n);
-        const side = i % 2 ? 17 : -17;
-        const [x, y] = offsetPoint(idx, side);
-        lightPlaces.push({ x, y: groundYAt(idx, 17), z: y, rotY: -headingAt(idx) + (side > 0 ? Math.PI : 0), scale: [2.4, 16.5, 1.3] });
-      }
+      const lightPlaces: Placement[] = floodSpots.map((spot) => ({
+        x: spot.x, y: groundYAt(spot.idx, 20), z: spot.y,
+        rotY: -headingAt(spot.idx) + (spot.side > 0 ? Math.PI : 0), scale: [2.4, 15, 1.3] as [number, number, number],
+      }));
       const results = await Promise.allSettled(jobs.map(async ([url, build]) => {
         const template = await loadModel(url);
         if (!disposed) build(template);
@@ -1820,59 +1912,87 @@ export function Drive3D(props: Props) {
           }
           skidMesh.instanceMatrix.needsUpdate = true;
         }
-        // Close chase camera: the car stays large in frame; the camera
-        // eases back/up and aims a little further ahead with speed.
-        // Height/distance multipliers + FOV effect come from settings.
-        // Camera looks into the corner: it offsets opposite the steer
-        // and aims toward the apex side, so the road ahead opens up.
+        // Chase camera (racing-game framing): car large in the lower
+        // centre, horizon level, track + apex ahead visible. Phone
+        // landscape gets a narrower vertical FOV so the wide aspect
+        // does not distort the edges. TV mode = high/far broadcast.
         const steerNow = car.steer ?? 0;
-        const back = (8.6 + speed * 0.02) * (st.cameraDistance ?? 1);
-        const up = (2.55 + speed * 0.006) * (st.cameraHeight ?? 1);
-        const latOff = -steerNow * Math.min(1.6, speed * 0.02);
+        const tvCam = st.cameraMode === "tv";
+        const back = (tvCam ? 15.5 : 7.4 + speed * 0.016) * (st.cameraDistance ?? 1);
+        const up = (tvCam ? 6.8 : 2.3 + speed * 0.005) * (st.cameraHeight ?? 1);
+        const latOff = tvCam ? 0 : -steerNow * Math.min(1.3, speed * 0.018);
         // Velocity feed-forward cancels chase lag (at 58 m/s a plain
         // lerp trails ~13 m extra and the car shrinks in frame).
         const desired = new THREE.Vector3(
-          car.x + car.vx * 0.07 - fx * back - fy * latOff, carY + up,
-          car.y + car.vy * 0.07 - fy * back + fx * latOff);
-        const lookAhead = 7 + speed * 0.13;
-        const lookLat = steerNow * Math.min(4.5, speed * 0.055);
-        const desiredLook = new THREE.Vector3(
-          car.x + fx * lookAhead - fy * lookLat, carY + 0.72, car.y + fy * lookAhead + fx * lookLat);
-        if (camPos.distanceTo(desired) > 25) {
-          // First frame / reset / teleport: snap instead of a long swoop
-          // during which the car is out of frame.
+          car.x + car.vx * 0.06 - fx * back - fy * latOff, carY + up,
+          car.y + car.vy * 0.06 - fy * back + fx * latOff);
+        // Never clip through walls/structures on hairpins: pull the
+        // camera toward the car until it is back over the circuit.
+        for (const pull of [1, 0.78, 0.58, 0.4]) {
+          const px = car.x + (desired.x - car.x) * pull;
+          const pz = car.y + (desired.z - car.y) * pull;
+          // Over the circuit/runoff is safe (structures clear >= 19 m
+          // from the centreline); only pull in when the camera has
+          // swung outside the runoff toward a wall/structure.
+          if (minTrackDist(px, pz, 20) <= 13 || pull === 0.4) {
+            desired.x = px; desired.z = pz;
+            desired.y = carY + up * (0.55 + 0.45 * pull);
+            break;
+          }
+        }
+        desired.y = Math.max(desired.y, elevAtXY(desired.x, desired.z) + up * 0.8);
+        const lookAhead = tvCam ? 11 : 8.5 + speed * 0.11;
+        const lookLat = tvCam ? 0 : steerNow * Math.min(4, speed * 0.05);
+        const lookX = car.x + fx * lookAhead - fy * lookLat;
+        const lookZ = car.y + fy * lookAhead + fx * lookLat;
+        const desiredLook = new THREE.Vector3(lookX, elevAtXY(lookX, lookZ) + 0.85, lookZ);
+        if (camPos.distanceTo(desired) > 18 || camPos.distanceTo(new THREE.Vector3(car.x, carY, car.y)) < 4.2) {
+          // First frame / reset / teleport / mode switch: snap instead
+          // of a long swoop through the car or trackside structures.
           camPos.copy(desired);
           lookTarget.copy(desiredLook);
         }
-        camPos.lerp(desired, 1 - Math.exp(-dt * (4.6 + speed * 0.05)));
+        camPos.lerp(desired, 1 - Math.exp(-dt * (5.2 + speed * 0.05)));
         camera.position.copy(camPos);
+        camera.up.set(0, 1, 0);
         // Subtle speed/off-track shake (chase only; cockpit shakes more).
-        const shake = (car.offTrack ? 0.05 : 0.012) * Math.min(1, speed / 55);
-        if (shake > 0.004 && !st.photoMode) {
+        const shake = (car.offTrack ? 0.04 : 0.01) * Math.min(1, speed / 55);
+        if (shake > 0.004 && !st.photoMode && !tvCam) {
           camera.position.y += Math.sin(now / 31) * shake;
           camera.position.x += Math.sin(now / 47) * shake * 0.6;
         }
-        lookTarget.lerp(desiredLook, 1 - Math.exp(-dt * 7));
+        lookTarget.lerp(desiredLook, 1 - Math.exp(-dt * 7.5));
         camera.lookAt(lookTarget);
-        const targetFov = st.fovEffect === false ? 62 : 59 + Math.min(11, speed * 0.12);
+        const aspect = host.clientWidth / Math.max(1, host.clientHeight);
+        const baseFov = tvCam ? 44 : aspect > 1.9 ? 52 : aspect > 1.35 ? 56 : 64;
+        const targetFov = st.fovEffect === false ? baseFov : baseFov + Math.min(8, speed * 0.09);
         if (Math.abs(camera.fov - targetFov) > 0.05) {
           camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 2.2));
           camera.updateProjectionMatrix();
         }
-        if (st.cameraMode === "cockpit" && !st.photoMode) {
-          // Driver eye point: just above/behind the halo, looking ahead.
-          const cShake = (car.offTrack ? 0.035 : 0.01) * Math.min(1, speed / 50);
+        if ((st.cameraMode === "cockpit" || st.cameraMode === "nose" || st.cameraMode === "pod") && !st.photoMode) {
+          // Eye points: cockpit = driver eye above/behind halo;
+          // nose = front-wing tip; pod = airbox T-cam looking over
+          // the halo. All look well ahead toward the apex side.
+          const eye = st.cameraMode === "nose"
+            ? { fwd: 2.2, up: 0.78, lat: 0, lookUp: 0.52, fov: 60 }
+            : st.cameraMode === "pod"
+              ? { fwd: -0.55, up: 1.66, lat: 0, lookUp: 0.72, fov: 56 }
+              : { fwd: 0.2, up: 1.42, lat: 0.14, lookUp: 0.78, fov: 62 };
+          const cShake = (car.offTrack ? 0.03 : 0.008) * Math.min(1, speed / 50);
           camera.position.set(
-            car.x + fx * 0.55 - fy * (car.steer ?? 0) * 0.14,
-            carY + 1.32 + Math.sin(now / 29) * cShake,
-            car.y + fy * 0.55 + fx * (car.steer ?? 0) * 0.14);
-          camera.lookAt(
-            car.x + fx * 42 - fy * (car.steer ?? 0) * 5,
-            carY + 0.78,
-            car.y + fy * 42 + fx * (car.steer ?? 0) * 5);
-          const cockpitFov = st.fovEffect === false ? 66 : 66 + Math.min(6, speed * 0.07);
-          if (Math.abs(camera.fov - cockpitFov) > 0.05) {
-            camera.fov += (cockpitFov - camera.fov) * (1 - Math.exp(-dt * 2.2));
+            car.x + fx * eye.fwd - fy * steerNow * eye.lat,
+            carY + eye.up + Math.sin(now / 29) * cShake,
+            car.y + fy * eye.fwd + fx * steerNow * eye.lat);
+          camera.up.set(0, 1, 0);
+          const eyeLookX = car.x + fx * 45 - fy * steerNow * 5;
+          const eyeLookZ = car.y + fy * 45 + fx * steerNow * 5;
+          camera.lookAt(eyeLookX, elevAtXY(eyeLookX, eyeLookZ) + eye.lookUp, eyeLookZ);
+          camPos.copy(camera.position);
+          lookTarget.set(eyeLookX, elevAtXY(eyeLookX, eyeLookZ) + eye.lookUp, eyeLookZ);
+          const eyeFov = st.fovEffect === false ? eye.fov : eye.fov + Math.min(5, speed * 0.06);
+          if (Math.abs(camera.fov - eyeFov) > 0.05) {
+            camera.fov += (eyeFov - camera.fov) * (1 - Math.exp(-dt * 2.2));
             camera.updateProjectionMatrix();
           }
         }
@@ -2016,8 +2136,8 @@ export function Drive3D(props: Props) {
         mirrorCam.lookAt(carNow.x - fx2 * 60, mirrorY + 0.9, carNow.y - fy2 * 60);
         const w = host.clientWidth;
         const h = host.clientHeight;
-        const mw = Math.min(190, Math.floor(w * 0.22));
-        const mh = Math.floor(mw / 3.4);
+        const mw = Math.min(148, Math.floor(w * 0.165));
+        const mh = Math.floor(mw / 3.8);
         const mx = Math.floor((w - mw) / 2);
         const my = h - mh - 8;
         const playerWasVisible = player.group.visible;
