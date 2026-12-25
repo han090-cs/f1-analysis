@@ -23,6 +23,7 @@ import { MOMENTS } from "./moments";
 import {
   STR,
   buildSeries,
+  loadErrorText,
   fmtLap,
   regress,
   teamColor,
@@ -135,12 +136,13 @@ export function App() {
     };
   }, []);
 
-  const latest = useQuery({ queryKey: ["latest"], queryFn: () => api.latestRace({}), retry: 2 });
+  const latest = useQuery({ queryKey: ["latest"], queryFn: ({ signal }) => api.latestRace({ signal }), retry: false });
   const season = seasonSel ?? latest.data?.season ?? CURRENT_YEAR;
 
-  const seasonQ = useQuery({
+  const seasonQ = useQuery<SeasonData>({
     queryKey: ["season", season],
-    queryFn: () => api.getSeason({ season, force: false }),
+    queryFn: ({ signal }) => api.getSeason({ season, force: false, signal }),
+    retry: false,
     // Fallback: if the "latest race" lookup fails (Jolpica rate-limit /
     // network), still load the current season instead of leaving the
     // track map blank forever.
@@ -164,9 +166,10 @@ export function App() {
         : 1;
   const round = roundSel ?? defaultRound;
 
-  const raceQ = useQuery({
+  const raceQ = useQuery<RaceData>({
     queryKey: ["race", season, round],
-    queryFn: () => api.getRace({ season, round, force: false }),
+    queryFn: ({ signal }) => api.getRace({ season, round, force: false, signal }),
+    retry: false,
     enabled: Boolean(seasonData),
     placeholderData: () => {
       try {
@@ -182,11 +185,16 @@ export function App() {
 
   const refresh = useMutation({
     mutationFn: async () => {
-      await api.getSeason({ season, force: true });
-      await api.getRace({ season, round, force: true });
-      await api.getSeasonAnalysis({ season, force: true }).catch(() => null);
+      const settled = await Promise.allSettled([
+        api.getSeason({ season, force: true }),
+        api.getRace({ season, round, force: true }),
+        api.getSeasonAnalysis({ season, force: true }),
+      ]);
+      const failed = settled.find(
+        (r): r is PromiseRejectedResult => r.status === "rejected",
+      );
+      if (failed) throw failed.reason;
     },
-    onError: () => {},
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["season", season] });
       void queryClient.invalidateQueries({ queryKey: ["race", season, round] });
@@ -283,6 +291,29 @@ export function App() {
   // (latest fails -> season loads anyway), so exactly one shows.
   const isLoadingAny = latest.isLoading || seasonQ.isLoading || raceQ.isLoading;
   const isErrorAny = latest.isError || seasonQ.isError || raceQ.isError;
+  // Skeleton watchdog: the api layer deadlines every load at ~15 s,
+  // but if anything still hangs past that, swap the skeleton for an
+  // error + Retry instead of spinning forever.
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+  useEffect(() => {
+    if (!isLoadingAny) {
+      setLoadTimedOut(false);
+      return;
+    }
+    const id = window.setTimeout(() => setLoadTimedOut(true), 15_000);
+    return () => window.clearTimeout(id);
+  }, [isLoadingAny, season, round]);
+  const loadError = seasonQ.error ?? raceQ.error ?? latest.error;
+  const showLoadError = !isOfflineTab && (loadTimedOut || (isErrorAny && !isLoadingAny));
+  const retryAll = async () => {
+    setLoadTimedOut(false);
+    await queryClient.cancelQueries({ queryKey: ["latest"] });
+    await queryClient.cancelQueries({ queryKey: ["season", season] });
+    await queryClient.cancelQueries({ queryKey: ["race", season, round] });
+    void latest.refetch();
+    void seasonQ.refetch();
+    void raceQ.refetch();
+  };
   const fallbackSeason: SeasonData = {
     season, races: [], driverStandings: [], constructorStandings: [],
     pointsProgression: [], completedRounds: 0,
@@ -506,7 +537,7 @@ export function App() {
         )}
 
         {tabBar}
-        {isLoadingAny && !race && !isOfflineTab && (
+        {isLoadingAny && !loadTimedOut && !race && !isOfflineTab && (
           <div className="py-10" role="status" aria-label={t.loading}>
             <p className="text-center text-[var(--dim)]">{t.loading}</p>
             <div className="mx-auto mt-6 max-w-2xl space-y-3" aria-hidden="true">
@@ -516,25 +547,47 @@ export function App() {
             </div>
           </div>
         )}
-        {isErrorAny && !isLoadingAny && !race && !isOfflineTab && (
-          <div className="py-16 text-center">
-            <p className="text-[var(--dim)]">{t.loadError}</p>
-            <button
-              type="button"
-              className="text-link font-bold"
-              onClick={() => {
-                void latest.refetch();
-                void seasonQ.refetch();
-                void raceQ.refetch();
-              }}
-            >
+        {showLoadError && !race && (
+          <div className="py-16 text-center" role="alert">
+            <p className="text-[var(--dim)]">
+              {loadTimedOut && !loadError ? t.loadTimeout : loadErrorText(t, loadError)}
+            </p>
+            <button type="button" className="text-link font-bold" onClick={() => void retryAll()}>
+              {t.retry}
+            </button>
+          </div>
+        )}
+        {showLoadError && race && (
+          <div className="data-error mt-3" role="alert">
+            <span>
+              {loadTimedOut && !loadError ? t.loadTimeout : loadErrorText(t, loadError)}{" "}
+              {lang === "my" ? "အဟောင်း data ကို ပြထားသည်။" : "Showing the last loaded data."}
+            </span>
+            <button type="button" className="text-link font-bold" onClick={() => void retryAll()}>
+              {t.retry}
+            </button>
+          </div>
+        )}
+        {refresh.isError && !showLoadError && (
+          <div className="data-error mt-3" role="alert">
+            <span>{loadErrorText(t, refresh.error)}</span>
+            <button type="button" className="text-link font-bold" onClick={() => refresh.mutate()}>
               {t.retry}
             </button>
           </div>
         )}
 
         <div className="pt-6">
-          <Suspense fallback={<p className="py-10 text-[var(--dim)]">{t.loading}</p>}>
+          <Suspense fallback={(
+            <div className="py-10" role="status" aria-label={t.loading}>
+              <p className="text-center text-[var(--dim)]">{t.loading}</p>
+              <div className="mx-auto mt-6 max-w-2xl space-y-3" aria-hidden="true">
+                {[92, 78, 86].map((w, i) => (
+                  <div key={i} className="skeleton-bar" style={{ width: `${w}%` }} />
+                ))}
+              </div>
+            </div>
+          )}>
           {tab === "drive" && <DriveMode race={race ?? null} lang={lang} />}
           {tab === "wind" && <WindTunnelTab lang={lang} />}
           {tab === "game" && <GameTab race={race ?? null} lang={lang} />}
@@ -882,7 +935,7 @@ function SprintTable({ race, lang }: { race: RaceData; lang: Lang }) {
       >
         {lang === "my" ? "Sprint race ရလဒ်" : "Sprint race result"}
       </SectionTitle>
-      <div className="overflow-x-auto">
+      <><p className="scroll-hint" aria-hidden="true">{STR[lang].scrollHint}</p><div className="table-scroll" tabIndex={0}>
         <table className="w-full border-collapse text-left text-sm sm:text-base">
           <tbody>
             {race.sprint.map((r) => (
@@ -902,7 +955,7 @@ function SprintTable({ race, lang }: { race: RaceData; lang: Lang }) {
             ))}
           </tbody>
         </table>
-      </div>
+      </div></>
     </section>
   );
 }
@@ -981,7 +1034,7 @@ function PitAnalysis({ race, series, t }: { race: RaceData; series: Map<string, 
   return (
     <section>
       <SectionTitle note={t.pitNote}>{t.pitAnalysis}</SectionTitle>
-      <div className="overflow-x-auto">
+      <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
         <table className="w-full border-collapse text-left text-sm sm:text-base">
           <thead>
             <tr className="eyebrow">
@@ -1041,7 +1094,7 @@ function PitAnalysis({ race, series, t }: { race: RaceData; series: Map<string, 
               })}
           </tbody>
         </table>
-      </div>
+      </div></>
     </section>
   );
 }
@@ -1084,7 +1137,7 @@ function Degradation({
   return (
     <section>
       <SectionTitle note={t.degradationNote}>{t.degradation}</SectionTitle>
-      <div className="overflow-x-auto">
+      <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
         <table className="w-full border-collapse text-left text-sm sm:text-base">
           <thead>
             <tr className="eyebrow">
@@ -1115,7 +1168,7 @@ function Degradation({
             ))}
           </tbody>
         </table>
-      </div>
+      </div></>
     </section>
   );
 }
@@ -1148,16 +1201,16 @@ function ResultsTable({ race, t }: { race: RaceData; t: Strings }) {
   return (
     <section>
       <SectionTitle>{t.results}</SectionTitle>
-      <div className="overflow-x-auto">
+      <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
         <table className="w-full border-collapse text-left text-sm sm:text-base">
           <thead>
             <tr className="eyebrow">
               <th className="rule py-2 pr-3 font-normal">#</th>
               <th className="rule py-2 pr-3 font-normal">{t.drivers}</th>
-              <th className="rule hidden py-2 pr-3 font-normal sm:table-cell">{t.grid}</th>
+              <th className="rule py-2 pr-3 font-normal">{t.grid}</th>
               <th className="rule py-2 pr-3 font-normal">{t.laps}</th>
               <th className="rule py-2 pr-3 font-normal">{t.status}</th>
-              <th className="rule hidden py-2 pr-3 font-normal sm:table-cell">{t.fastestLap}</th>
+              <th className="rule py-2 pr-3 font-normal">{t.fastestLap}</th>
               <th className="rule py-2 text-right font-normal">{t.points}</th>
             </tr>
           </thead>
@@ -1173,16 +1226,16 @@ function ResultsTable({ race, t }: { race: RaceData; t: Strings }) {
                     <span className="hidden text-sm text-[var(--dim)] md:inline">{r.driver.constructorName}</span>
                   </span>
                 </td>
-                <td className="tnum hidden py-2 pr-3 sm:table-cell">{r.grid === 0 ? "PL" : r.grid}</td>
+                <td className="tnum py-2 pr-3">{r.grid === 0 ? "PL" : r.grid}</td>
                 <td className="tnum py-2 pr-3">{r.laps}</td>
                 <td className="tnum py-2 pr-3">{resultStatusText(r, winnerLaps)}</td>
-                <td className="tnum hidden py-2 pr-3 sm:table-cell">{r.fastestLapTime ?? "—"}</td>
+                <td className="tnum py-2 pr-3">{r.fastestLapTime ?? "—"}</td>
                 <td className="tnum py-2 text-right font-bold">{r.points}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </div></>
     </section>
   );
 }

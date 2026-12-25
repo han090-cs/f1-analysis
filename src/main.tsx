@@ -4,7 +4,9 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./theme.css";
 
-const queryClient = new QueryClient();
+// API layer already retries with backoff/deadline; React Query retrying on
+// top hung loading skeletons for minutes (2026-12-25 audit).
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 // Stale-chunk recovery: after a redeploy, a cached shell can reference a
 // hashed chunk that no longer exists. Reload once to fetch the fresh

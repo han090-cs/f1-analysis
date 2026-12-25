@@ -1,4 +1,4 @@
-import type { ApiResponse } from "./api";
+import { ApiError, type ApiResponse } from "./api";
 import type { api } from "./api";
 
 export type SeasonData = ApiResponse<typeof api, "getSeason">;
@@ -17,6 +17,10 @@ export const STR = {
     refreshing: "ယူနေသည်…",
     loading: "ဒေတာ ယူနေသည်…",
     loadError: "ဒေတာ မရပါ။ အင်တာနက် စစ်ပြီး ပြန်ကြိုးစားပါ။",
+    rateLimited: "Jolpica free API က request များလွန်းလို့ ခဏ ပိတ်ထားသည် (429)။",
+    loadTimeout: "ဒေတာ ယူတာ ကြာလွန်းလို့ ရပ်လိုက်သည်။ အင်တာနက် စစ်ပြီး ပြန်ကြိုးစားပါ။",
+    waitSeconds: "စက္ကန့် {n} ခန့် စောင့်ပြီး ပြန်ကြိုးစားပါ။",
+    scrollHint: "ဇယားကို ဘေးတိုက် ပွတ်ကြည့်ပါ →",
     retry: "ပြန်ကြိုးစား",
     winner: "အနိုင်ရသူ",
     fastestLap: "အမြန်ဆုံး lap",
@@ -150,6 +154,10 @@ export const STR = {
     refreshing: "Refreshing…",
     loading: "Loading data…",
     loadError: "Could not load data. Check the connection and retry.",
+    rateLimited: "The free Jolpica API is rate-limiting requests right now (429).",
+    loadTimeout: "Loading took too long and was stopped. Check the connection and retry.",
+    waitSeconds: "Wait about {n}s, then retry.",
+    scrollHint: "Swipe the table sideways →",
     retry: "Retry",
     winner: "Winner",
     fastestLap: "Fastest lap",
@@ -277,6 +285,20 @@ export const STR = {
 } as const;
 
 export type Strings = { [K in keyof (typeof STR)["en"]]: string };
+
+/** User-facing text for a data-load failure: 429 and timeouts get
+ *  their own honest message (with the server's wait when known)
+ *  instead of one generic error for everything. */
+export function loadErrorText(t: Strings, err: unknown): string {
+  if (err instanceof ApiError) {
+    if (err.code === "rate-limit") {
+      const secs = err.retryAfterMs ? Math.max(1, Math.ceil(err.retryAfterMs / 1000)) : null;
+      return secs ? `${t.rateLimited} ${t.waitSeconds.replace("{n}", String(secs))}` : t.rateLimited;
+    }
+    if (err.code === "timeout") return t.loadTimeout;
+  }
+  return t.loadError;
+}
 
 // Team colours (used only as 3px bars / dots / chart lines).
 const TEAM_COLORS: Record<string, string> = {

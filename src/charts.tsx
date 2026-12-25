@@ -110,20 +110,34 @@ export function LineChart({
   }, []);
 
   const geom = useMemo(() => {
-    const allX = series.flatMap((s) => s.points.map((p) => p.x));
-    const allY = series.flatMap((s) =>
-      s.points.map((p) => p.y).filter((y): y is number => y !== null),
+    // Non-finite values (NaN/Infinity from a computed series) are gaps,
+    // never plotted: one NaN used to poison the domain or break the
+    // polyline so a whole line vanished.
+    const finite = (v: number | null): v is number => v !== null && Number.isFinite(v);
+    const allX = series.flatMap((s) =>
+      s.points.filter((p) => finite(p.y) && Number.isFinite(p.x)).map((p) => p.x),
     );
+    const allY = series.flatMap((s) => s.points.map((p) => p.y).filter(finite));
     if (allX.length === 0 || allY.length === 0) return null;
     const xMin = Math.min(...allX);
     const xMax = Math.max(...allX);
     let yLo = Math.min(...allY);
     let yHi = Math.max(...allY);
-    if (yMin !== undefined) yLo = Math.min(yLo, yMin);
-    const pad = (yHi - yLo) * 0.06 || 1;
-    yLo -= reversedY ? 0 : pad;
-    yHi += pad;
-    if (reversedY) yLo = Math.max(0.5, yLo - 0.5);
+    if (yMin !== undefined && Number.isFinite(yMin)) yLo = Math.min(yLo, yMin);
+    // Pad BOTH ends of the domain (audit: lines sat on / below the
+    // bottom axis). Reversed (position) charts pad by half a place so
+    // P1 and the last car are never clipped by the plot edge; other
+    // charts pad 8% of span, with a floor for near-flat series.
+    const span = yHi - yLo;
+    if (reversedY) {
+      yLo = Math.max(0.4, yLo - 0.6);
+      yHi += 0.6;
+    } else {
+      const pad = Math.max(span * 0.08, Math.abs(yHi) * 0.01, 1e-6) || 1;
+      yLo -= pad;
+      yHi += pad;
+    }
+    if (!(yHi > yLo)) { yLo -= 0.5; yHi += 0.5; }
     // Size the left margin to the longest y label: fixed 54px clipped
     // lap-time labels ("1:31.500" rendered as ":31.500").
     const labelChars = Math.max(
@@ -134,11 +148,19 @@ export function LineChart({
     const m = { l: Math.min(96, Math.max(54, labelChars * 7 + 16)), r: 58, t: 14, b: 30 };
     const iw = Math.max(80, width - m.l - m.r);
     const ih = height - m.t - m.b;
-    const sx = (x: number) => m.l + (xMax === xMin ? iw / 2 : ((x - xMin) / (xMax - xMin)) * iw);
+    // Clamp into the plot box (2px inset for the stroke): even a
+    // point outside the padded domain stays visible on the edge
+    // instead of drawing below the axis / outside the SVG.
+    const clampX = (v: number) => Math.min(m.l + iw - 2, Math.max(m.l + 2, v));
+    const clampY = (v: number) => Math.min(m.t + ih - 2, Math.max(m.t + 2, v));
+    const sx = (x: number) =>
+      clampX(m.l + (xMax === xMin ? iw / 2 : ((x - xMin) / (xMax - xMin)) * iw));
     const sy = (y: number) =>
-      reversedY
-        ? m.t + ((y - yLo) / (yHi - yLo)) * ih
-        : m.t + ih - ((y - yLo) / (yHi - yLo)) * ih;
+      clampY(
+        reversedY
+          ? m.t + ((y - yLo) / (yHi - yLo)) * ih
+          : m.t + ih - ((y - yLo) / (yHi - yLo)) * ih,
+      );
     return { xMin, xMax, yLo, yHi, m, iw, ih, sx, sy };
   }, [series, width, height, reversedY, yMin, yFormat]);
 
@@ -162,11 +184,30 @@ export function LineChart({
     })
     .filter((e): e is NonNullable<typeof e> => e !== null)
     .sort((a, b) => a.labelY - b.labelY);
+  // De-overlap, then fit inside the plot: with 20 drivers the old
+  // forward-only pass pushed the last labels below the axis / out of
+  // the SVG. Compress spacing when needed and clamp both ends.
+  const labelTop = m.t + 6;
+  const labelBottom = height - m.b - 2;
+  const spacing =
+    ends.length > 1
+      ? Math.min(15, Math.max(9, (labelBottom - labelTop) / (ends.length - 1)))
+      : 15;
   for (let i = 1; i < ends.length; i++) {
     const prev = ends[i - 1];
     const cur = ends[i];
-    if (prev && cur && cur.labelY - prev.labelY < 15) cur.labelY = prev.labelY + 15;
+    if (prev && cur && cur.labelY - prev.labelY < spacing) cur.labelY = prev.labelY + spacing;
   }
+  for (let i = ends.length - 1; i >= 0; i--) {
+    const cur = ends[i];
+    if (!cur) continue;
+    cur.labelY = Math.min(cur.labelY, labelBottom - (ends.length - 1 - i) * spacing);
+    if (i > 0) {
+      const prev = ends[i - 1];
+      if (prev && prev.labelY > cur.labelY - spacing) prev.labelY = cur.labelY - spacing;
+    }
+  }
+  for (const e of ends) e.labelY = Math.min(labelBottom, Math.max(labelTop, e.labelY));
 
   const hoverRows =
     hoverX === null
@@ -175,7 +216,7 @@ export function LineChart({
           .map((s) => {
             let best: { x: number; y: number } | null = null;
             for (const p of s.points) {
-              if (p.y === null) continue;
+              if (p.y === null || !Number.isFinite(p.y)) continue;
               if (!best || Math.abs(p.x - hoverX) < Math.abs(best.x - hoverX)) {
                 best = { x: p.x, y: p.y };
               }
@@ -232,6 +273,7 @@ export function LineChart({
             </text>
           </g>
         ))}
+        <line x1={m.l} x2={width - m.r} y1={height - m.b} y2={height - m.b} stroke="#8a8578" strokeOpacity={0.7} strokeWidth={1} />
         {xTicks.map((v) => (
           <text key={v} x={sx(v)} y={height - 8} textAnchor="middle" fontSize={11} fill="#8a8578" className="tnum">
             {Math.round(v)}
@@ -248,7 +290,7 @@ export function LineChart({
           const segments: { x: number; y: number }[][] = [];
           let cur: { x: number; y: number }[] = [];
           for (const p of s.points) {
-            if (p.y === null) {
+            if (p.y === null || !Number.isFinite(p.y) || !Number.isFinite(p.x)) {
               if (cur.length) segments.push(cur);
               cur = [];
             } else {
@@ -258,16 +300,20 @@ export function LineChart({
           if (cur.length) segments.push(cur);
           return (
             <g key={s.id}>
-              {segments.map((seg, i) => (
-                <polyline
-                  key={i}
-                  points={seg.map((p) => `${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ")}
-                  fill="none"
-                  stroke={s.color}
-                  strokeWidth={1.8}
-                  strokeLinejoin="round"
-                />
-              ))}
+              {segments.map((seg, i) =>
+                seg.length === 1 && seg[0] ? (
+                  <circle key={i} cx={sx(seg[0].x)} cy={sy(seg[0].y)} r={2.4} fill={s.color} />
+                ) : (
+                  <polyline
+                    key={i}
+                    points={seg.map((p) => `${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join(" ")}
+                    fill="none"
+                    stroke={s.color}
+                    strokeWidth={1.8}
+                    strokeLinejoin="round"
+                  />
+                ),
+              )}
             </g>
           );
         })}

@@ -1,9 +1,13 @@
 // Replay commentary generated from real race data (lap positions, pit
 // stops, fastest lap, result). Lines are factual templates in Burmese and
 // English — no invented incidents. Voice uses the browser's Web Speech
-// TTS: a Burmese (my-MM) voice if the device has one, otherwise English,
-// and the text ticker always shows regardless.
+// TTS with the same language rules as the coach (voice.ts): English
+// mode speaks English with an explicitly selected en-US voice; Myanmar
+// mode speaks only when the device really has a my-* voice, otherwise
+// it stays silent and the text ticker (which always shows) carries the
+// line — never Burmese text through a non-Myanmar voice.
 import type { DriverSeries, RaceData } from "./lib";
+import { hasMyanmarVoice, pickEnglishVoice, pickMyanmarVoice } from "./voice";
 
 export interface CommentaryEvent {
   lap: number;
@@ -88,37 +92,41 @@ export function buildCommentary(race: RaceData, series: Map<string, DriverSeries
   return events.sort((a, b) => a.lap - b.lap);
 }
 
-/** Speak a line with a Burmese voice if available, else English. */
+let commentaryToken = 0;
+
+/**
+ * Speak one commentary line. English mode: English text, explicitly
+ * selected en-US voice, lang="en-US". Myanmar mode: Myanmar text only
+ * with a real my-* voice; without one, return false and let the text
+ * ticker carry the line (no garbled/wrong-language speech). A new call
+ * cancels the previous line; the short post-cancel delay stops Chrome
+ * swallowing the replacement utterance, and the token stops a stale
+ * delayed line speaking after a newer one.
+ */
 export function speakCommentary(textMy: string, textEn: string, preferMyanmar: boolean): boolean {
   try {
     const synth = window.speechSynthesis;
     if (!synth) return false;
-    const voices = synth.getVoices();
-    const myVoice = voices.find((v) => v.lang.toLowerCase().startsWith("my"));
-    const utterance = new SpeechSynthesisUtterance(
-      preferMyanmar && myVoice ? textMy : preferMyanmar ? textMy : textEn,
-    );
-    if (myVoice && preferMyanmar) {
-      utterance.voice = myVoice;
-      utterance.lang = myVoice.lang;
-    } else {
-      utterance.lang = preferMyanmar ? "my-MM" : "en-GB";
-    }
-    utterance.rate = 1.02;
+    const voice = preferMyanmar ? pickMyanmarVoice() : pickEnglishVoice();
+    if (!voice) return false;
+    const utterance = new SpeechSynthesisUtterance(preferMyanmar ? textMy : textEn);
+    utterance.voice = voice;
+    utterance.lang = preferMyanmar ? "my-MM" : "en-US";
+    utterance.rate = 0.98;
+    utterance.pitch = 1.0;
+    const token = ++commentaryToken;
     synth.cancel();
-    synth.speak(utterance);
+    window.setTimeout(() => {
+      if (token !== commentaryToken) return;
+      try {
+        synth.resume();
+        synth.speak(utterance);
+      } catch { /* ticker already shows the line */ }
+    }, 70);
     return true;
   } catch {
     return false;
   }
 }
 
-export function hasMyanmarVoice(): boolean {
-  try {
-    return window.speechSynthesis
-      ?.getVoices()
-      .some((v) => v.lang.toLowerCase().startsWith("my")) ?? false;
-  } catch {
-    return false;
-  }
-}
+export { hasMyanmarVoice };

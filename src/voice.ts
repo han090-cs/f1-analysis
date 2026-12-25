@@ -2,11 +2,22 @@
 // tips never talk over each other or nag. Toast text is the caller's
 // job and always shows; speech is best-effort on top of it.
 //
-// Myanmar honesty: many phones have NO my-MM voice installed. Reading
-// Burmese text with an English voice is garbled, so when no Myanmar
-// voice exists we speak the English version instead and the UI labels
-// that fallback (Myanmar text toast + English voice). If speech is
-// unavailable entirely, everything degrades to toast-only.
+// Language honesty (2026-12-25 fix — coach "wasn't English"):
+// - English mode speaks the English text with an explicitly selected
+//   en-US voice (natural/Google/Microsoft preferred) and lang="en-US".
+//   It never leaves the voice to the device default, which on many
+//   phones is a non-English voice that garbles English text.
+// - Myanmar mode speaks the Myanmar text ONLY when the device really
+//   has a my-* voice. Without one it stays silent and the Myanmar
+//   toast carries the words — Burmese text through an English (or any
+//   non-Myanmar) voice is garbled, and silently substituting English
+//   speech under a Myanmar UI read as the wrong language too.
+// - If no voice of the needed language exists at all, the line is
+//   toast-only (say() returns false, no cooldown consumed, so a later
+//   line can speak once voices finish loading / are installed).
+// Voices load asynchronously on Chrome/Android: the list is cached,
+// refreshed on voiceschanged, and a line that arrives before the list
+// loads waits briefly for voiceschanged instead of guessing.
 
 export type VoicePriority = 0 | 1 | 2 | 3; // low, normal, high, critical
 
@@ -33,30 +44,86 @@ export function speechAvailable(): boolean {
   return synth() !== null;
 }
 
+// ---- Voice selection ----
+let cachedVoices: SpeechSynthesisVoice[] = [];
+let voicesListenerInstalled = false;
+
+function refreshVoices(): SpeechSynthesisVoice[] {
+  const s = synth();
+  if (!s) return cachedVoices;
+  if (!voicesListenerInstalled) {
+    voicesListenerInstalled = true;
+    try {
+      s.addEventListener?.("voiceschanged", () => {
+        try { cachedVoices = s.getVoices(); } catch { /* keep cache */ }
+      });
+    } catch { /* older engines: getVoices() below still works */ }
+  }
+  try {
+    const fresh = s.getVoices();
+    if (fresh.length > 0) cachedVoices = fresh;
+  } catch { /* keep cache */ }
+  return cachedVoices;
+}
+
+const normLang = (lang: string) => lang.toLowerCase().replace(/_/g, "-");
+
+/** Quality bonus from the voice name: natural/neural voices first,
+ *  then Google, then Microsoft (per the en-US preference order). */
+function nameBonus(voice: SpeechSynthesisVoice): number {
+  const name = voice.name.toLowerCase();
+  let bonus = 0;
+  if (/natural|neural/.test(name)) bonus += 28;
+  if (name.includes("google")) bonus += 20;
+  if (name.includes("microsoft")) bonus += 14;
+  if (/premium|enhanced/.test(name)) bonus += 8;
+  if (name.includes("online")) bonus += 6;
+  if (voice.default) bonus += 3;
+  if (voice.localService) bonus += 2;
+  return bonus;
+}
+
+function pickByScore(
+  voices: SpeechSynthesisVoice[],
+  langScore: (lang: string) => number | null,
+): SpeechSynthesisVoice | null {
+  let best: SpeechSynthesisVoice | null = null;
+  let bestScore = -Infinity;
+  for (const voice of voices) {
+    const base = langScore(normLang(voice.lang));
+    if (base === null) continue;
+    const score = base + nameBonus(voice);
+    if (score > bestScore) {
+      bestScore = score;
+      best = voice;
+    }
+  }
+  return best;
+}
+
+/** Best English voice: en-US explicitly first (a plain en-US voice
+ *  still beats a fancy en-GB one), then other en-* variants. Null
+ *  when the device has no English voice at all. */
+export function pickEnglishVoice(): SpeechSynthesisVoice | null {
+  return pickByScore(refreshVoices(), (lang) =>
+    lang === "en-us" ? 100 : lang.startsWith("en-") ? 55 : lang === "en" ? 50 : null);
+}
+
+/** Best Myanmar voice (my-MM first), or null when none is installed. */
+export function pickMyanmarVoice(): SpeechSynthesisVoice | null {
+  return pickByScore(refreshVoices(), (lang) =>
+    lang === "my-mm" ? 100 : lang.startsWith("my-") ? 80 : lang === "my" ? 75 : null);
+}
+
 /** True when the device actually has a Myanmar (my-*) voice. Voices
  *  load async on some browsers; callers re-check on voiceschanged. */
 export function hasMyanmarVoice(): boolean {
-  const s = synth();
-  if (!s) return false;
-  try {
-    return s.getVoices().some((v) => /^my([-_]|$)/i.test(v.lang));
-  } catch {
-    return false;
-  }
+  return pickMyanmarVoice() !== null;
 }
 
-function pickVoice(lang: "en" | "my"): SpeechSynthesisVoice | null {
-  const s = synth();
-  if (!s) return null;
-  const voices = s.getVoices();
-  if (lang === "my") {
-    return voices.find((v) => /^my([-_]|$)/i.test(v.lang)) ?? null;
-  }
-  return (
-    voices.find((v) => /^en[-_]GB/i.test(v.lang)) ??
-    voices.find((v) => /^en([-_]|$)/i.test(v.lang)) ??
-    null
-  );
+/** Voice a line in this mode would use, or null = toast-only. */
+function voiceForMode(lang: "en" | "my"): SpeechSynthesisVoice | null {
+  return lang === "my" ? pickMyanmarVoice() : pickEnglishVoice();
 }
 
 class VoiceQueue {
@@ -67,9 +134,24 @@ class VoiceQueue {
   private duck: ((on: boolean) => void) | null = null;
   private generation = 0;
   private unlocked = false;
+  private lastCancelAt = 0;
+  private timers = new Set<number>();
 
   get isUnlocked(): boolean {
     return this.unlocked;
+  }
+
+  private later(fn: () => void, ms: number): void {
+    const id = window.setTimeout(() => {
+      this.timers.delete(id);
+      fn();
+    }, ms);
+    this.timers.add(id);
+  }
+
+  private clearTimers(): void {
+    for (const id of this.timers) window.clearTimeout(id);
+    this.timers.clear();
   }
 
   /**
@@ -79,17 +161,23 @@ class VoiceQueue {
    * the coach tips run on a 500 ms interval, so without this unlock
    * the coach never spoke on phones. A volume-0 utterance inside the
    * gesture primes the engine; getVoices() warms the async voice list.
+   * Safe to call on every tap: once unlocked it only resumes/warms
+   * and never cancels a line that is speaking.
    */
   unlock(): boolean {
     const s = synth();
     if (!s) return false;
     try {
       s.resume(); // Chrome can leave synth stuck in "paused"
-      s.getVoices();
+      refreshVoices(); // warms the async list + installs voiceschanged
       if (!this.unlocked) {
         const u = new SpeechSynthesisUtterance(".");
+        u.lang = "en-US";
+        const voice = pickEnglishVoice();
+        if (voice) u.voice = voice;
         u.volume = 0;
-        u.rate = 2;
+        u.rate = 1;
+        u.pitch = 1;
         u.onend = () => { this.unlocked = true; };
         u.onerror = () => { /* stay locked; next tap retries */ };
         s.speak(u);
@@ -112,17 +200,23 @@ class VoiceQueue {
     return this.speaking !== null;
   }
 
-  /** Stop everything (toggle off / unmount / pause). */
+  /** Stop everything (toggle off / unmount / pause). Bumping the
+   *  generation makes every pending timer/utterance callback from
+   *  before the cancel a no-op, so nothing resurrects afterwards. */
   cancelAll(): void {
     this.generation += 1;
     this.queue = [];
     this.speaking = null;
+    this.clearTimers();
+    this.lastCancelAt = Date.now();
     try { synth()?.cancel(); } catch { /* noop */ }
     this.duck?.(false);
   }
 
   /**
    * Enqueue a line. Rules (not-too-frequent by design):
+   * - toast-only modes (Myanmar without a my voice, English without
+   *   an en voice) return false immediately, consuming no cooldown;
    * - same key repeats are dropped inside `cooldownMs`;
    * - low/normal lines need a 5.5 s gap since the last line started,
    *   otherwise they are dropped (stale advice is worse than silence);
@@ -133,6 +227,10 @@ class VoiceQueue {
   say(line: QueuedLine & { cooldownMs?: number }): boolean {
     const s = synth();
     if (!s) return false;
+    // Language gate first: if the voice list has loaded and has no
+    // voice for this mode, the toast stands alone. (Empty list =
+    // still loading; speak() waits briefly for voiceschanged.)
+    if (refreshVoices().length > 0 && !voiceForMode(line.lang)) return false;
     const now = Date.now();
     const cooldown = line.cooldownMs ?? 15000;
     if (now - (this.lastKeyAt.get(line.key) ?? 0) < cooldown) return false;
@@ -150,9 +248,13 @@ class VoiceQueue {
     const item: QueuedLine = { ...line };
     if (line.priority === 3 && this.speaking) {
       // Interrupt: cancel current, drop queued low/normal lines.
+      // Chrome can swallow an utterance spoken in the same tick as
+      // cancel(), so the interrupting line starts after a short
+      // settle delay (speak() enforces it via lastCancelAt).
       this.generation += 1;
       this.queue = this.queue.filter((q) => q.priority >= 2);
       this.speaking = null;
+      this.lastCancelAt = Date.now();
       try { s.cancel(); } catch { /* noop */ }
       this.duck?.(false);
     }
@@ -172,52 +274,85 @@ class VoiceQueue {
     return true;
   }
 
-  private speak(item: QueuedLine): void {
+  private speak(item: QueuedLine, waitedForVoices = false): void {
     const s = synth();
     if (!s) return;
     const gen = this.generation;
-    // Myanmar text needs a Myanmar voice; without one, speak English
-    // (the Myanmar toast still shows the exact words).
-    const useMy = item.lang === "my" && hasMyanmarVoice();
-    const text = useMy ? item.my : item.en;
-    const u = new SpeechSynthesisUtterance(text);
-    u.lang = useMy ? "my-MM" : "en-GB";
-    const voice = pickVoice(useMy ? "my" : "en");
-    if (voice) u.voice = voice;
-    u.rate = item.priority >= 2 ? 1.12 : 1.04;
-    u.pitch = 0.95;
-    // Audible floor: a low coach-volume slider must not bury the
-    // coach under the engine on a phone speaker (0 stays silent).
-    u.volume = item.volume <= 0 ? 0 : Math.max(0.65, Math.min(1, item.volume));
     this.speaking = item;
     this.lastStartedAt = Date.now();
-    this.duck?.(true);
-    const done = () => {
-      if (gen !== this.generation) return;
+    const finish = () => {
+      if (gen !== this.generation || this.speaking !== item) return;
       this.speaking = null;
       this.duck?.(false);
       const next = this.queue.shift();
       if (next) this.speak(next);
     };
-    u.onend = done;
+    // Chrome quirk: speak() in the same tick as cancel() can be
+    // dropped. Wait out the settle window after any cancel.
+    const sinceCancel = Date.now() - this.lastCancelAt;
+    if (sinceCancel < 70) {
+      this.later(() => {
+        if (gen === this.generation && this.speaking === item) {
+          this.speak(item, waitedForVoices);
+        }
+      }, 70 - sinceCancel);
+      return;
+    }
+    const voices = refreshVoices();
+    const voice = voiceForMode(item.lang);
+    if (!voice && voices.length === 0 && !waitedForVoices) {
+      // Voice list has not loaded yet (common on Android Chrome):
+      // wait for voiceschanged, with a timeout, then decide with the
+      // real list instead of letting the engine pick a default voice
+      // in some other language.
+      let settled = false;
+      const retry = () => {
+        if (settled) return;
+        settled = true;
+        try { s.removeEventListener?.("voiceschanged", retry); } catch { /* noop */ }
+        if (gen === this.generation && this.speaking === item) {
+          this.speak(item, true);
+        }
+      };
+      try { s.addEventListener?.("voiceschanged", retry); } catch { /* timeout covers it */ }
+      this.later(retry, 900);
+      return;
+    }
+    if (!voice) {
+      // No voice for this language: toast-only, never garbled speech.
+      finish();
+      return;
+    }
+    const useMy = item.lang === "my";
+    const text = useMy ? item.my : item.en;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = useMy ? "my-MM" : "en-US";
+    u.voice = voice;
+    u.rate = 0.98;
+    u.pitch = 1.0;
+    // Audible floor: a low coach-volume slider must not bury the
+    // coach under the engine on a phone speaker (0 stays silent).
+    u.volume = item.volume <= 0 ? 0 : Math.max(0.65, Math.min(1, item.volume));
+    this.duck?.(true);
+    u.onend = finish;
     u.onerror = (e) => {
       // Blocked by autoplay policy: forget the unlock so the next
       // tap on SOUND re-primes speech inside a gesture.
       if ((e as SpeechSynthesisErrorEvent).error === "not-allowed") this.unlocked = false;
-      done();
+      finish();
     };
     try {
       s.resume(); // unstick Chrome's paused synth before speaking
       s.speak(u);
     } catch {
-      done();
+      finish();
       return;
     }
     // Safety: some browsers never fire onend for a cancelled/empty
     // utterance — unblock the queue after a generous estimate.
-    const estMs = Math.min(14000, 1800 + text.length * 85);
-    window.setTimeout(() => {
-      if (gen === this.generation && this.speaking === item && !s.speaking) done();
+    const estMs = Math.min(16000, 2000 + text.length * 95);
+    this.later(() => {
+      if (gen === this.generation && this.speaking === item && !s.speaking) finish();
     }, estMs);
   }
 }

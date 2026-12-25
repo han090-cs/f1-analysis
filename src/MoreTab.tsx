@@ -27,7 +27,7 @@ const M = {
     haptics: "Haptics / vibration (Drive)", spatial: "Spatial sound — engine behind, tyres sides, rivals placed (headphones, off by default)",
     helmetView: "Helmet / visor view (cockpit)", cameraShake: "Camera shake (Drive 3D)",
     coachVolume: "Coach voice volume", startSeq: "Start sequence (driver walk-up, skippable)",
-    on: "On", off: "Off",
+    on: "On", off: "Off", expandHint: "Tap to open",
     shortcuts: "Keyboard shortcuts",
     shortcutsNote: "Shortcuts work when you are not typing in a search box or select.",
     credits: "Credits & licences",
@@ -61,7 +61,7 @@ const M = {
     haptics: "Haptics / တုန်ခါမှု (Drive)", spatial: "Spatial sound — engine နောက်မှာ၊ tyre ဘေးမှာ၊ rival နေရာအတိုင်း (နားကြပ်၊ default ပိတ်)",
     helmetView: "Helmet / visor view (cockpit)", cameraShake: "Camera shake (Drive 3D)",
     coachVolume: "Coach အသံ volume", startSeq: "Start sequence (driver လျှောက်ဝင်၊ ကျော်နိုင်)",
-    on: "ဖွင့်", off: "ပိတ်",
+    on: "ဖွင့်", off: "ပိတ်", expandHint: "ဖွင့်ကြည့်ရန် နှိပ်ပါ",
     shortcuts: "Keyboard shortcut များ",
     shortcutsNote: "Search box သို့မဟုတ် select တွင် စာရိုက်နေချိန် မဟုတ်လျှင် shortcut များ အလုပ်လုပ်သည်။",
     credits: "Credits နှင့် licence များ",
@@ -129,15 +129,32 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
   const [settings, setSettings] = useState<F1Settings>(() => loadSettings());
   const update = (patch: Partial<F1Settings>) => setSettings(saveSettings(patch));
   const toggle = (label: string, value: boolean, onChange: (v: boolean) => void) => (
-    <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
-      <span className="min-w-52 font-bold">{label}</span>
+    <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
+      <span className="min-w-40 font-bold sm:min-w-52">{label}</span>
       <button type="button" className="driver-toggle" aria-pressed={value} aria-label={`${label} ${t.on}`} onClick={() => onChange(true)}>{t.on}</button>
       <button type="button" className="driver-toggle" aria-pressed={!value} aria-label={`${label} ${t.off}`} onClick={() => onChange(false)}>{t.off}</button>
     </div>
   );
+  const slider = (
+    id: string, label: string, value: number, display: string,
+    min: number, max: number, step: number, onChange: (v: number) => void,
+  ) => (
+    <div className="settings-slider" key={id}>
+      <div className="settings-slider-head">
+        <label htmlFor={id}>{label}</label>
+        <span className="tnum font-bold">{display}</span>
+      </div>
+      <input
+        id={id} type="range" min={min} max={max} step={step} value={value}
+        aria-label={label}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="scrub"
+      />
+    </div>
+  );
   const choice = <T extends string>(label: string, value: T, options: [T, string][], onChange: (v: T) => void) => (
-    <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
-      <span className="min-w-52 font-bold">{label}</span>
+    <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
+      <span className="min-w-40 font-bold sm:min-w-52">{label}</span>
       {options.map(([v, label2]) => (
         <button key={v} type="button" className="driver-toggle" aria-pressed={value === v} aria-label={`${label} ${label2}`} onClick={() => onChange(v)}>
           {label2}
@@ -147,7 +164,7 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
   );
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-5">
       <h3 className="serif text-2xl font-bold">{t.title}</h3>
 
       <section>
@@ -156,19 +173,17 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
         <div className="mt-2">
           {choice(t.units, settings.units, [["kmh", t.kmh], ["mph", t.mph]], (v) => update({ units: v }))}
           {toggle(t.sound, settings.sound, (v) => update({ sound: v }))}
-          <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
-            <label className="min-w-52 font-bold" htmlFor="f1-volume">{t.volume}</label>
-            <input
-              id="f1-volume" type="range" min={0} max={100} value={Math.round(settings.volume * 100)}
-              aria-label={t.volume}
-              onChange={(e) => update({ volume: Number(e.target.value) / 100 })}
-              className="scrub w-56"
-            />
-            <span className="tnum font-bold">{Math.round(settings.volume * 100)}%</span>
+          <div className="settings-slider-grid">
+            {slider("f1-volume", t.volume, Math.round(settings.volume * 100),
+              `${Math.round(settings.volume * 100)}%`, 0, 100, 1,
+              (v) => update({ volume: v / 100 }))}
+            {slider("f1-coachVolume", t.coachVolume, settings.coachVolume,
+              `${settings.coachVolume.toFixed(2)}×`, 0, 1, 0.05,
+              (v) => update({ coachVolume: v }))}
           </div>
           {choice(t.quality, settings.quality, [["auto", t.qAuto], ["high", t.qHigh], ["medium", t.qMed], ["low", t.qLow]], (v) => update({ quality: v }))}
-          <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
-            <span className="min-w-52 font-bold">{t.fpsCap}</span>
+          <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
+            <span className="min-w-40 font-bold sm:min-w-52">{t.fpsCap}</span>
             {(["auto", 30, 60] as const).map((f) => (
               <button key={String(f)} type="button" className="driver-toggle tnum" aria-pressed={settings.fpsCap === f}
                 aria-label={`${t.fpsCap} ${f === "auto" ? `${t.qAuto} (${effectiveFpsCap(settings)})` : f}`}
@@ -177,8 +192,8 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
-            <span className="min-w-52 font-bold">{t.batterySaver}</span>
+          <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
+            <span className="min-w-40 font-bold sm:min-w-52">{t.batterySaver}</span>
             <button type="button" className="driver-toggle" aria-pressed={settings.batterySaver === null} onClick={() => update({ batterySaver: null })}>
               {t.saverAuto} · {effectiveBatterySaver(settings) ? t.on : t.off}
             </button>
@@ -187,8 +202,8 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
           </div>
           <p className="border-t py-3 text-sm text-[var(--dim)]" style={{ borderColor: "var(--border)" }}>{t.heatNote}</p>
           {choice(t.language, lang, [["en", "English"], ["my", "မြန်မာ"]], (v) => setLang(v))}
-          <div className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
-            <span className="min-w-52 font-bold">{t.mirror}</span>
+          <div className="flex flex-wrap items-center gap-2 border-t py-2" style={{ borderColor: "var(--border)" }}>
+            <span className="min-w-40 font-bold sm:min-w-52">{t.mirror}</span>
             <button type="button" className="driver-toggle" aria-pressed={settings.mirror === null} onClick={() => update({ mirror: null })}>{t.mirrorAuto}</button>
             <button type="button" className="driver-toggle" aria-pressed={settings.mirror === true} aria-label={`${t.mirror} ${t.on}`} onClick={() => update({ mirror: true })}>{t.on}</button>
             <button type="button" className="driver-toggle" aria-pressed={settings.mirror === false} aria-label={`${t.mirror} ${t.off}`} onClick={() => update({ mirror: false })}>{t.off}</button>
@@ -197,49 +212,34 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
           {toggle(t.coachVoice, settings.coachVoice, (v) => update({ coachVoice: v }))}
           {toggle(t.racingLine, settings.racingLine, (v) => update({ racingLine: v }))}
           {choice(t.lineLevel, settings.racingLineLevel, [["full", t.lineFull], ["braking", t.lineBraking], ["minimal", t.lineMinimal]], (v) => update({ racingLineLevel: v }))}
-          {([
-            ["steerSensitivity", t.steerSens, 0.6, 1.6],
-            ["throttleCurve", t.throttleCurve, 0.6, 1.8],
-            ["brakeCurve", t.brakeCurve, 0.6, 1.8],
-            ["cameraHeight", t.camHeight, 0.7, 1.6],
-            ["cameraDistance", t.camDistance, 0.7, 1.5],
-          ] as const).map(([key, label, min, max]) => (
-            <div key={key} className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
-              <label className="min-w-52 font-bold" htmlFor={`f1-${key}`}>{label}</label>
-              <input
-                id={`f1-${key}`} type="range" min={min} max={max} step={0.05} value={settings[key]}
-                aria-label={label}
-                onChange={(e) => update({ [key]: Number(e.target.value) })}
-                className="scrub w-56"
-              />
-              <span className="tnum font-bold">{settings[key].toFixed(2)}×</span>
-            </div>
-          ))}
+          <div className="settings-slider-grid">
+            {([
+              ["steerSensitivity", t.steerSens, 0.6, 1.6],
+              ["throttleCurve", t.throttleCurve, 0.6, 1.8],
+              ["brakeCurve", t.brakeCurve, 0.6, 1.8],
+              ["cameraHeight", t.camHeight, 0.7, 1.6],
+              ["cameraDistance", t.camDistance, 0.7, 1.5],
+              ["cameraShake", t.cameraShake, 0, 1.5],
+            ] as const).map(([key, label, min, max]) =>
+              slider(`f1-${key}`, label, settings[key],
+                `${settings[key].toFixed(2)}×`, min, max, 0.05,
+                (v) => update({ [key]: v })),
+            )}
+          </div>
           {toggle(t.fovEffect, settings.fovEffect, (v) => update({ fovEffect: v }))}
           {toggle(t.haptics, settings.haptics, (v) => update({ haptics: v }))}
           {toggle(t.spatial, settings.spatialSound, (v) => update({ spatialSound: v }))}
           {toggle(t.helmetView, settings.helmetView, (v) => update({ helmetView: v }))}
           {toggle(t.startSeq, settings.startSequence, (v) => update({ startSequence: v }))}
-          {([
-            ["cameraShake", t.cameraShake, 0, 1.5],
-            ["coachVolume", t.coachVolume, 0, 1],
-          ] as const).map(([key, label, min, max]) => (
-            <div key={key} className="flex flex-wrap items-center gap-3 border-t py-3" style={{ borderColor: "var(--border)" }}>
-              <label className="min-w-52 font-bold" htmlFor={`f1-${key}`}>{label}</label>
-              <input
-                id={`f1-${key}`} type="range" min={min} max={max} step={0.05} value={settings[key]}
-                aria-label={label}
-                onChange={(e) => update({ [key]: Number(e.target.value) })}
-                className="scrub w-56"
-              />
-              <span className="tnum font-bold">{settings[key].toFixed(2)}×</span>
-            </div>
-          ))}
         </div>
       </section>
 
-      <section className="rule pt-6">
-        <h4 className="serif text-xl font-bold">{t.shortcuts}</h4>
+      <details className="collapsible-section">
+        <summary>
+          <span className="serif text-xl font-bold">{t.shortcuts}</span>
+          <span className="collapsible-hint">{t.expandHint}</span>
+        </summary>
+        <div className="collapsible-body">
         <p className="mt-1 text-sm text-[var(--dim)]">{t.shortcutsNote}</p>
         <dl className="mt-3 space-y-2">
           {SHORTCUTS.map(([keys, en, my]) => (
@@ -249,10 +249,15 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
             </div>
           ))}
         </dl>
-      </section>
+        </div>
+      </details>
 
-      <section className="rule pt-6">
-        <h4 className="serif text-xl font-bold">{t.credits}</h4>
+      <details className="collapsible-section">
+        <summary>
+          <span className="serif text-xl font-bold">{t.credits}</span>
+          <span className="collapsible-hint">{t.expandHint}</span>
+        </summary>
+        <div className="collapsible-body">
         <p className="mt-1 text-sm text-[var(--dim)]">{t.creditsNote}</p>
         <ul className="mt-3 space-y-3">
           {CREDITS.map(([name, en, my]) => (
@@ -262,15 +267,20 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
             </li>
           ))}
         </ul>
-      </section>
+        </div>
+      </details>
 
       <section className="rule pt-6">
         <h4 className="serif text-xl font-bold">{t.dataFresh}</h4>
         <p className="mt-1 max-w-3xl leading-relaxed text-[var(--dim)]">{t.dataFreshText}</p>
       </section>
 
-      <section className="rule pt-6">
-        <h4 className="serif text-xl font-bold">{t.changelog}</h4>
+      <details className="collapsible-section">
+        <summary>
+          <span className="serif text-xl font-bold">{t.changelog}</span>
+          <span className="collapsible-hint">{t.expandHint}</span>
+        </summary>
+        <div className="collapsible-body">
         <p className="mt-1 text-sm text-[var(--dim)]">{t.changelogNote}</p>
         <div className="mt-3 space-y-4">
           {CHANGELOG.map(([date, en, my]) => (
@@ -280,10 +290,15 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
             </div>
           ))}
         </div>
-      </section>
+        </div>
+      </details>
 
-      <section className="rule pt-6">
-        <h4 className="serif text-xl font-bold">{t.perf}</h4>
+      <details className="collapsible-section">
+        <summary>
+          <span className="serif text-xl font-bold">{t.perf}</span>
+          <span className="collapsible-hint">{t.expandHint}</span>
+        </summary>
+        <div className="collapsible-body">
         <p className="mt-1 text-sm text-[var(--dim)]">{t.perfNote}</p>
         <dl className="mt-3 space-y-2">
           {PERF.map(([label, size]) => (
@@ -293,7 +308,8 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
             </div>
           ))}
         </dl>
-      </section>
+        </div>
+      </details>
 
       <section className="rule pt-6">
         <h4 className="serif text-xl font-bold">{t.feedback}</h4>

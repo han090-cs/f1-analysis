@@ -1,7 +1,8 @@
 // Standalone data layer for the GitHub Pages build.
 // All data comes from the free Jolpica/Ergast API (https://api.jolpi.ca/ergast/f1/)
 // fetched directly from the browser — no account, no API key, no server.
-// Responses are cached in memory for the session; force=true refetches.
+// Responses are cached in memory for the session (JSON pages 120 s,
+// bundles until force=true refetches them).
 
 const API = "https://api.jolpi.ca/ergast/f1";
 
@@ -63,21 +64,56 @@ function parseTimeSec(text: string): number | null {
 // the 2026-12-25 audit: profile/compare views fired dozens of parallel
 // requests and most failed). Every request therefore goes through one
 // gate: at most 2 in flight, starts spaced >=260 ms apart, identical
-// in-flight paths deduped, successes cached for 60 s (absorbs tab
-// switches / re-renders), and 429/5xx/network failures retried with
-// exponential backoff + jitter honouring Retry-After. A 429 also sets a
-// global cooldown so queued requests wait instead of hammering. If a
-// refresh ultimately fails but a stale copy exists, the stale copy is
-// served rather than erroring the tab.
+// in-flight paths deduped, successes cached for 120 s (absorbs tab
+// switches / re-renders and lets a Retry reuse pages already fetched),
+// and 429/5xx/network failures retried with exponential backoff +
+// jitter honouring Retry-After. A 429 also sets a global cooldown so
+// queued requests wait instead of hammering. If a refresh ultimately
+// fails but a stale copy exists, the stale copy is served rather than
+// erroring the tab.
+//
+// Timeouts (2026-12-25 audit: skeletons stuck forever): every attempt
+// times out after 7 s, every path has a 12 s budget including queue
+// wait and backoff, and every bundle load has a 15 s deadline (see
+// load()). A Retry-After longer than the remaining budget is NOT slept
+// through — a typed rate-limit ApiError is thrown at once so the UI can
+// show "rate-limited, wait Ns" with a Retry button instead of a
+// skeleton. React Query retries are disabled in the UI for the same
+// reason: this layer already retries, and multiplying the two hung
+// tabs for minutes.
+export type ApiErrorCode = "rate-limit" | "timeout" | "http" | "network";
+
+export class ApiError extends Error {
+  readonly code: ApiErrorCode;
+  readonly status: number | null;
+  readonly retryAfterMs: number | null;
+  constructor(
+    code: ApiErrorCode,
+    message: string,
+    opts: { status?: number; retryAfterMs?: number } = {},
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = opts.status ?? null;
+    this.retryAfterMs = opts.retryAfterMs ?? null;
+  }
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MAX_CONCURRENT = 2;
 const MIN_START_GAP_MS = 260;
-const JSON_CACHE_TTL_MS = 60_000;
-const MAX_ATTEMPTS = 4;
+const JSON_CACHE_TTL_MS = 120_000;
+const MAX_ATTEMPTS = 3;
+const FETCH_TIMEOUT_MS = 7_000;
+const FETCH_BUDGET_MS = 12_000;
+/** Hard cap for one bundle load; the UI skeleton never outlives this. */
+export const LOAD_DEADLINE_MS = 15_000;
 
 let activeRequests = 0;
 let nextStartAt = 0;
 let cooldownUntil = 0;
+let rateLimitUntil = 0;
 interface SlotWaiter {
   signal: AbortSignal;
   resolve: (release: () => void) => void;
@@ -152,56 +188,131 @@ function retryAfterMs(res: Response): number | null {
 const jsonCache = new Map<string, { data: Json; at: number }>();
 const jsonInFlight = new Map<string, Promise<Json>>();
 
+/** Reject for this caller when its signal aborts; the shared work
+ *  keeps running for other callers and still warms the cache. */
+function raceAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (v) => { signal.removeEventListener("abort", onAbort); resolve(v); },
+      (e) => { signal.removeEventListener("abort", onAbort); reject(e); },
+    );
+  });
+}
+
+async function runFetchJson(path: string, stale: Json | undefined): Promise<Json> {
+  const deadlineAt = Date.now() + FETCH_BUDGET_MS;
+  const budget = new AbortController();
+  const budgetTimer = setTimeout(() => budget.abort(), FETCH_BUDGET_MS);
+  let lastErr: Error = new ApiError("network", `Jolpica API request failed for ${path}`);
+  try {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      const remaining = deadlineAt - Date.now();
+      if (remaining <= 250) break;
+      // Fail fast instead of queueing behind a long 429 cooldown that
+      // cannot finish inside this path's budget.
+      const rlWait = rateLimitUntil - Date.now();
+      if (rlWait > remaining - 500) {
+        lastErr = new ApiError("rate-limit", `Jolpica API 429 for ${path}`, {
+          status: 429,
+          retryAfterMs: rlWait,
+        });
+        break;
+      }
+      let release: (() => void) | null = null;
+      let retryWaitMs: number | null = null;
+      const attemptCtl = new AbortController();
+      const onBudget = () => attemptCtl.abort();
+      budget.signal.addEventListener("abort", onBudget, { once: true });
+      const attemptTimer = setTimeout(
+        () => attemptCtl.abort(),
+        Math.min(FETCH_TIMEOUT_MS, remaining),
+      );
+      try {
+        release = await acquireSlot(budget.signal);
+        const res = await fetch(`${API}/${path}`, {
+          signal: attemptCtl.signal,
+          headers: { accept: "application/json" },
+        });
+        if (res.ok) {
+          const data = asObj(await res.json());
+          jsonCache.set(path, { data, at: Date.now() });
+          return data;
+        }
+        if (res.status === 429 || res.status >= 500) {
+          const backoff = 800 * 2 ** attempt + Math.random() * 400;
+          retryWaitMs = Math.max(retryAfterMs(res) ?? 0, backoff);
+          lastErr = new ApiError(
+            res.status === 429 ? "rate-limit" : "http",
+            `Jolpica API ${res.status} for ${path}`,
+            { status: res.status, retryAfterMs: retryWaitMs },
+          );
+          // Honour the cooldown for every queued request (capped so a
+          // huge Retry-After cannot wedge the gate for an hour; the
+          // next 429 simply re-arms it).
+          cooldownUntil = Math.max(cooldownUntil, Date.now() + Math.min(retryWaitMs, 60_000));
+          if (res.status === 429) {
+            rateLimitUntil = Math.max(rateLimitUntil, Date.now() + retryWaitMs);
+          }
+        } else {
+          throw new ApiError("http", `Jolpica API ${res.status} for ${path}`, {
+            status: res.status,
+          }); // other 4xx: retrying cannot help
+        }
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        if (budget.signal.aborted) {
+          const wait = rateLimitUntil - Date.now();
+          lastErr = wait > 0
+            ? new ApiError("rate-limit", `Jolpica API 429 for ${path}`, {
+                status: 429,
+                retryAfterMs: wait,
+              })
+            : new ApiError("timeout", `Jolpica request timed out for ${path}`);
+          break;
+        }
+        // Per-attempt timeout or network failure: brief global
+        // cooldown, then retry while budget remains.
+        const timedOut = attemptCtl.signal.aborted;
+        lastErr = new ApiError(
+          timedOut ? "timeout" : "network",
+          timedOut
+            ? `Jolpica request timed out for ${path}`
+            : `Jolpica network error for ${path}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+        retryWaitMs = Math.min(8_000, 600 * 2 ** attempt + Math.random() * 300);
+        cooldownUntil = Math.max(cooldownUntil, Date.now() + retryWaitMs);
+      } finally {
+        clearTimeout(attemptTimer);
+        budget.signal.removeEventListener("abort", onBudget);
+        release?.();
+      }
+      if (attempt === MAX_ATTEMPTS - 1 || retryWaitMs === null) break;
+      // Not enough budget left to wait AND retry: surface the error
+      // (with its Retry-After) now instead of sleeping past the
+      // skeleton deadline. The next acquireSlot() waits out the
+      // cooldown, so no extra sleep is needed when we do retry.
+      if (Date.now() + retryWaitMs > deadlineAt - 500) break;
+    }
+  } finally {
+    clearTimeout(budgetTimer);
+    jsonInFlight.delete(path);
+  }
+  if (stale) return stale; // stale copy beats a dead tab
+  throw lastErr;
+}
+
 async function fetchJson(path: string, signal: AbortSignal): Promise<Json> {
   const hit = jsonCache.get(path);
   if (hit && Date.now() - hit.at < JSON_CACHE_TTL_MS) return hit.data;
   const flying = jsonInFlight.get(path);
-  if (flying) return flying; // dedupe: one network request per path
-  const promise = (async (): Promise<Json> => {
-    try {
-      let lastErr: Error = new Error(`Jolpica API request failed for ${path}`);
-      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-        const release = await acquireSlot(signal);
-        let retryWaitMs: number | null = null;
-        try {
-          const res = await fetch(`${API}/${path}`, {
-            signal,
-            headers: { accept: "application/json" },
-          });
-          if (res.ok) {
-            const data = asObj(await res.json());
-            jsonCache.set(path, { data, at: Date.now() });
-            return data;
-          }
-          lastErr = new Error(`Jolpica API ${res.status} for ${path}`);
-          if (res.status === 429 || res.status >= 500) {
-            const backoff = 1000 * 2 ** attempt + Math.random() * 400;
-            retryWaitMs = Math.min(20_000, Math.max(retryAfterMs(res) ?? 0, backoff));
-          } else {
-            throw lastErr; // other 4xx: retrying cannot help
-          }
-        } catch (err) {
-          if (err instanceof DOMException && err.name === "AbortError") throw err;
-          if (err === lastErr) throw err;
-          // Network failure: brief global cooldown, then retry.
-          lastErr = err instanceof Error ? err : new Error(String(err));
-          retryWaitMs = Math.min(8_000, 600 * 2 ** attempt + Math.random() * 300);
-        } finally {
-          release();
-        }
-        if (attempt === MAX_ATTEMPTS - 1 || retryWaitMs === null) break;
-        // Cooldown gates every queued request, not just this retry; the
-        // next acquireSlot() call waits it out, so no extra sleep here.
-        cooldownUntil = Math.max(cooldownUntil, Date.now() + retryWaitMs);
-      }
-      if (hit) return hit.data; // stale copy beats a dead tab
-      throw lastErr;
-    } finally {
-      jsonInFlight.delete(path);
-    }
-  })();
+  if (flying) return raceAbort(flying, signal); // dedupe: one request per path
+  const promise = runFetchJson(path, hit?.data);
   jsonInFlight.set(path, promise);
-  return promise;
+  return raceAbort(promise, signal);
 }
 
 /**
@@ -949,7 +1060,8 @@ type Loaded<T> = T & { fetchedAt: string; status: RefreshStatus };
 async function load<T>(
   key: string,
   force: boolean,
-  fetcher: () => Promise<T>,
+  fetcher: (signal: AbortSignal) => Promise<T>,
+  callerSignal?: AbortSignal,
 ): Promise<Loaded<T>> {
   const hit = cache.get(key);
   if (hit && !force) {
@@ -958,22 +1070,41 @@ async function load<T>(
   }
   // Dedupe concurrent identical bundle loads (several tabs ask for the
   // same season/race bundle at once; each duplicate used to refetch).
+  // A force refresh joining an in-flight load still gets fresh data:
+  // the JSON cache is cleared, so paths not yet fetched refetch.
   if (force) jsonCache.clear(); // explicit refresh must really refetch
   const flying = loadInFlight.get(key) as Promise<Loaded<T>> | undefined;
-  if (flying) return flying;
+  if (flying) return raceAbort(flying, callerSignal);
+  const ctl = new AbortController();
+  let deadlineFired = false;
+  const onCallerAbort = () => ctl.abort();
+  if (callerSignal?.aborted) ctl.abort();
+  else callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
+  const timer = setTimeout(() => {
+    deadlineFired = true;
+    ctl.abort();
+  }, LOAD_DEADLINE_MS);
   const promise = (async (): Promise<Loaded<T>> => {
     try {
-      const data = await fetcher();
+      const data = await fetcher(ctl.signal);
       const fetchedAt = new Date().toISOString();
       cache.set(key, { data, fetchedAt });
       return { ...(data as object), fetchedAt,
         status: { state: "ok", lastSuccessAt: fetchedAt } as RefreshStatus } as Loaded<T>;
     } catch (err) {
       if (hit) {
+        // Stale bundle with its real fetchedAt beats an error tab;
+        // the masthead labels it stale instead of pretending fresh.
         return { ...(hit.data as object), fetchedAt: hit.fetchedAt,
           status: { state: "ok", lastSuccessAt: hit.fetchedAt } as RefreshStatus } as Loaded<T>;
       }
+      if (deadlineFired) {
+        throw new ApiError("timeout", `Loading ${key} timed out after ${LOAD_DEADLINE_MS / 1000}s`);
+      }
       throw err;
+    } finally {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
     }
   })();
   loadInFlight.set(key, promise);
@@ -984,25 +1115,23 @@ async function load<T>(
   }
 }
 
-const sig = () => new AbortController().signal;
-
 export const api = {
-  getSeason: (args: { season: number; force?: boolean }) =>
-    load(`season:${args.season}`, !!args.force, () => fetchSeason(args.season, sig())),
-  getRace: (args: { season: number; round: number; force?: boolean }) =>
-    load(`race:${args.season}:${args.round}`, !!args.force, () => fetchRace(args.season, args.round, sig())),
-  getSeasonAnalysis: (args: { season: number; force?: boolean }) =>
-    load(`season-analysis:${args.season}`, !!args.force, () => fetchSeasonAnalysis(args.season, sig())),
-  getSprint: (args: { season: number; round: number }) =>
-    load(`sprint:${args.season}:${args.round}`, false, () =>
-      fetchSprint(args.season, args.round, sig()),
+  getSeason: (args: { season: number; force?: boolean; signal?: AbortSignal }) =>
+    load(`season:${args.season}`, !!args.force, (sig) => fetchSeason(args.season, sig), args.signal),
+  getRace: (args: { season: number; round: number; force?: boolean; signal?: AbortSignal }) =>
+    load(`race:${args.season}:${args.round}`, !!args.force, (sig) => fetchRace(args.season, args.round, sig), args.signal),
+  getSeasonAnalysis: (args: { season: number; force?: boolean; signal?: AbortSignal }) =>
+    load(`season-analysis:${args.season}`, !!args.force, (sig) => fetchSeasonAnalysis(args.season, sig), args.signal),
+  getSprint: (args: { season: number; round: number; signal?: AbortSignal }) =>
+    load(`sprint:${args.season}:${args.round}`, false, (sig) =>
+      fetchSprint(args.season, args.round, sig), args.signal,
     ),
-  getCalendar: (args: { season: number; force?: boolean }) =>
-    load(`calendar:${args.season}`, !!args.force, () => fetchCalendar(args.season, sig())),
-  getDriverProfile: (args: { driverId: string; force?: boolean }) =>
-    load(`driver-profile:${args.driverId}`, !!args.force, () => fetchDriverProfile(args.driverId, sig())),
-  getConstructorProfile: (args: { constructorId: string; force?: boolean }) =>
-    load(`constructor-profile:${args.constructorId}`, !!args.force, () => fetchConstructorProfile(args.constructorId, sig())),
+  getCalendar: (args: { season: number; force?: boolean; signal?: AbortSignal }) =>
+    load(`calendar:${args.season}`, !!args.force, (sig) => fetchCalendar(args.season, sig), args.signal),
+  getDriverProfile: (args: { driverId: string; force?: boolean; signal?: AbortSignal }) =>
+    load(`driver-profile:${args.driverId}`, !!args.force, (sig) => fetchDriverProfile(args.driverId, sig), args.signal),
+  getConstructorProfile: (args: { constructorId: string; force?: boolean; signal?: AbortSignal }) =>
+    load(`constructor-profile:${args.constructorId}`, !!args.force, (sig) => fetchConstructorProfile(args.constructorId, sig), args.signal),
   createRoom: async (args: { circuitId: string; circuitName: string; hostName: string }) => {
     const rooms = readLocal<LocalRoom[]>(roomsKey, []);
     const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -1046,8 +1175,11 @@ export const api = {
     }
     return { circuitId: args.circuitId, laps, circuits: [...byCircuit.entries()].map(([circuitId, v]) => ({ circuitId, ...v })).sort((a, b) => b.entries - a.entries) };
   },
-  latestRace: async (_args: Record<string, never>) => {
-    const page = await fetchJson("current/last/results.json?limit=1", sig());
+  latestRace: async (args: { signal?: AbortSignal }) => {
+    const page = await fetchJson(
+      "current/last/results.json?limit=1",
+      args.signal ?? new AbortController().signal,
+    );
     const race = racesOf(page)[0];
     if (!race) throw new Error("No completed race found");
     return { season: asNum(race.season), round: asNum(race.round) };

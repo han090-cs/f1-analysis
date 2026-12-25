@@ -5570,41 +5570,71 @@ export function Drive3D(props: Props) {
           camera.updateProjectionMatrix();
         }
         if ((st.cameraMode === "cockpit" || st.cameraMode === "nose" || st.cameraMode === "pod") && !st.photoMode) {
-          // Eye points: cockpit = driver eye above/behind halo;
-          // nose = front-wing tip; pod = airbox T-cam looking over
-          // the halo. All look well ahead toward the apex side.
+          // Eye points (car-local metres: fwd/up/lat, look target the
+          // same): cockpit = driver eye above/behind halo; nose =
+          // mounted over the nose looking down-forward so the front
+          // wing + both front tyres frame the bottom of the shot with
+          // the track close ahead; pod = outboard over the sidepod
+          // looking along it, so sidepod flank, front tyre and mirror
+          // are all in frame. (The old nose eye sat at the wing tip
+          // looking level 45 m ahead — wing/tyres were behind/below
+          // the frame; the old pod eye was a centreline T-cam whose
+          // sidepod/mirror fell below the frame. Both read as empty.)
           // Cockpit framing (Ko Han: "စီယာတိုင်ကို မြင်ရတဲ့ပုံလေ" —
           // the view where the steering wheel is visible): eye just
           // behind/above the helmet, pitched down so the wheel +
           // gloves + dash sit lower-centre and are NEVER cropped,
           // including phone landscape (915x412, aspect ~2.7). Wheel
           // centre lands ~74% down the frame; horizon upper third.
+          // Nose/pod offsets scale off the era geometry so classic
+          // cars (shorter nose, narrower track) frame the same way;
+          // portrait pulls back + widens FOV (wing centre/nose/track
+          // stay in frame; both tyres need landscape width).
           const aspectNow = host.clientWidth / Math.max(1, host.clientHeight);
+          const portraitEye = aspectNow <= 1.35;
+          const eraCfg = ERAS[st.design.era ?? "2026"] ?? ERA_BASE;
           const eye = st.cameraMode === "nose"
-            ? { fwd: 2.2, up: 0.78, lat: 0, lookUp: 0.52, lookDist: 45, fov: 60 }
-            : st.cameraMode === "pod"
-              ? { fwd: -0.55, up: 1.66, lat: 0, lookUp: 0.72, lookDist: 45, fov: 56 }
+            ? portraitEye
+              ? {
+                  fwd: eraCfg.frontX - 1.83, up: eraCfg.helmetY + 0.38, lat: 0, latSteer: 0,
+                  lookFwd: 8, lookUp: 0, lookLat: 0, lookSteer: 0.9, fov: 70,
+                }
               : {
-                  fwd: -0.4, up: 1.34, lat: 0.03,
-                  lookUp: aspectNow > 1.9 ? -1.9 : aspectNow > 1.35 ? -1.8 : -1.5,
-                  lookDist: 16,
+                  fwd: eraCfg.frontX - 1.23, up: eraCfg.helmetY + 0.18, lat: 0, latSteer: 0,
+                  lookFwd: 8.5, lookUp: 0.05, lookLat: 0, lookSteer: 0.9, fov: 58,
+                }
+            : st.cameraMode === "pod"
+              ? {
+                  fwd: eraCfg.helmetX - 0.52, up: eraCfg.helmetY + 0.18,
+                  lat: eraCfg.halfW + (portraitEye ? -0.07 : 0.05), latSteer: 0,
+                  lookFwd: 7, lookUp: 0.25, lookLat: portraitEye ? 0.35 : 0.3,
+                  lookSteer: 0.9, fov: portraitEye ? 66 : 58,
+                }
+              : {
+                  fwd: -0.4, up: 1.34, lat: 0, latSteer: 0.03,
+                  lookFwd: 16,
+                  lookUp: 1.34 + (aspectNow > 1.9 ? -1.9 : aspectNow > 1.35 ? -1.8 : -1.5),
+                  lookLat: 0, lookSteer: 4.2,
                   fov: aspectNow > 1.9 ? 52 : aspectNow > 1.35 ? 56 : 64,
                 };
           const cShake = shakeAmp * (st.cameraMode === "cockpit" ? 1.5 : 1);
+          const eyeLat = eye.lat + steerNow * eye.latSteer;
           camera.position.set(
-            rx + fx * eye.fwd - fy * steerNow * eye.lat,
+            rx + fx * eye.fwd - fy * eyeLat,
             carY + eye.up + (Math.sin(now / 29) + Math.sin(now / 16.7) * 0.5) * cShake * 0.7,
-            ry + fy * eye.fwd + fx * steerNow * eye.lat);
+            ry + fy * eye.fwd + fx * eyeLat);
           // Head roll into the corner (cockpit only, subtle).
           const roll = st.cameraMode === "cockpit"
             ? steerNow * Math.min(0.045, speed * 0.0007) * shakeMul
             : 0;
           camera.up.set(-fy * roll, 1, fx * roll).normalize();
-          const eyeLookX = rx + fx * eye.lookDist - fy * steerNow * 4.2;
-          const eyeLookZ = ry + fy * eye.lookDist + fx * steerNow * 4.2;
-          const eyeLookY = st.cameraMode === "cockpit"
-            ? carY + eye.up + eye.lookUp
-            : elevAtXY(eyeLookX, eyeLookZ) + eye.lookUp;
+          const lookLatNow = eye.lookLat + steerNow * eye.lookSteer;
+          const eyeLookX = rx + fx * eye.lookFwd - fy * lookLatNow;
+          const eyeLookZ = ry + fy * eye.lookFwd + fx * lookLatNow;
+          // Look height is car-relative (not terrain at the look
+          // point) so the pitch — and the wing/tyre framing — stays
+          // put on hills instead of swinging with the grade.
+          const eyeLookY = carY + eye.lookUp;
           camera.lookAt(eyeLookX, eyeLookY, eyeLookZ);
           camPos.copy(camera.position);
           lookTarget.set(eyeLookX, eyeLookY, eyeLookZ);

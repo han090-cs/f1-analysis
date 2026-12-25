@@ -1,7 +1,7 @@
 // Analysis tab: deeper statistics computed from the race bundle (lap, pit,
 // qualifying, results) plus season aggregates from the server. Estimates
 // are labelled with their method in both languages.
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import {
@@ -15,7 +15,7 @@ import {
   undercutEvents,
   type PaceRow,
 } from "./analysis";
-import { fmtLap, teamColor, type DriverSeries, type Lang, type RaceData } from "./lib";
+import { STR, fmtLap, loadErrorText, teamColor, type DriverSeries, type Lang, type RaceData } from "./lib";
 
 const A = {
   my: {
@@ -130,6 +130,8 @@ const A = {
     medianQualiGap: "Median quali gap",
     samples: "နမူနာ",
     racesCount: "အကျော့ {n} ပွဲ · qualifying {q} ပွဲ",
+    expandHint: "ဖွင့်ကြည့်ရန် နှိပ်ပါ",
+    scrollHint: "ဇယားကို ဘေးတိုက် ပွတ်ကြည့်ပါ →",
   },
   en: {
     title: "Analysis",
@@ -243,6 +245,8 @@ const A = {
     medianQualiGap: "Median quali gap",
     samples: "Samples",
     racesCount: "{n} rounds · qualifying {q} rounds",
+    expandHint: "Tap to open",
+    scrollHint: "Swipe the table sideways →",
   },
 } as const;
 
@@ -254,6 +258,46 @@ function Title({ children, note }: { children: string; note?: string }) {
       <h3 className="serif text-xl font-bold">{children}</h3>
       {note && <p className="mt-1 max-w-3xl text-sm text-[var(--dim)]">{note}</p>}
     </div>
+  );
+}
+
+/** One analysis section as a native <details>: the page was 13,155px
+ *  on a phone with every table expanded. Key section(s) default open;
+ *  the rest are one tap away, titles + method notes preserved.
+ *  Open state is set once on mount (ref) so re-renders — e.g. the
+ *  fuel-rate toggle — never slam a section the user opened shut. */
+function Collapsible({
+  title,
+  note,
+  hint,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  note?: string;
+  hint: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <details
+      className="collapsible-section"
+      ref={(el) => {
+        if (el && !el.dataset.init) {
+          el.dataset.init = "1";
+          el.open = defaultOpen;
+        }
+      }}
+    >
+      <summary>
+        <span className="serif text-xl font-bold">{title}</span>
+        <span className="collapsible-hint">{hint}</span>
+      </summary>
+      <div className="collapsible-body">
+        {note && <p className="mb-3 max-w-3xl text-sm text-[var(--dim)]">{note}</p>}
+        {children}
+      </div>
+    </details>
   );
 }
 
@@ -296,11 +340,13 @@ export function AnalysisTab({
 
   const seasonQ = useQuery({
     queryKey: ["season-analysis", race.race.season],
-    queryFn: () => api.getSeasonAnalysis({ season: race.race.season, force: false }),
+    queryFn: ({ signal }) =>
+      api.getSeasonAnalysis({ season: race.race.season, force: false, signal }),
+    retry: false, // api layer already backs off/retries; see api.ts
   });
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-3">
       <section>
         <Title note={t.intro}>{t.title}</Title>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -327,9 +373,8 @@ export function AnalysisTab({
 
       {hasLaps && pace.length > 0 && (
         <>
-          <section>
-            <Title note={t.paceNote}>{t.paceTitle}</Title>
-            <div className="overflow-x-auto">
+          <Collapsible title={t.paceTitle} note={t.paceNote} hint={t.expandHint} defaultOpen>
+            <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
               <table className="w-full border-collapse text-left text-sm sm:text-base">
                 <thead>
                   <tr className="eyebrow">
@@ -362,18 +407,16 @@ export function AnalysisTab({
                   ))}
                 </tbody>
               </table>
-            </div>
-          </section>
+            </div></>
+          </Collapsible>
 
-          <section>
-            <Title note={t.boxNote}>{t.boxTitle}</Title>
+          <Collapsible title={t.boxTitle} note={t.boxNote} hint={t.expandHint}>
             <BoxPlot rows={pace} ariaLabel={t.boxTitle} />
-          </section>
+          </Collapsible>
 
           {stints.length > 0 && (
-            <section>
-              <Title note={t.stintNote}>{t.stintTitle}</Title>
-              <div className="overflow-x-auto">
+            <Collapsible title={t.stintTitle} note={t.stintNote} hint={t.expandHint}>
+              <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
                 <table className="w-full border-collapse text-left text-sm sm:text-base">
                   <thead>
                     <tr className="eyebrow">
@@ -412,16 +455,15 @@ export function AnalysisTab({
                     ))}
                   </tbody>
                 </table>
-              </div>
-            </section>
+              </div></>
+            </Collapsible>
           )}
 
-          <section>
-            <Title note={t.undercutNote}>{t.undercutTitle}</Title>
+          <Collapsible title={t.undercutTitle} note={t.undercutNote} hint={t.expandHint}>
             {undercuts.length === 0 ? (
               <p className="text-[var(--dim)]">{t.noUndercut}</p>
             ) : (
-              <div className="overflow-x-auto">
+              <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
                 <table className="w-full border-collapse text-left text-sm sm:text-base">
                   <thead>
                     <tr className="eyebrow">
@@ -462,15 +504,14 @@ export function AnalysisTab({
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </div></>
             )}
-          </section>
+          </Collapsible>
         </>
       )}
 
       {race.pitStops.length > 0 && (
-        <section>
-          <Title>{t.pitTitle}</Title>
+        <Collapsible title={t.pitTitle} hint={t.expandHint}>
           <div className="eyebrow mb-2">{t.strategy}</div>
           <div className="flex flex-wrap gap-x-8 gap-y-2">
             {pits.strategyCounts.map((s) => (
@@ -516,7 +557,7 @@ export function AnalysisTab({
           {pits.lossRows.length > 0 && (
             <div className="mt-8">
               <Title note={t.lossNote}>{t.lossTitle}</Title>
-              <div className="overflow-x-auto">
+              <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
                 <table className="w-full border-collapse text-left text-sm sm:text-base">
                   <thead>
                     <tr className="eyebrow">
@@ -539,14 +580,13 @@ export function AnalysisTab({
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </div></>
             </div>
           )}
-        </section>
+        </Collapsible>
       )}
 
-      <section>
-        <Title note={t.qualiNote}>{t.qualiTitle}</Title>
+      <Collapsible title={t.qualiTitle} note={t.qualiNote} hint={t.expandHint}>
         {quali.length === 0 ? (
           <p className="text-[var(--dim)]">{t.noQuali}</p>
         ) : (
@@ -590,12 +630,11 @@ export function AnalysisTab({
             <Scatter pairs={gf.pairs} ariaLabel={t.gridFinishTitle} />
           </div>
         )}
-      </section>
+      </Collapsible>
 
       {hasLaps && (
         <>
-          <section>
-            <Title>{t.storyTitle}</Title>
+          <Collapsible title={t.storyTitle} hint={t.expandHint}>
             <div className="flex flex-wrap items-baseline gap-x-4">
               <span className="tnum text-3xl font-bold">{story.totalPositionGains}</span>
               <span className="font-bold">{t.overtakes}</span>
@@ -651,7 +690,7 @@ export function AnalysisTab({
             {story.closestBattles.length > 0 && (
               <div className="mt-8">
                 <Title note={t.battlesNote}>{t.battlesTitle}</Title>
-                <div className="overflow-x-auto">
+                <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
                   <table className="w-full border-collapse text-left text-sm sm:text-base">
                     <thead>
                       <tr className="eyebrow">
@@ -681,15 +720,14 @@ export function AnalysisTab({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </div></>
               </div>
             )}
-          </section>
+          </Collapsible>
 
           {ratings.length > 0 && (
-            <section>
-              <Title note={t.ratingNote}>{t.ratingTitle}</Title>
-              <div className="overflow-x-auto">
+            <Collapsible title={t.ratingTitle} note={t.ratingNote} hint={t.expandHint}>
+              <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
                 <table className="w-full border-collapse text-left text-sm sm:text-base">
                   <thead>
                     <tr className="eyebrow">
@@ -726,18 +764,26 @@ export function AnalysisTab({
                     ))}
                   </tbody>
                 </table>
-              </div>
-            </section>
+              </div></>
+            </Collapsible>
           )}
         </>
       )}
 
-      <section>
-        <Title note={t.seasonNote}>{`${race.race.season} ${t.seasonTitle}`}</Title>
-        {seasonQ.isPending && <p className="text-[var(--dim)]">{t.seasonLoading}</p>}
+      <Collapsible key={seasonQ.isError ? "season-error" : "season"} title={`${race.race.season} ${t.seasonTitle}`} note={t.seasonNote} hint={t.expandHint} defaultOpen={seasonQ.isError}>
+        {seasonQ.isPending && (
+          <div role="status" aria-label={t.seasonLoading}>
+            <p className="text-[var(--dim)]">{t.seasonLoading}</p>
+            <div className="mt-3 max-w-2xl space-y-3" aria-hidden="true">
+              {[92, 78, 86].map((w, i) => (
+                <div key={i} className="skeleton-bar" style={{ width: `${w}%` }} />
+              ))}
+            </div>
+          </div>
+        )}
         {seasonQ.isError && (
-          <div>
-            <p className="text-[var(--dim)]">{t.seasonError}</p>
+          <div role="alert">
+            <p className="text-[var(--dim)]">{loadErrorText(STR[lang], seasonQ.error)}</p>
             <button type="button" className="text-link font-bold" onClick={() => void seasonQ.refetch()}>
               {lang === "my" ? "ပြန်ကြိုးစား" : "Retry"}
             </button>
@@ -750,7 +796,7 @@ export function AnalysisTab({
                 .replace("{n}", String(seasonQ.data.racesCount))
                 .replace("{q}", String(seasonQ.data.qualiRacesCount))}
             </p>
-            <div className="overflow-x-auto">
+            <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
               <table className="w-full border-collapse text-left text-sm sm:text-base">
                 <thead>
                   <tr className="eyebrow">
@@ -786,12 +832,12 @@ export function AnalysisTab({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </div></>
 
             {seasonQ.data.teammates.length > 0 && (
               <div className="mt-10">
                 <Title note={t.teammateNote}>{t.teammateTitle}</Title>
-                <div className="overflow-x-auto">
+                <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
                   <table className="w-full border-collapse text-left text-sm sm:text-base">
                     <thead>
                       <tr className="eyebrow">
@@ -825,13 +871,13 @@ export function AnalysisTab({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </div></>
               </div>
             )}
 
             <div className="mt-10">
               <Title note={t.constructorNote}>{t.constructorTitle}</Title>
-              <div className="overflow-x-auto">
+              <><p className="scroll-hint" aria-hidden="true">{t.scrollHint}</p><div className="table-scroll" tabIndex={0}>
                 <table className="w-full border-collapse text-left text-sm sm:text-base">
                   <thead>
                     <tr className="eyebrow">
@@ -867,11 +913,11 @@ export function AnalysisTab({
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </div></>
             </div>
           </>
         )}
-      </section>
+      </Collapsible>
     </div>
   );
 }
@@ -879,10 +925,13 @@ export function AnalysisTab({
 // ---------- small charts ----------
 
 function BoxPlot({ rows, ariaLabel }: { rows: PaceRow[]; ariaLabel: string }) {
-  const lo = Math.min(...rows.map((r) => r.p5));
-  const hi = Math.max(...rows.map((r) => r.p95));
+  const rawLo = Math.min(...rows.map((r) => r.p5));
+  const rawHi = Math.max(...rows.map((r) => r.p95));
+  const pad = Math.max(0.05, (rawHi - rawLo) * 0.04);
+  const lo = rawLo - pad;
+  const hi = rawHi + pad;
   const span = Math.max(0.5, hi - lo);
-  const pct = (v: number) => ((v - lo) / span) * 100;
+  const pct = (v: number) => Math.min(100, Math.max(0, ((v - lo) / span) * 100));
   return (
     <div role="img" aria-label={ariaLabel} className="space-y-1">
       {rows.map((r) => {

@@ -39,8 +39,7 @@ function Stat({ label, value, sub }: { label: string; value: string; sub?: strin
   return (
     <div className="border p-3" style={{
       borderColor: "var(--border)", borderRadius: 6,
-      backgroundImage: "radial-gradient(circle at 50% 42%, rgba(255,255,255,0.07) 0 4px, transparent 7px)",
-      backgroundSize: "30px 30px",
+      backgroundImage: "linear-gradient(180deg, rgba(255,255,255,0.05), rgba(0,0,0,0.18))",
       boxShadow: "inset 0 1px 0 rgba(255,255,255,0.08)",
     }}>
       <div className="eyebrow">{label}</div>
@@ -203,7 +202,9 @@ function brick(ctx: Ctx2D, x: number, y: number, w: number, h: number, color: st
   }
 }
 
-/** Smooth printed label tile (no studs), text centred. */
+/** Printed number tile on the brick car only. Lab labels are HTML
+ *  overlays (LabTag) so they stay >=11px on a phone: canvas text at
+ *  1100px wide shrinks to ~1/3 on a 360px screen. */
 function labelTile(ctx: Ctx2D, x: number, y: number, w: number, h: number, text: string, bg: string = BR.white, fg: string = "#1c1e24") {
   brick(ctx, x, y, w, h, bg, { radius: 3 });
   ctx.fillStyle = fg;
@@ -662,6 +663,103 @@ const brickCanvasWrap: CSSProperties = {
   boxShadow: "inset 0 1px 0 rgba(255,255,255,0.12), 0 12px 28px rgba(0,0,0,0.4)",
 };
 
+/** HTML label chip over a canvas/SVG scene. x/y are % of the scene box
+ *  (so the chip tracks the drawing at any size); dx/dy offset the chip
+ *  from its anchor point in CSS px, with a leader line + dot drawn back
+ *  to the part it names. Font is real CSS px: 11px minimum on phone. */
+function LabTag({ x, y, text, dx = 0, dy = 0, tone = "dark", big = false, plain = false }: {
+  x: number; y: number; text: string; dx?: number; dy?: number;
+  tone?: "dark" | "light" | "red"; big?: boolean; plain?: boolean;
+}) {
+  const len = Math.hypot(dx, dy);
+  const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+  return (
+    <>
+      {len > 6 ? (
+        <span aria-hidden="true" style={{
+          position: "absolute", left: `${x}%`, top: `${y}%`, width: len, height: 2,
+          background: "rgba(238,244,250,0.8)", transform: `rotate(${ang}deg)`,
+          transformOrigin: "0 50%", pointerEvents: "none", zIndex: 2,
+        }} />
+      ) : null}
+      {len > 6 ? (
+        <span aria-hidden="true" style={{
+          position: "absolute", left: `${x}%`, top: `${y}%`, width: 7, height: 7,
+          marginLeft: -3.5, marginTop: -3.5, borderRadius: "50%",
+          background: "#f2f0ea", border: "2px solid rgba(10,12,16,0.85)",
+          pointerEvents: "none", zIndex: 2,
+        }} />
+      ) : null}
+      <span className={big ? "text-[13px] sm:text-sm" : "text-[11px] sm:text-xs"} style={{
+        position: "absolute", left: `calc(${x}% + ${dx}px)`, top: `calc(${y}% + ${dy}px)`,
+        transform: "translate(-50%, -50%)", zIndex: 3, pointerEvents: "none",
+        whiteSpace: "nowrap", fontWeight: 700, letterSpacing: "0.03em",
+        padding: plain ? 0 : "2px 7px", borderRadius: 4,
+        color: plain ? "#d5dae2" : tone === "light" ? "#1c1e24" : "#f2f0ea",
+        background: plain ? "transparent" : tone === "red" ? "rgba(200,30,10,0.92)" : tone === "light" ? "rgba(236,233,224,0.94)" : "rgba(10,13,18,0.82)",
+        border: plain ? "none" : "1px solid rgba(255,255,255,0.38)",
+        textShadow: plain ? "0 1px 3px rgba(0,0,0,0.9)" : "none",
+        boxShadow: plain ? "none" : "0 2px 8px rgba(0,0,0,0.45)",
+      }}>{text}</span>
+    </>
+  );
+}
+
+/** Brushed/painted steel panel: vertical metal gradient, edge light. */
+function steelPanel(ctx: Ctx2D, x: number, y: number, w: number, h: number, base = "#5a6472", r = 3) {
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, shade(base, 42)); g.addColorStop(0.45, base); g.addColorStop(1, shade(base, -42));
+  ctx.fillStyle = g;
+  rrPath(ctx, x, y, w, h, r);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(6,8,11,0.7)"; ctx.lineWidth = 1.6; ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,0.4)"; ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.moveTo(x + r, y + 1.5); ctx.lineTo(x + w - r, y + 1.5); ctx.stroke();
+}
+
+/** Hex-head bolts at the given points. */
+function bolts(ctx: Ctx2D, pts: [number, number][], r = 4.5) {
+  for (const [bx, by] of pts) {
+    ctx.fillStyle = "#2b3038";
+    ctx.beginPath(); ctx.arc(bx, by, r, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "rgba(230,238,246,0.55)"; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(bx, by, r * 0.62, Math.PI * 1.05, Math.PI * 1.75); ctx.stroke();
+  }
+}
+
+/** Rubber cable / hose run through points (smooth curve, lit top edge). */
+function cableRun(ctx: Ctx2D, pts: [number, number][], color = "#14161b", wdt = 6) {
+  const path = () => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = (pts[i][0] + pts[i + 1][0]) / 2, my = (pts[i][1] + pts[i + 1][1]) / 2;
+      ctx.quadraticCurveTo(pts[i][0], pts[i][1], mx, my);
+    }
+    ctx.lineTo(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+  };
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  ctx.strokeStyle = color; ctx.lineWidth = wdt; path(); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,0.22)"; ctx.lineWidth = Math.max(1.4, wdt * 0.28);
+  ctx.save(); ctx.translate(0, -wdt * 0.22); path(); ctx.stroke(); ctx.restore();
+}
+
+/** Orange ratchet strap between two anchor points, buckle near x1. */
+function ratchetStrap(ctx: Ctx2D, x1: number, y1: number, x2: number, y2: number) {
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "#8a3c06"; ctx.lineWidth = 11;
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.strokeStyle = "#e86a10"; ctx.lineWidth = 8;
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(x1, y1 - 2); ctx.lineTo(x2, y2 - 2); ctx.stroke();
+  const bx = x1 + (x2 - x1) * 0.3, by = y1 + (y2 - y1) * 0.3;
+  ctx.save(); ctx.translate(bx, by); ctx.rotate(Math.atan2(y2 - y1, x2 - x1));
+  steelPanel(ctx, -15, -10, 30, 20, "#7c8593", 3);
+  ctx.fillStyle = "#22262e"; ctx.fillRect(-9, -3, 18, 6);
+  ctx.restore();
+}
+
 
 /* ============================ Wind Tunnel ============================ */
 
@@ -749,7 +847,6 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
       brickDriver(ctx, ctrlX + ctrlW * 0.28, ctrlY + ctrlH * 0.99, ctrlH * 0.5, BR.teal, BR.white);
       brickDriver(ctx, ctrlX + ctrlW * 0.7, ctrlY + ctrlH * 0.99, ctrlH * 0.5, BR.orange, BR.blue);
       glassPanel(ctx, ctrlX, ctrlY, ctrlW, ctrlH, BR.lightGrey);
-      labelTile(ctx, ctrlX - 4, ctrlY + ctrlH + 14, ctrlW + 8, 26, "CONTROL");
 
       // Exhaust duct on the left wall: stepped brick vent with slats.
       const ductX = W * 0.032, ductY = H * 0.47, ductW = W * 0.088, ductH = H * 0.3;
@@ -757,7 +854,6 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
       for (let i = 0; i < 6; i++) {
         brick(ctx, ductX + 10, ductY + 12 + i * (ductH - 20) / 6, ductW - 20, 9, BR.grey, { radius: 2, shadow: false });
       }
-      labelTile(ctx, ductX + 2, ductY + ductH + 10, ductW - 4, 24, "EXHAUST");
 
       // Test-section frame: brick pillars + top beam around the car,
       // glass sheen over the opening so it reads as a glazed section.
@@ -774,7 +870,6 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
       pillar(secX + secW - 15);
       brick(ctx, secX - 15, secY - 30, secW + 30, 18, BR.lightGrey, { seams: 7, studs: 8 });
       // Airflow direction tiles on the beam.
-      labelTile(ctx, secX + secW * 0.6, secY + 12, secW * 0.3, 26, `◀  ${st.speedKmh} km/h  ◀`, BR.black, BR.white);
 
       // Rolling road: black belt plate on brick plinth, moving tile seams,
       // end rollers with hub studs, hazard-tile skirt.
@@ -812,7 +907,6 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
         ctx.fill();
         stud(ctx, rxp, roadY + beltH / 2 - 6, 6, BR.lightGrey);
       }
-      labelTile(ctx, beltX + beltW * 0.36, floorY + 24, beltW * 0.28, 26, "ROLLING ROAD");
 
       // Strut mount: ceiling carriage brick, vertical strut, load-cell
       // block, angled brace down to the car's spine.
@@ -827,7 +921,6 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
       ctx.moveTo(strutX, carBase - carW * 0.38);
       ctx.lineTo(carCx - carW * 0.2, carBase - carW * 0.3);
       ctx.stroke();
-      labelTile(ctx, strutX + 34, secY + 8, 92, 24, "STRUT", BR.white);
 
       // Fan: brick ring housing (arc segments), plate blades, hub stud,
       // grille bars, plinth. Blows left into the nose.
@@ -887,7 +980,6 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
       ctx.fillStyle = BR.red;
       ctx.beginPath(); ctx.arc(fanX, fanY, fanR * 0.17, 0, Math.PI * 2); ctx.fill();
       stud(ctx, fanX, fanY - 8, 9, BR.red);
-      labelTile(ctx, fanX - 52, floorY + 24, 104, 26, "FAN");
 
       // Smoke rake upstream of the nose: vertical brick mast, nozzle tiles.
       const rakeX = carCx + carW * 0.6;
@@ -898,7 +990,6 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
         const ry = H * 0.33 + i * (roadY - H * 0.4) / (rakeRows - 1);
         brick(ctx, rakeX - 20, ry - 5, 22, 10, BR.yellow, { radius: 2 });
       }
-      labelTile(ctx, rakeX - 58, H * 0.245, 116, 24, "SMOKE RAKE");
 
       // The brick car + driver, consistent scale, wheels on the belt.
       drawBrickCar(ctx, {
@@ -1006,9 +1097,15 @@ function WindTunnelRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; s
           : "Not the circuit — a separate indoor test facility: fan blowing, rolling road turning, smoke streamlines over the car. Numbers are a simplified estimate (not CFD): downforce grows with speed squared."}
       </p>
       <EraButtons eraId={eraId} setEraId={setEraId} />
-      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
+      <div className="relative mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={520} className="block w-full" role="img"
           aria-label={my ? `${era.label} ကား wind tunnel ထဲမှာ` : `${era.label} car in the wind tunnel`} />
+        <LabTag x={10.5} y={37} text="CONTROL" />
+        <LabTag x={37} y={13} text="STRUT" dx={-52} dy={-4} />
+        <LabTag x={55} y={15} text={`◀ ${speedKmh} km/h ◀`} big />
+        <LabTag x={71} y={25} text="SMOKE RAKE" />
+        <LabTag x={47} y={94} text="ROLLING ROAD" />
+        <LabTag x={86} y={94} text="FAN" />
       </div>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Slider label={my ? "လေအရှိန်" : "Air speed"} value={speedKmh} min={50} max={350} unit=" km/h" onChange={setSpeedKmh} />
@@ -1112,6 +1209,9 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
   const [sweeping, setSweeping] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
   const audioRef = useRef<{ ctx: AudioContext; osc: OscillatorNode; sub: OscillatorNode; gain: GainNode } | null>(null);
+  const sceneRef = useRef<HTMLCanvasElement>(null);
+  const dynoRef = useRef({ rpm, throttle, eraId });
+  dynoRef.current = { rpm, throttle, eraId };
 
   useEffect(() => { setRpm(spec.idle); setSweeping(false); }, [spec]);
 
@@ -1185,6 +1285,174 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
     if (a) { try { a.osc.stop(); a.sub.stop(); void a.ctx.close(); } catch { /* noop */ } }
   }, []);
 
+
+  // Chassis-dyno scene: brick car strapped over steel rollers, cooling
+  // fan at the nose, exhaust extraction hose, sensor cables to the
+  // control cabinet. Room shell is cached; only car/rollers/fan move.
+  useEffect(() => {
+    const canvas = sceneRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    let raf = 0;
+    let last = performance.now();
+    let spin = 0, fanA = 0, t = 0;
+    const puffs = Array.from({ length: 14 }, (_, i) => ({ k: i / 14 }));
+    const draw = (nowMs: number) => {
+      const st = dynoRef.current;
+      const dt = Math.min(0.05, (nowMs - last) / 1000);
+      last = nowMs;
+      t += dt;
+      const e = ERAS.find((x) => x.id === st.eraId) ?? (ERAS[8] as EraAero);
+      const load = clamp(st.rpm / 15000, 0, 1);
+      spin += dt * (1.5 + st.rpm / 420);
+      fanA += dt * (3 + st.rpm / 650);
+      const W = canvas.width, H = canvas.height;
+      const floorY = brickRoom(ctx, W, H, { floorY: H * 0.88, lights: 5 });
+      const carCx = W * 0.455, carW = W * 0.545;
+      const vib = Math.sin(t * 68) * load * 1.7;
+      const baseY = H * 0.852 + vib;
+      const rearX = carCx - carW * 0.355, frontX = carCx + carW * 0.355;
+
+      // Overhead extraction duct + drop hose to the tailpipe (behind car).
+      steelPanel(ctx, 28, 34, 300, 44, "#4b5462", 5);
+      for (let i = 0; i < 5; i++) { ctx.fillStyle = "rgba(0,0,0,0.4)"; ctx.fillRect(52 + i * 58, 40, 7, 32); }
+      bolts(ctx, [[42, 46], [42, 66], [314, 46], [314, 66]]);
+      const tailX = carCx - carW * 0.5, tailY = baseY - carW * 0.045;
+      const hose: [number, number][] = [[150, 78], [118, 170], [128, 268], [168, 336], [tailX + 4, tailY]];
+      cableRun(ctx, hose, "#3d434e", 30);
+      ctx.save(); ctx.setLineDash([5, 9]); cableRun(ctx, hose, "rgba(12,14,18,0.65)", 31); ctx.restore();
+      cableRun(ctx, hose, "rgba(200,212,226,0.28)", 5);
+      steelPanel(ctx, tailX - 8, tailY - 17, 34, 34, "#79838f", 4); // clamp cuff
+
+      // Control cabinet (left): screen trace, LEDs, vents, castors.
+      steelPanel(ctx, 34, 196, 118, 196, "#424b58", 5);
+      ctx.fillStyle = "#0d141c"; ctx.fillRect(48, 212, 90, 62);
+      ctx.strokeStyle = "#57d98a"; ctx.lineWidth = 2.4; ctx.beginPath();
+      for (let k = 0; k <= 10; k++) {
+        const gx = 54 + k * 8, gy = 262 - (0.25 + load * 0.65) * (14 + Math.abs(Math.sin(k * 1.4 + t * 3)) * 26);
+        if (k === 0) ctx.moveTo(gx, gy); else ctx.lineTo(gx, gy);
+      }
+      ctx.stroke();
+      for (let i = 0; i < 4; i++) {
+        ctx.fillStyle = i === 0 ? "#e10600" : i < 1 + load * 3 ? "#57d98a" : "#39404d";
+        ctx.beginPath(); ctx.arc(58 + i * 22, 292, 5, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      for (let i = 0; i < 6; i++) ctx.fillRect(50, 314 + i * 10, 86, 4);
+      bolts(ctx, [[44, 206], [142, 206], [44, 382], [142, 382]]);
+      for (const wx of [56, 130]) { ctx.fillStyle = "#17181c"; ctx.beginPath(); ctx.arc(wx, 400, 9, 0, Math.PI * 2); ctx.fill(); }
+      // Sensor cables: cabinet -> engine bay, cabinet -> exhaust probe.
+      cableRun(ctx, [[152, 250], [260, 286], [392, 268], [carCx - carW * 0.12, baseY - carW * 0.24]], "#101216", 5);
+      cableRun(ctx, [[152, 330], [210, 372], [tailX + 26, tailY + 8]], "#7a1d12", 4);
+      // Floor cable-protector ramp.
+      steelPanel(ctx, 158, floorY + 6, 128, 16, "#8a6d14", 4);
+      ctx.fillStyle = "rgba(10,10,12,0.75)";
+      for (let i = 0; i < 6; i++) ctx.fillRect(166 + i * 21, floorY + 8, 10, 12);
+
+      // Roller bed pit under the rear tyres: twin knurled steel rollers,
+      // bearing housings, chequer front lip with hazard stripe.
+      const pitX = rearX - 118, pitW = 236, pitY = H * 0.835;
+      ctx.fillStyle = "#0c0e12"; ctx.fillRect(pitX, pitY, pitW, H - pitY - 8);
+      for (const rx of [rearX - 38, rearX + 38]) {
+        const ry = pitY + 40, rr2 = 41;
+        const g = ctx.createRadialGradient(rx - 12, ry - 14, 6, rx, ry, rr2);
+        g.addColorStop(0, "#aeb7c2"); g.addColorStop(0.65, "#6b7482"); g.addColorStop(1, "#333a44");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(rx, ry, rr2, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.3)"; ctx.lineWidth = 2;
+        for (let i = 0; i < 18; i++) { // knurl ticks, counter-rotating
+          const a = -spin + (i / 18) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(rx + Math.cos(a) * rr2 * 0.86, ry + Math.sin(a) * rr2 * 0.86);
+          ctx.lineTo(rx + Math.cos(a) * rr2 * 0.99, ry + Math.sin(a) * rr2 * 0.99);
+          ctx.stroke();
+        }
+        ctx.fillStyle = "#232830"; ctx.beginPath(); ctx.arc(rx, ry, 11, 0, Math.PI * 2); ctx.fill();
+        bolts(ctx, [[rx, ry]], 5);
+      }
+      steelPanel(ctx, pitX - 8, pitY - 4, pitW + 16, 14, "#59636f", 3);
+      steelPanel(ctx, pitX - 8, H - 34, pitW + 16, 26, "#454e5a", 3);
+      for (let i = 0; i < 10; i++) {
+        ctx.fillStyle = i % 2 ? "#14161b" : "#f0b400";
+        ctx.save(); ctx.translate(pitX + 4 + i * (pitW / 10), H - 21); ctx.rotate(-0.6);
+        ctx.fillRect(-6, -11, 12, 22); ctx.restore();
+      }
+      bolts(ctx, [[pitX + 6, pitY + 3], [pitX + pitW - 6, pitY + 3]]);
+
+      // Front tyre chocks on the floor plate.
+      for (const dir of [-1, 1]) {
+        ctx.fillStyle = "#20242c";
+        ctx.beginPath();
+        ctx.moveTo(frontX + dir * 52, floorY + 8);
+        ctx.lineTo(frontX + dir * 88, floorY + 8);
+        ctx.lineTo(frontX + dir * 52, floorY - 26);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,0.3)"; ctx.lineWidth = 1.6; ctx.stroke();
+      }
+
+      // The brick car + driver, rear tyres driving the rollers.
+      drawBrickCar(ctx, {
+        cx: carCx, baseY, carW, era: e, body: BR.red, pattern: "stripe", wing: 5, spin,
+      });
+
+      // Ratchet straps to floor anchors (over the bodywork line).
+      ratchetStrap(ctx, carCx - carW * 0.44, baseY - carW * 0.1, 196, floorY + 4);
+      ratchetStrap(ctx, carCx + carW * 0.42, baseY - carW * 0.09, 856, floorY + 4);
+      for (const ax of [196, 856]) {
+        steelPanel(ctx, ax - 20, floorY + 2, 40, 12, "#59636f", 3);
+        bolts(ctx, [[ax - 12, floorY + 8], [ax + 12, floorY + 8]], 3.6);
+      }
+
+      // Cooling fan at the nose: steel ring, spinning blades, grille,
+      // wheeled stand, short duct cone toward the radiator.
+      const fanX = W * 0.862, fanY = H * 0.5, fanR = H * 0.235;
+      ctx.strokeStyle = "#39414d"; ctx.lineWidth = 13; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(fanX - 34, fanY + fanR * 0.7); ctx.lineTo(fanX - 62, floorY + 6); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(fanX + 34, fanY + fanR * 0.7); ctx.lineTo(fanX + 62, floorY + 6); ctx.stroke();
+      for (const wx of [fanX - 62, fanX + 62]) { ctx.fillStyle = "#17181c"; ctx.beginPath(); ctx.arc(wx, floorY + 12, 11, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = "rgba(120,140,165,0.16)";
+      ctx.beginPath();
+      ctx.moveTo(fanX - fanR * 0.92, fanY - fanR * 0.72);
+      ctx.lineTo(carCx + carW * 0.52, baseY - carW * 0.16);
+      ctx.lineTo(carCx + carW * 0.52, baseY - carW * 0.02);
+      ctx.lineTo(fanX - fanR * 0.92, fanY + fanR * 0.72);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#12161d"; ctx.beginPath(); ctx.arc(fanX, fanY, fanR, 0, Math.PI * 2); ctx.fill();
+      ctx.save(); ctx.translate(fanX, fanY); ctx.rotate(fanA);
+      ctx.fillStyle = "#7d8aa0";
+      for (let i = 0; i < 7; i++) {
+        ctx.rotate((Math.PI * 2) / 7);
+        ctx.save(); ctx.translate(fanR * 0.52, 0); ctx.rotate(0.55);
+        rrPath(ctx, -fanR * 0.4, -fanR * 0.16, fanR * 0.8, fanR * 0.32, fanR * 0.13); ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+      ctx.strokeStyle = "#98a2af"; ctx.lineWidth = fanR * 0.13;
+      ctx.beginPath(); ctx.arc(fanX, fanY, fanR * 1.02, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = "rgba(210,220,232,0.55)"; ctx.lineWidth = 2;
+      for (const f of [0.38, 0.62, 0.86]) { ctx.beginPath(); ctx.arc(fanX, fanY, fanR * f, 0, Math.PI * 2); ctx.stroke(); }
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.beginPath(); ctx.moveTo(fanX, fanY);
+        ctx.lineTo(fanX + Math.cos(a) * fanR * 0.94, fanY + Math.sin(a) * fanR * 0.94); ctx.stroke();
+      }
+      steelPanel(ctx, fanX - 17, fanY - 17, 34, 34, "#59636f", 8);
+      bolts(ctx, [[fanX, fanY]], 6);
+
+      // Exhaust puffs, rate/size with throttle + rpm.
+      for (const pf of puffs) {
+        pf.k += dt * (0.25 + load * 0.9);
+        if (pf.k > 1) pf.k -= 1;
+        const px = tailX - 6 - pf.k * 74, py = tailY - pf.k * 34;
+        ctx.fillStyle = `rgba(210,218,228,${0.3 * (1 - pf.k) * (0.3 + load)})`;
+        ctx.beginPath(); ctx.arc(px, py, 5 + pf.k * 17, 0, Math.PI * 2); ctx.fill();
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
   // Chart geometry (SVG viewBox).
   const CW = 720, CH = 340, PL = 52, PR = 52, PT = 18, PB = 38;
   const xFor = (r: number) => PL + (r / spec.redline) * (CW - PL - PR);
@@ -1202,21 +1470,21 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
           : "A dyno bolts the engine to a test bench indoors and measures power and torque. Pick an era, set the throttle, run a sweep — curves are simplified estimates, not real team figures."}
       </p>
       <EraButtons eraId={eraId} setEraId={setEraId} />
+      <div className="relative mt-3 overflow-hidden border" style={brickCanvasWrap}>
+        <canvas ref={sceneRef} width={1100} height={460} className="block w-full" role="img"
+          aria-label={my ? "Dyno roller ပေါ်က ကား" : "Car strapped on the dyno rollers"} />
+        <LabTag x={13.5} y={38} text="EXHAUST HOSE" dx={34} dy={0} />
+        <LabTag x={8.5} y={63} text="SENSOR CABLES" dx={42} dy={0} />
+        <LabTag x={26} y={93} text="ROLLERS" />
+        <LabTag x={68} y={90} text="STRAPS" dx={26} dy={0} />
+        <LabTag x={83} y={17} text="COOLING FAN" />
+      </div>
       <div className="mt-3 grid gap-4 lg:grid-cols-[240px_1fr]">
         <div className="border p-3 text-center" style={brickPanelStyle}>
           <svg viewBox="0 0 200 170" className="mx-auto block w-full max-w-[220px]" role="img" aria-label="RPM tachometer">
-            <defs>
-              <pattern id="dynoStuds" width="34" height="34" patternUnits="userSpaceOnUse">
-                <circle cx="17" cy="15" r="6" fill="rgba(255,255,255,0.10)" />
-                <circle cx="17" cy="17" r="6" fill="none" stroke="rgba(0,0,0,0.35)" strokeWidth="1.5" />
-              </pattern>
-            </defs>
-            <rect x="2" y="2" width="196" height="166" rx="8" fill="url(#dynoStuds)" />
-            {["#c81e0a", "#f0b400", "#1d5fb8", "#0e9594"].map((c, i) => (
-              <g key={c}>
-                <rect x={14 + i * 45} y="8" width="40" height="13" rx="3" fill={c} stroke="rgba(0,0,0,0.5)" />
-                <ellipse cx={34 + i * 45} cy="8" rx="7" ry="3" fill={c} stroke="rgba(0,0,0,0.4)" />
-              </g>
+            <rect x="2" y="2" width="196" height="166" rx="8" fill="#171c24" stroke="#39404d" />
+            {[0, 1, 2, 3].map((i) => (
+              <circle key={i} cx={14 + (i % 2) * 172} cy={14 + Math.floor(i / 2) * 142} r="3.5" fill="#2b3038" stroke="rgba(230,238,246,0.5)" />
             ))}
             <path d="M 25 145 A 82 82 0 1 1 175 145" fill="none" stroke="#39404d" strokeWidth="10" />
             <path d="M 148 62 A 82 82 0 0 1 175 145" fill="none" stroke="#e10600" strokeWidth="10" />
@@ -1225,7 +1493,7 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
             </g>
             <circle cx="100" cy="105" r="8" fill="#525b6b" />
             <text x="100" y="140" textAnchor="middle" fill="#f2f0ea" fontSize="17" fontWeight="700">{Math.round(rpm).toLocaleString()}</text>
-            <text x="100" y="158" textAnchor="middle" fill="#9b978c" fontSize="11">rpm</text>
+            <text x="100" y="158" textAnchor="middle" fill="#9b978c" fontSize="12">rpm</text>
           </svg>
           <div className="tnum text-sm">
             <span className="font-bold text-[#e10600]">{Math.round(live.hp)} hp</span>
@@ -1234,16 +1502,10 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
           </div>
           <div className="mt-1 text-xs text-[var(--dim)]">{my ? spec.nameMy : spec.name}</div>
         </div>
-        <div className="overflow-hidden border" style={brickPanelStyle}>
+        <div className="relative overflow-hidden border" style={brickPanelStyle}>
           <svg viewBox={`0 0 ${CW} ${CH}`} className="block w-full" role="img"
             aria-label={my ? "Power နဲ့ torque curve" : "Power and torque curves"}>
-            <defs>
-              <pattern id="dynoChartStuds" width="46" height="46" patternUnits="userSpaceOnUse">
-                <circle cx="23" cy="21" r="7" fill="rgba(255,255,255,0.05)" />
-                <circle cx="23" cy="23" r="7" fill="none" stroke="rgba(0,0,0,0.3)" strokeWidth="1.5" />
-              </pattern>
-            </defs>
-            <rect x="0" y="0" width={CW} height={CH} fill="url(#dynoChartStuds)" />
+            <rect x="0" y="0" width={CW} height={CH} fill="#171c24" />
             {[0.25, 0.5, 0.75, 1].map((f) => (
               <line key={f} x1={PL} x2={CW - PR} y1={CH - PB - f * (CH - PT - PB)} y2={CH - PB - f * (CH - PT - PB)} stroke="#2c2c35" strokeWidth="1" />
             ))}
@@ -1252,14 +1514,12 @@ function DynoRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEraI
             <path d={hpPath} fill="none" stroke="#e10600" strokeWidth="3" />
             <line x1={xFor(rpm)} x2={xFor(rpm)} y1={PT} y2={CH - PB} stroke="#f2f0ea" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
             <circle cx={xFor(rpm)} cy={yHp(at(rpm).hp / (0.12 + 0.88 * (throttle / 100)))} r="5" fill="#e10600" stroke="#fff" strokeWidth="1.5" />
-            <text x={PL - 6} y={PT + 4} textAnchor="end" fill="#e10600" fontSize="13" fontWeight="700">hp</text>
-            <text x={CW - PR + 6} y={PT + 4} fill="#ffd12e" fontSize="13" fontWeight="700">Nm</text>
-            <text x={PL} y={CH - 12} fill="#9b978c" fontSize="12">0</text>
-            <text x={CW - PR} y={CH - 12} textAnchor="end" fill="#9b978c" fontSize="12">{spec.redline.toLocaleString()} rpm</text>
-            <text x={(PL + CW - PR) / 2} y={CH - 12} textAnchor="middle" fill="#9b978c" fontSize="12">
-              {my ? "အင်ဂျင် အမြန်နှုန်း (rpm)" : "Engine speed (rpm)"}
-            </text>
           </svg>
+          <LabTag x={4} y={7} text="hp" plain />
+          <LabTag x={96} y={7} text="Nm" plain />
+          <LabTag x={7.5} y={95.5} text="0" plain />
+          <LabTag x={50} y={95.5} text={my ? "အင်ဂျင် အမြန်နှုန်း (rpm)" : "Engine speed (rpm)"} plain />
+          <LabTag x={90} y={95.5} text={`${spec.redline.toLocaleString()} rpm`} plain />
         </div>
       </div>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -1374,14 +1634,123 @@ function SuspensionRoom({ my }: { my: boolean }) {
       const wheelY = platformY - wheelR + (yp - zu) * pxPerM * 0.35;
       const chassisBaseY = platformBaseY - wheelR * 2 - 90 - p.rideMm * 0.7;
       const chassisY = chassisBaseY - zs * pxPerM;
-      // Hydraulic actuator: brick plinth, ram cylinder, platform plate.
-      brick(ctx, cx - 170, floorY - 26, 340, 26, BR.plate, { seams: 6, studs: 7 });
-      brick(ctx, cx - 34, platformY + 14, 68, floorY - platformY - 40, BR.wallDark, { seams: 1 });
-      ctx.fillStyle = BR.lightGrey;
-      ctx.fillRect(cx - 15, platformY + 12, 30, Math.max(10, floorY - platformY - 66));
-      brick(ctx, cx - 170, platformY, 340, 15, BR.grey, { seams: 7, radius: 3 });
-      labelTile(ctx, cx + 190, platformY - 4, 210, 26, "HYDRAULIC ACTUATOR");
-      // Chassis corner built from red bricks (sidepod courses + wing hint).
+      const topY = chassisY + 42, botY = wheelY - 8;
+      const springX = cx - 104, dampX = cx + 104;
+
+      /* Steel test frame: box-section columns + crossbeam with end
+         plates and bolts, diagonal braces, base plates on floor rails. */
+      for (const colX of [W * 0.186, W * 0.789]) {
+        steelPanel(ctx, colX, 58, 28, floorY - 58, "#4d5765", 2);
+        steelPanel(ctx, colX - 16, floorY - 14, 60, 14, "#3c444f", 2);
+        bolts(ctx, [[colX - 6, floorY - 7], [colX + 34, floorY - 7]], 3.6);
+      }
+      steelPanel(ctx, W * 0.172, 30, W * 0.656, 34, "#576271", 3);
+      bolts(ctx, [[W * 0.186 + 14, 47], [W * 0.789 + 14, 47], [cx, 47]], 5);
+      ctx.strokeStyle = "#454f5c"; ctx.lineWidth = 11; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(W * 0.2, 118); ctx.lineTo(W * 0.29, 62); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(W * 0.8, 118); ctx.lineTo(W * 0.71, 62); ctx.stroke();
+      // Floor T-slot rails + hazard border round the rig.
+      for (const railY of [floorY + 12, floorY + 30]) {
+        ctx.fillStyle = "#22272f"; ctx.fillRect(W * 0.14, railY, W * 0.72, 7);
+        ctx.fillStyle = "rgba(220,230,240,0.28)";
+        for (let x = W * 0.15; x < W * 0.85; x += 34) ctx.fillRect(x, railY + 2, 14, 3);
+      }
+      for (let i = 0; i < 16; i++) {
+        ctx.fillStyle = i % 2 ? "#14161b" : "#f0b400";
+        ctx.save(); ctx.translate(W * 0.16 + i * W * 0.0425, H - 9); ctx.rotate(-0.55);
+        ctx.fillRect(-7, -8, 14, 16); ctx.restore();
+      }
+
+      /* DAQ cabinet (left): live trace screen, status LEDs, vents.
+         Hydraulic power unit (right): tank, motor, pressure gauge. */
+      steelPanel(ctx, 30, 178, 132, 252, "#424b58", 5);
+      ctx.fillStyle = "#0d141c"; ctx.fillRect(44, 194, 104, 78);
+      ctx.strokeStyle = "#e10600"; ctx.lineWidth = 2.2; ctx.beginPath();
+      hist.slice(-36).forEach((h, k) => {
+        const gx = 48 + k * 2.8, gy = 233 - clamp(h.chassis, -30, 30) * 1.1;
+        if (k === 0) ctx.moveTo(gx, gy); else ctx.lineTo(gx, gy);
+      });
+      ctx.stroke();
+      for (let i = 0; i < 4; i++) {
+        ctx.fillStyle = i === 0 ? "#57d98a" : "#39404d";
+        ctx.beginPath(); ctx.arc(56 + i * 24, 292, 5, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
+      for (let i = 0; i < 7; i++) ctx.fillRect(46, 316 + i * 12, 100, 5);
+      bolts(ctx, [[40, 188], [152, 188], [40, 420], [152, 420]]);
+      steelPanel(ctx, W - 168, 232, 138, 198, "#46505d", 5);
+      steelPanel(ctx, W - 150, 196, 102, 40, "#59636f", 9); // motor
+      ctx.fillStyle = "rgba(0,0,0,0.4)";
+      for (let i = 0; i < 6; i++) ctx.fillRect(W - 142 + i * 16, 200, 6, 32);
+      ctx.fillStyle = "#e8e4d8"; ctx.beginPath(); ctx.arc(W - 99, 292, 27, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#22262e"; ctx.lineWidth = 3; ctx.stroke();
+      for (let i = 0; i <= 6; i++) {
+        const a = Math.PI * 0.75 + (i / 6) * Math.PI * 1.5;
+        ctx.strokeStyle = "#39404d"; ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(W - 99 + Math.cos(a) * 20, 292 + Math.sin(a) * 20);
+        ctx.lineTo(W - 99 + Math.cos(a) * 24, 292 + Math.sin(a) * 24);
+        ctx.stroke();
+      }
+      const needleA = Math.PI * 0.75 + clamp(0.35 + maxTravel / 90, 0, 1) * Math.PI * 1.5;
+      ctx.strokeStyle = "#c81e0a"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(W - 99, 292);
+      ctx.lineTo(W - 99 + Math.cos(needleA) * 19, 292 + Math.sin(needleA) * 19); ctx.stroke();
+      ctx.fillStyle = "rgba(120,200,160,0.75)"; ctx.fillRect(W - 58, 336, 12, 62); // sight glass
+      ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 1.6; ctx.strokeRect(W - 58, 336, 12, 62);
+      bolts(ctx, [[W - 158, 242], [W - 40, 242], [W - 158, 420], [W - 40, 420]]);
+
+      /* Hydraulic actuator under the pad: barrel, tie rods, end caps,
+         chrome rod, ports and hoses running to the power unit. */
+      steelPanel(ctx, cx - 86, floorY - 24, 172, 24, "#3c444f", 3);
+      bolts(ctx, [[cx - 70, floorY - 12], [cx + 70, floorY - 12]], 4);
+      const barrelTop = platformY + 34;
+      steelPanel(ctx, cx - 37, barrelTop, 74, floorY - 24 - barrelTop, "#525c69", 5);
+      steelPanel(ctx, cx - 43, barrelTop - 6, 86, 16, "#39414d", 3);
+      steelPanel(ctx, cx - 43, floorY - 40, 86, 16, "#39414d", 3);
+      ctx.strokeStyle = "#aeb7c2"; ctx.lineWidth = 5;
+      for (const tx of [cx - 30, cx + 30]) {
+        ctx.beginPath(); ctx.moveTo(tx, barrelTop + 4); ctx.lineTo(tx, floorY - 28); ctx.stroke();
+      }
+      const rodG = ctx.createLinearGradient(cx - 13, 0, cx + 13, 0);
+      rodG.addColorStop(0, "#7c8593"); rodG.addColorStop(0.4, "#eef3f8"); rodG.addColorStop(1, "#6b7482");
+      ctx.fillStyle = rodG; ctx.fillRect(cx - 13, platformY + 12, 26, barrelTop - platformY - 6);
+      cableRun(ctx, [[cx + 40, barrelTop + 26], [cx + 190, floorY - 46], [W - 196, floorY - 30], [W - 168, 372]], "#14161b", 9);
+      cableRun(ctx, [[cx + 40, floorY - 52], [cx + 220, floorY - 18], [W - 190, floorY - 12], [W - 168, 398]], "#5c1610", 8);
+      // Machined steel pad the tyre sits on, T-slots + corner bolts.
+      steelPanel(ctx, cx - 176, platformY, 352, 17, "#79838f", 3);
+      ctx.fillStyle = "rgba(10,12,16,0.55)";
+      for (let x = cx - 160; x < cx + 160; x += 40) ctx.fillRect(x, platformY + 6, 22, 4);
+      bolts(ctx, [[cx - 162, platformY + 8], [cx + 162, platformY + 8]], 3.6);
+
+      /* Corner hardware behind the wheel: brake disc + caliper,
+         machined upright, carbon wishbones, pushrod to a rocker. */
+      ctx.fillStyle = "#59636f"; ctx.beginPath(); ctx.arc(cx, wheelY, 47, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = "rgba(10,12,16,0.6)";
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        ctx.beginPath(); ctx.arc(cx + Math.cos(a) * 34, wheelY + Math.sin(a) * 34, 3.4, 0, Math.PI * 2); ctx.fill();
+      }
+      steelPanel(ctx, cx + 26, wheelY - 30, 30, 60, "#a31607", 6);
+      steelPanel(ctx, cx - 15, wheelY - 40, 30, 80, "#6b7482", 4);
+      ctx.lineCap = "round";
+      for (const [ax, ay] of [[cx - 118, chassisY + 48], [cx + 118, chassisY + 48], [cx - 96, chassisY + 66], [cx + 96, chassisY + 66]] as const) {
+        ctx.strokeStyle = "#191b20"; ctx.lineWidth = 12;
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(cx, wheelY - 6); ctx.stroke();
+        ctx.strokeStyle = "rgba(255,255,255,0.28)"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(ax, ay - 3); ctx.lineTo(cx, wheelY - 9); ctx.stroke();
+        ctx.fillStyle = "#98a2af"; ctx.beginPath(); ctx.arc(ax, ay, 6, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.strokeStyle = "#22262e"; ctx.lineWidth = 9;
+      ctx.beginPath(); ctx.moveTo(cx + 8, wheelY - 34); ctx.lineTo(cx + 150, chassisY + 30); ctx.stroke();
+      ctx.fillStyle = "#39414d";
+      ctx.beginPath();
+      ctx.moveTo(cx + 132, chassisY + 52); ctx.lineTo(cx + 168, chassisY + 52); ctx.lineTo(cx + 150, chassisY + 18);
+      ctx.closePath(); ctx.fill();
+      bolts(ctx, [[cx + 150, chassisY + 40]], 5);
+
+      // Chassis corner: brick bodywork (car stays brick-built).
       brick(ctx, cx - W * 0.27, chassisY + 2, W * 0.56, 42, BR.red, { seams: 6 });
       brick(ctx, cx - W * 0.24, chassisY - 34, W * 0.44, 38, shade(BR.red, 12), { seams: 5, studs: 5 });
       brick(ctx, cx - W * 0.15, chassisY - 66, W * 0.26, 34, BR.red, { seams: 3, studs: 3 });
@@ -1389,57 +1758,53 @@ function SuspensionRoom({ my }: { my: boolean }) {
       ctx.fillRect(cx - W * 0.24, chassisY + 18, W * 0.48, 6);
       brick(ctx, cx - W * 0.305, chassisY - 62, 10, 66, BR.black, { radius: 2 });
       brick(ctx, cx - W * 0.34, chassisY - 70, W * 0.09, 11, BR.black, { radius: 2 });
-      labelTile(ctx, cx - W * 0.27, chassisY - 104, 150, 24, "CHASSIS");
-      // Spring (coil) between brick spring seats.
-      const springX = cx - 104;
-      const topY = chassisY + 42, botY = wheelY - 8;
-      brick(ctx, springX - 30, topY - 12, 60, 13, BR.black, { radius: 2 });
-      brick(ctx, springX - 30, botY, 60, 13, BR.black, { radius: 2 });
-      ctx.strokeStyle = BR.yellow;
-      ctx.lineWidth = 6;
-      ctx.lineJoin = "round";
-      ctx.beginPath();
-      const coils = 7;
-      ctx.moveTo(springX, topY);
-      for (let i = 1; i < coils * 2; i++) {
-        ctx.lineTo(springX + (i % 2 === 0 ? -17 : 17), topY + ((botY - topY) * i) / (coils * 2));
+
+      /* Coil spring on machined perches with lock rings; damper with
+         piggyback reservoir, adjuster dial and chrome rod. */
+      const coil = (color: string, wdt: number, off: number) => {
+        ctx.strokeStyle = color; ctx.lineWidth = wdt; ctx.lineJoin = "round"; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.moveTo(springX + off, topY);
+        const coils = 7;
+        for (let i = 1; i < coils * 2; i++) {
+          ctx.lineTo(springX + off + (i % 2 === 0 ? -19 : 19), topY + ((botY - topY) * i) / (coils * 2));
+        }
+        ctx.lineTo(springX + off, botY); ctx.stroke();
+      };
+      steelPanel(ctx, springX - 32, topY - 13, 64, 13, "#2b3038", 3);
+      steelPanel(ctx, springX - 32, botY, 64, 13, "#2b3038", 3);
+      coil("#6e5203", 10, 2); coil(BR.yellow, 7, 0); coil("rgba(255,255,255,0.45)", 2.2, -3);
+      steelPanel(ctx, dampX - 32, topY - 13, 64, 13, "#2b3038", 3);
+      steelPanel(ctx, dampX - 32, botY, 64, 13, "#2b3038", 3);
+      const dampMid = (topY + botY) / 2;
+      ctx.strokeStyle = "#d7dee8"; ctx.lineWidth = 8;
+      ctx.beginPath(); ctx.moveTo(dampX, topY); ctx.lineTo(dampX, dampMid + 8); ctx.stroke();
+      steelPanel(ctx, dampX - 18, dampMid, 36, botY - dampMid, "#1d5fb8", 6);
+      steelPanel(ctx, dampX + 22, dampMid + 12, 20, (botY - dampMid) * 0.62, "#39414d", 7);
+      cableRun(ctx, [[dampX + 16, dampMid + 16], [dampX + 34, dampMid + 6], [dampX + 32, dampMid + 14]], "#14161b", 5);
+      ctx.fillStyle = "#f0b400"; ctx.beginPath(); ctx.arc(dampX, botY - 14, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#6e5203"; ctx.lineWidth = 2;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(dampX + Math.cos(a) * 6, botY - 14 + Math.sin(a) * 6);
+        ctx.lineTo(dampX + Math.cos(a) * 9.5, botY - 14 + Math.sin(a) * 9.5);
+        ctx.stroke();
       }
-      ctx.lineTo(springX, botY);
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(255,255,255,0.35)";
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(springX - 15, topY + 4);
-      ctx.lineTo(springX - 15, botY - 4);
-      ctx.stroke();
-      // Damper: blue brick cylinder + chrome rod + adjuster dial tile.
-      const dampX = cx + 104;
-      brick(ctx, dampX - 30, topY - 12, 60, 13, BR.black, { radius: 2 });
-      brick(ctx, dampX - 17, (topY + botY) / 2, 34, botY - (topY + botY) / 2, BR.blue, { seams: 1, radius: 4 });
-      ctx.strokeStyle = BR.lightGrey;
-      ctx.lineWidth = 7;
-      ctx.beginPath(); ctx.moveTo(dampX, topY); ctx.lineTo(dampX, (topY + botY) / 2 + 10); ctx.stroke();
-      stud(ctx, dampX, (topY + botY) / 2 + 16, 8, BR.yellow);
-      labelTile(ctx, springX - 150, (topY + botY) / 2 - 13, 104, 26, "SPRING");
-      labelTile(ctx, dampX + 46, (topY + botY) / 2 - 13, 112, 26, "DAMPER");
-      // Suspension arms (wishbone bricks) to the upright.
-      ctx.strokeStyle = "#3a3f49";
-      ctx.lineWidth = 10;
-      ctx.lineCap = "round";
-      ctx.beginPath(); ctx.moveTo(cx - 84, chassisY + 46); ctx.lineTo(cx, wheelY - 8); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(cx + 84, chassisY + 46); ctx.lineTo(cx, wheelY - 8); ctx.stroke();
-      brick(ctx, cx - 16, wheelY - 34, 32, 68, BR.grey, { radius: 3 });
-      // Brick tyre on the platform.
+      // LVDT travel sensor beside the spring + cable to the DAQ cabinet.
+      const lvdtX = springX - 56;
+      steelPanel(ctx, lvdtX - 7, topY + 6, 14, (botY - topY) * 0.52, "#79838f", 3);
+      ctx.strokeStyle = "#d7dee8"; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(lvdtX, topY + (botY - topY) * 0.52); ctx.lineTo(lvdtX, platformY - 2); ctx.stroke();
+      cableRun(ctx, [[lvdtX - 6, topY + 16], [lvdtX - 90, topY + 60], [196, 300], [162, 286]], "#101216", 4);
+
+      // Brick tyre on the pad.
       brickWheel(ctx, cx, wheelY, wheelR, 0.4, BR.red);
-      // Bump-stop warning flash.
-      if (maxTravel > p.rideMm * 0.95) {
-        ctx.fillStyle = "rgba(225,6,0,0.9)"; ctx.font = `700 ${Math.max(13, H * 0.038)}px sans-serif`;
-        ctx.fillText(my ? "⚠ Bottoming out — travel ကုန်ပြီ!" : "⚠ Bottoming out — out of travel!", W * 0.06, H * 0.16);
-      }
       // Displacement graph.
       const GW = graph.width, GH = graph.height;
-      gtx.fillStyle = "#20262f"; gtx.fillRect(0, 0, GW, GH);
-      for (let gx = 23; gx < GW; gx += 46) for (let gy = 23; gy < GH; gy += 46) stud(gtx, gx, gy - 6, 7, "#232a34");
+      gtx.fillStyle = "#171c24"; gtx.fillRect(0, 0, GW, GH);
+      gtx.strokeStyle = "#232a34"; gtx.lineWidth = 1;
+      for (let gx = 0; gx < GW; gx += 92) { gtx.beginPath(); gtx.moveTo(gx, 0); gtx.lineTo(gx, GH); gtx.stroke(); }
+      for (let gy = 0; gy < GH; gy += 47) { gtx.beginPath(); gtx.moveTo(0, gy); gtx.lineTo(GW, gy); gtx.stroke(); }
       gtx.strokeStyle = "#39404d"; gtx.lineWidth = 1;
       gtx.beginPath(); gtx.moveTo(0, GH / 2); gtx.lineTo(GW, GH / 2); gtx.stroke();
       const scale = GH / 2 / 45; // ±45 mm
@@ -1454,9 +1819,6 @@ function SuspensionRoom({ my }: { my: boolean }) {
       };
       plot("platform", "#8a8f9c");
       plot("chassis", "#e10600");
-      gtx.font = "600 13px sans-serif";
-      gtx.fillStyle = "#e10600"; gtx.fillText(my ? "ကားကိုယ် လှုပ်မှု (mm)" : "Chassis movement (mm)", 10, 18);
-      gtx.fillStyle = "#8a8f9c"; gtx.fillText(my ? "Actuator (mm)" : "Actuator (mm)", 10, 36);
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -1470,11 +1832,25 @@ function SuspensionRoom({ my }: { my: boolean }) {
           ? "Suspension rig က ကားရဲ့ ထောင့်တစ်ထောင့် (ဘီးတစ်လုံး) ကို hydraulic actuator ပေါ်တင်ပြီး လှုပ်ခါစမ်းတဲ့ စက်ပါ။ Spring မာလား ပျော့လား၊ damper ထိန်းနိုင်လား ကြည့်ရတယ်။ Quarter-car simplified model သာ ဖြစ်ပါတယ်။"
           : "A suspension rig mounts one corner of the car on a hydraulic actuator and shakes it, to test spring stiffness and damper control. Simplified quarter-car model."}
       </p>
-      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
+      <div className="relative mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={500} className="block w-full" role="img"
           aria-label={my ? "Suspension rig ပေါ်က ကားထောင့်" : "Car corner on a suspension rig"} />
+        <LabTag x={30} y={17} text="CHASSIS" />
+        <LabTag x={40.5} y={47} text="SPRING" dx={-58} dy={0} />
+        <LabTag x={59.5} y={47} text="DAMPER" dx={62} dy={0} />
+        <LabTag x={50} y={86} text="ACTUATOR" dx={86} dy={6} />
+        {readout.bottoming ? (
+          <LabTag x={50} y={8.5} tone="red" big
+            text={my ? "⚠ Bottoming out — travel ကုန်ပြီ!" : "⚠ Bottoming out — out of travel!"} />
+        ) : null}
       </div>
-      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
+      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs font-semibold">
+        <span><span aria-hidden="true" className="mr-1.5 inline-block h-1 w-5 align-middle" style={{ background: "#e10600" }} />
+          {my ? "ကားကိုယ် လှုပ်မှု (mm)" : "Chassis movement (mm)"}</span>
+        <span><span aria-hidden="true" className="mr-1.5 inline-block h-1 w-5 align-middle" style={{ background: "#8a8f9c" }} />
+          Actuator (mm)</span>
+      </div>
+      <div className="mt-1.5 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={graphRef} width={1100} height={190} className="block w-full" role="img"
           aria-label={my ? "Displacement graph" : "Displacement graph"} />
       </div>
@@ -1627,7 +2003,6 @@ function BrakeRoom({ my }: { my: boolean }) {
         ctx.moveTo(ax + 28, cy); ctx.lineTo(ax + 17, cy - 8);
         ctx.moveTo(ax + 28, cy); ctx.lineTo(ax + 17, cy + 8); ctx.stroke();
       }
-      labelTile(ctx, W * 0.045, cy - ductW / 2 - 44, 196, 26, my ? "COOLING DUCT" : "COOLING DUCT");
       // Brick tyre ring behind the disc, tread blocks round the edge.
       brickWheel(ctx, cx, cy, R * 1.24, sim.spin * 0.6, BR.red);
       // Disc: round plate, drilled stud holes, colour = temperature.
@@ -1686,7 +2061,6 @@ function BrakeRoom({ my }: { my: boolean }) {
       for (const a of [-0.38, 0, 0.38]) {
         stud(ctx, cx + Math.cos(a) * R * 0.85, cy + Math.sin(a) * R * 0.85 - 7, 8, calCol);
       }
-      labelTile(ctx, cx + R * 0.52, cy - 14, 118, 28, "CALIPER");
       // Sparks while braking hot.
       if (sim.phase === "braking" && sim.temp > 620) {
         ctx.strokeStyle = "rgba(255,190,60,0.9)"; ctx.lineWidth = 2;
@@ -1696,14 +2070,6 @@ function BrakeRoom({ my }: { my: boolean }) {
           ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + 18 + Math.random() * 30, sy + (Math.random() - 0.5) * 16); ctx.stroke();
         }
       }
-      // Speed + phase readout as printed tiles on the wall.
-      labelTile(ctx, W * 0.76, H * 0.2, 190, 44, `${Math.round(sim.speed)} km/h`, BR.black, BR.white);
-      labelTile(ctx, W * 0.76, H * 0.2 + 56, 190, 34,
-        sim.phase === "braking" ? (my ? "● BRAKING" : "● BRAKING")
-          : sim.phase === "cooling" ? (my ? "COOLING…" : "COOLING…")
-            : (my ? "READY" : "READY"),
-        sim.phase === "braking" ? BR.red : BR.white, sim.phase === "braking" ? BR.white : "#1c1e24");
-      labelTile(ctx, W * 0.76, H * 0.2 + 102, 190, 30, my ? `STOPS: ${sim.stops}` : `STOPS: ${sim.stops}`);
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -1724,9 +2090,15 @@ function BrakeRoom({ my }: { my: boolean }) {
           ? "Brake dyno က ဘရိတ် disc ကို အကြိမ်ကြိမ် ရပ်ခိုင်းပြီး အပူချိန်နဲ့ fade (ပူလွန်းရင် အားလျော့တာ) စမ်းတဲ့ ခုံပါ။ F1 carbon brake က 400–820°C မှာ အကောင်းဆုံးပါ။ Slow-motion နဲ့ ပြထားပြီး ဂဏန်းတွေက simplified estimate ပါ။"
           : "A brake dyno stops the disc again and again to test temperature and fade (power loss when overheated). F1 carbon brakes work best at 400–820°C. Shown in slow motion; numbers are simplified estimates."}
       </p>
-      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
+      <div className="relative mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={500} className="block w-full" role="img"
           aria-label={my ? "Brake dyno ပေါ်က disc" : "Brake disc on the dyno"} />
+        <LabTag x={16} y={24} text="COOLING DUCT" />
+        <LabTag x={56} y={52} text="CALIPER" dx={46} dy={0} />
+        <LabTag x={82} y={16} text={`${Math.round(hud.speed)} km/h`} big />
+        <LabTag x={82} y={16} text={hud.phase === "braking" ? "● BRAKING" : hud.phase === "cooling" ? "COOLING…" : "READY"}
+          dy={30} tone={hud.phase === "braking" ? "red" : "light"} />
+        <LabTag x={82} y={16} text={`STOPS: ${hud.stops}`} dy={58} />
       </div>
       <div className="mt-4">
         <div className="eyebrow">{my ? "Disc အပူချိန်" : "Disc temperature"}: <span className="tnum font-bold">{Math.round(hud.temp)}°C</span> — {zone}</div>
@@ -1872,44 +2244,34 @@ function TyreRoom({ my }: { my: boolean }) {
               </g>
             ))}
             <rect x={120 - patchW / 2} y="222" width={patchW} height="7" fill="#ffd12e" />
-            <text x="120" y="240" textAnchor="middle" fill="#9b978c" fontSize="11">
-              {my ? "Contact patch (မြေထိတဲ့နေရာ)" : "Contact patch"}
-            </text>
           </svg>
+          <div className="text-xs text-[var(--dim)]">{my ? "အဝါစင်း = Contact patch (မြေထိတဲ့နေရာ)" : "Yellow bar = contact patch"}</div>
           <div className="tnum text-sm">
             <span className="font-bold" style={{ color: c.color }}>{my ? c.labelMy : c.label}</span>
             {" · "}{tempC}°C · {psi.toFixed(1)} psi
           </div>
         </div>
-        <div className="overflow-hidden border" style={brickPanelStyle}>
+        <div className="relative overflow-hidden border" style={brickPanelStyle}>
           <svg viewBox={`0 0 ${CW} ${CH}`} className="block w-full" role="img"
             aria-label={my ? "အပူချိန်အလိုက် grip graph" : "Grip versus temperature graph"}>
-            <defs>
-              <pattern id="tyreChartStuds" width="46" height="46" patternUnits="userSpaceOnUse">
-                <circle cx="23" cy="21" r="7" fill="rgba(255,255,255,0.05)" />
-                <circle cx="23" cy="23" r="7" fill="none" stroke="rgba(0,0,0,0.3)" strokeWidth="1.5" />
-              </pattern>
-            </defs>
-            <rect x="0" y="0" width={CW} height={CH} fill="url(#tyreChartStuds)" />
+            <rect x="0" y="0" width={CW} height={CH} fill="#171c24" />
             <rect x={winL} y={PT} width={Math.max(winR - winL, 0)} height={CH - PT - PB} fill="rgba(46,168,79,0.16)" />
             {[0.5, 1.0, 1.5].map((g) => (
-              <g key={g}>
-                <line x1={PL} x2={CW - PR} y1={yFor(g)} y2={yFor(g)} stroke="#2c2c35" strokeWidth="1" />
-                <text x={PL - 6} y={yFor(g) + 4} textAnchor="end" fill="#9b978c" fontSize="12">{g.toFixed(1)}</text>
-              </g>
+              <line key={g} x1={PL} x2={CW - PR} y1={yFor(g)} y2={yFor(g)} stroke="#2c2c35" strokeWidth="1" />
             ))}
             <line x1={PL} x2={CW - PR} y1={CH - PB} y2={CH - PB} stroke="#525b6b" strokeWidth="1.5" />
             <path d={curvePath} fill="none" stroke={c.color} strokeWidth="3" />
             <line x1={xFor(tempC)} x2={xFor(tempC)} y1={PT} y2={CH - PB} stroke="#f2f0ea" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
             <circle cx={xFor(tempC)} cy={yFor(grip)} r="6" fill={c.color} stroke="#fff" strokeWidth="1.5" />
-            <text x={PL - 6} y={PT + 4} textAnchor="end" fill="#9b978c" fontSize="12">μ</text>
-            <text x={(winL + winR) / 2} y={PT + 14} textAnchor="middle" fill="#2ea84f" fontSize="12" fontWeight="700">
-              {my ? "window" : "window"}
-            </text>
-            {[20, 60, 100, 140, 160].map((t) => (
-              <text key={t} x={xFor(t)} y={CH - 14} textAnchor="middle" fill="#9b978c" fontSize="12">{t}°C</text>
-            ))}
           </svg>
+          <LabTag x={3.5} y={7} text="μ" plain />
+          {[0.5, 1.0, 1.5].map((g) => (
+            <LabTag key={g} x={3.5} y={(yFor(g) / CH) * 100} text={g.toFixed(1)} plain />
+          ))}
+          <LabTag x={((winL + winR) / 2 / CW) * 100} y={9} text="window" plain />
+          {[20, 60, 100, 140, 160].map((t) => (
+            <LabTag key={t} x={(xFor(t) / CW) * 100} y={95.5} text={`${t}°C`} plain />
+          ))}
         </div>
       </div>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -2029,8 +2391,6 @@ function GarageRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEr
         cx, baseY: tableY - H * 0.012, carW: W * 0.63, era: e, body: col,
         pattern: st.patternId, wing: 5, spin: 0.3, flip, squash,
       });
-      // Name plate tile on the plinth.
-      labelTile(ctx, cx - 170, H * 0.905, 340, 36, e.label.toUpperCase(), BR.black, BR.white);
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -2057,9 +2417,10 @@ function GarageRoom({ my, eraId, setEraId }: { my: boolean; eraId: string; setEr
           : "The garage showroom puts the car on a turntable — change era, colour and pattern to preview it. Specs are simplified estimates."}
       </p>
       <EraButtons eraId={eraId} setEraId={setEraId} />
-      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
+      <div className="relative mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={520} className="block w-full" role="img"
           aria-label={my ? `${era.label} ကား showroom turntable ပေါ်မှာ` : `${era.label} car on the showroom turntable`} />
+        <LabTag x={50} y={93.5} text={era.label.toUpperCase()} big />
       </div>
       <div className="mt-4 grid gap-6 lg:grid-cols-2">
         <div>
@@ -2169,7 +2530,6 @@ function WeatherRoom({ my }: { my: boolean }) {
       brickWall(ctx, 0, 0, W, H * 0.9, "#333b48", 28, 84);
       brick(ctx, cx - R - 26, cy - R - 26, R * 2 + 52, R * 2 + 52, BR.black, { seams: 5, radius: 8 });
       baseplate(ctx, 0, H * 0.9, W, H * 0.1);
-      labelTile(ctx, cx - 110, H * 0.925, 220, 28, my ? "WEATHER RADAR" : "WEATHER RADAR", BR.black, BR.white);
       ctx.fillStyle = "#12202e"; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
       ctx.save();
       ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
@@ -2198,9 +2558,6 @@ function WeatherRoom({ my }: { my: boolean }) {
       ctx.ellipse(cx, cy, R * 0.2, R * 0.12, -0.4, 0, Math.PI * 2);
       ctx.stroke();
       ctx.fillStyle = "#e10600"; ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#f2f0ea"; ctx.font = "700 13px sans-serif"; ctx.textAlign = "center";
-      ctx.fillText(my ? "ပြိုင်ကွင်း" : "CIRCUIT", cx, cy + R * 0.2 + 16);
-      ctx.textAlign = "left";
       // Radar sweep.
       const sweepA = (nowMs / 1400) % (Math.PI * 2);
       ctx.fillStyle = "rgba(120,255,170,0.10)";
@@ -2249,27 +2606,29 @@ function WeatherRoom({ my }: { my: boolean }) {
           : "The weather radar watches rain cells heading for the circuit and calls the tyre compound. Set the rain intensity, scrub the timeline to see the next hour. Simplified estimate."}
       </p>
       <div className="mt-3 grid gap-4 lg:grid-cols-[340px_1fr]">
-        <div className="overflow-hidden border" style={brickCanvasWrap}>
+        <div className="relative overflow-hidden border" style={brickCanvasWrap}>
           <canvas ref={canvasRef} width={560} height={520} className="block w-full" role="img"
             aria-label={my ? "မိုး radar" : "Rain radar"} />
+          <LabTag x={50} y={59} text={my ? "ပြိုင်ကွင်း" : "CIRCUIT"} />
+          <LabTag x={50} y={94.5} text="WEATHER RADAR" big />
         </div>
         <div>
-          <div className="overflow-hidden border" style={brickPanelStyle}>
+          <div className="relative overflow-hidden border" style={brickPanelStyle}>
             <svg viewBox={`0 0 ${CW} ${CH}`} className="block w-full" role="img"
               aria-label={my ? "နောက် ၆၀ မိနစ် မိုးခန့်မှန်း" : "Rain forecast next 60 minutes"}>
               <rect x={PL} y={yFor(7.5)} width={CW - PL - PR} height={Math.max(yFor(2) - yFor(7.5), 0)} fill="rgba(255,190,40,0.10)" />
               <rect x={PL} y={PT} width={CW - PL - PR} height={Math.max(yFor(7.5) - PT, 0)} fill="rgba(225,60,40,0.10)" />
-              <text x={CW - PR - 4} y={yFor(7.5) - 5} textAnchor="end" fill="#e10600" fontSize="12" fontWeight="700">Wet ≥7.5</text>
-              <text x={CW - PR - 4} y={yFor(2) - 5} textAnchor="end" fill="#ffbe28" fontSize="12" fontWeight="700">Inter ≥2</text>
               <line x1={PL} x2={CW - PR} y1={CH - PB} y2={CH - PB} stroke="#525b6b" strokeWidth="1.5" />
               <path d={line} fill="none" stroke="#5aa0dc" strokeWidth="3" />
               <line x1={xFor(minutesAhead)} x2={xFor(minutesAhead)} y1={PT} y2={CH - PB} stroke="#f2f0ea" strokeWidth="1" strokeDasharray="4 4" opacity="0.7" />
               <circle cx={xFor(minutesAhead)} cy={yFor(rainAtTime)} r="6" fill="#5aa0dc" stroke="#fff" strokeWidth="1.5" />
-              {[0, 15, 30, 45, 60].map((m) => (
-                <text key={m} x={xFor(m)} y={CH - 10} textAnchor="middle" fill="#9b978c" fontSize="12">+{m}m</text>
-              ))}
-              <text x={PL - 6} y={PT + 4} textAnchor="end" fill="#9b978c" fontSize="12">mm/h</text>
             </svg>
+            <LabTag x={3} y={9} text="mm/h" plain />
+            <LabTag x={93} y={(yFor(7.5) / CH) * 100} text="Wet ≥7.5" dy={-12} plain />
+            <LabTag x={93} y={(yFor(2) / CH) * 100} text="Inter ≥2" dy={-12} plain />
+            {[0, 15, 30, 45, 60].map((m) => (
+              <LabTag key={m} x={(xFor(m) / CW) * 100} y={95} text={`+${m}m`} plain />
+            ))}
           </div>
           <div className="mt-4 grid gap-4 sm:grid-cols-3">
             <Slider label={my ? "မိုးပြင်းအား (ယခု)" : "Rain intensity (now)"} value={rainMmH} min={0} max={15} step={0.5} unit=" mm/h" onChange={setRainMmH} />
@@ -2320,8 +2679,6 @@ function SimulatorRoom({ my }: { my: boolean }) {
           on ? (stripCols[i % 6] as string) : BR.wallDark, { radius: 3, shadow: false });
       }
       brick(ctx, W * 0.045, H * 0.15, W * 0.115, H * 0.3, BR.white, { seams: 1, studs: 2 });
-      labelTile(ctx, W * 0.058, H * 0.19, W * 0.09, 34, "SIM", BR.red, BR.white);
-      labelTile(ctx, W * 0.058, H * 0.19 + 44, W * 0.09, 26, my ? "PRACTICE" : "PRACTICE", BR.black, BR.white);
       // Mini brick car printed on the poster.
       drawBrickCar(ctx, { cx: W * 0.102, baseY: H * 0.415, carW: W * 0.1, era: ERAS[8] as EraAero, body: BR.red, pattern: "stripe", shadow: false });
       // Triple screens in brick bezels, moving track view inside.
@@ -2389,8 +2746,6 @@ function SimulatorRoom({ my }: { my: boolean }) {
       ctx.restore();
       // Pedal box brick + labels.
       brick(ctx, cx + W * 0.115, floorY - H * 0.09, W * 0.055, H * 0.09 - 22, BR.wallDark, { seams: 1, studs: 2 });
-      labelTile(ctx, W * 0.045, H * 0.92, 230, 28, my ? "TRIPLE SCREEN + RIG" : "TRIPLE SCREEN + RIG");
-      labelTile(ctx, cx - W * 0.24, H * 0.66, 92, 26, my ? "SEAT" : "SEAT");
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
@@ -2446,9 +2801,12 @@ function SimulatorRoom({ my }: { my: boolean }) {
           ? "Simulator room မှာ driver တွေက triple screen rig နဲ့ track ကို ကြိုလေ့ကျင့်ကြတယ်။ အောက်က reaction test က start မီးငြိမ်းတာနဲ့ ချက်ချင်း ထွက်နိုင်အောင် လေ့ကျင့်တာပါ — F1 driver တွေက ~200 ms ဝန်းကျင်မှာ တုံ့ပြန်နိုင်ကြတယ်။"
           : "In the simulator room drivers rehearse the track on a triple-screen rig. The reaction test below trains your start: tap the instant the lights go out — F1 drivers react in around 200 ms."}
       </p>
-      <div className="mt-3 overflow-hidden border" style={brickCanvasWrap}>
+      <div className="relative mt-3 overflow-hidden border" style={brickCanvasWrap}>
         <canvas ref={canvasRef} width={1100} height={520} className="block w-full" role="img"
           aria-label={my ? "Simulator rig အခန်း" : "Simulator rig room"} />
+        <LabTag x={10.2} y={22} text="SIM" tone="red" big />
+        <LabTag x={40.5} y={66} text="SEAT" dx={-52} dy={0} />
+        <LabTag x={22} y={93.5} text="TRIPLE SCREEN + RIG" />
       </div>
       <div className="mt-4 border p-4" style={{ borderColor: "var(--border)" }}>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2528,18 +2886,12 @@ export function WindTunnelTab({ lang }: { lang: Lang }) {
   return (
     <section className="rule pt-5">
       <h3 className="serif text-2xl font-bold">{my ? "အတွင်းပိုင်း စမ်းသပ်ခန်း (Indoor Lab)" : "Indoor Lab"}</h3>
-      <div aria-hidden="true" className="mt-2 flex max-w-md gap-1">
-        {["#c81e0a", "#f0b400", "#1d5fb8", "#0e9594", "#e86a10", "#c8cdd5"].map((c) => (
-          <span key={c} className="relative h-3.5 flex-1" style={{ background: c, borderRadius: 3, boxShadow: "inset 0 1px 0 rgba(255,255,255,0.45), inset 0 -2px 0 rgba(0,0,0,0.3)" }}>
-            <span className="absolute left-1/2 top-0 h-1.5 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full"
-              style={{ background: c, boxShadow: "inset 0 1px 0 rgba(255,255,255,0.5), 0 1px 1px rgba(0,0,0,0.4)" }} />
-          </span>
-        ))}
-      </div>
+      <div aria-hidden="true" className="mt-2 h-[3px] max-w-md"
+        style={{ background: "linear-gradient(90deg, #c81e0a, #f0b400 55%, #59636f)" }} />
       <p className="mt-1 max-w-3xl text-[var(--dim)]">
         {my
-          ? "ပြိုင်ပွဲကွင်း မဟုတ်ပါ — brick နဲ့ တည်ဆောက်ထားတဲ့ အဆောက်အအုံထဲက စမ်းသပ်ခန်း ၈ ခန်း၊ ကားနဲ့ driver ကလည်း brick ပုံစံပါ။ အခန်းရွေးပြီး စမ်းကြည့်ပါ။ ဂဏန်းအားလုံး simplified estimate သာ ဖြစ်ပြီး အဖွဲ့အစစ်ရဲ့ data မဟုတ်ပါ။"
-          : "Not the circuit — eight indoor test rooms built from bricks, car and driver included. Pick a room and experiment. All numbers are simplified estimates, not real team data."}
+          ? "ပြိုင်ပွဲကွင်း မဟုတ်ပါ — အဆောက်အအုံထဲက စမ်းသပ်ခန်း ၈ ခန်း (lab က အစစ်ပုံစံ၊ ကားနဲ့ driver ကတော့ brick ပုံစံ)။ အခန်းရွေးပြီး စမ်းကြည့်ပါ။ ဂဏန်းအားလုံး simplified estimate သာ ဖြစ်ပြီး အဖွဲ့အစစ်ရဲ့ data မဟုတ်ပါ။"
+          : "Not the circuit — eight indoor test rooms: a realistic lab, with a brick-built car and driver. Pick a room and experiment. All numbers are simplified estimates, not real team data."}
       </p>
       <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label={my ? "စမ်းသပ်ခန်းများ" : "Lab rooms"}>
         {ROOMS.map((r) => (

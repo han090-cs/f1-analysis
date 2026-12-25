@@ -184,8 +184,8 @@ const D = {
     noOvertaking: "NO OVERTAKING",
     spatial: "Spatial sound (headphones)", helmetView: "Helmet / visor view",
     cameraShake: "Camera shake", coachVolume: "Coach voice volume",
-    voiceNote: "Coach + engineer speak through one queue (priority + cooldowns, engine ducks). No Myanmar voice on this device = English voice + Myanmar text toast.",
-    voiceNoteMy: "Myanmar voice found on this device — coach speaks Myanmar.",
+    voiceNote: "Coach + engineer speak through one queue (priority + cooldowns, engine ducks). English mode uses an en-US voice. No Myanmar voice on this device = Myanmar mode shows the Myanmar text toast only, with no garbled speech — switch to English for spoken coach lines.",
+    voiceNoteMy: "Myanmar voice found on this device — Myanmar mode speaks Myanmar; English mode uses an en-US voice.",
     immersion: "Immersion",
     pitGame: "Pit stop — tap in the green!", pitGameNote: "Tap (or Space) when the needle is in the green zone. Perfect/good = faster stop, miss = fumble +time. Arcade mini-game.",
     pitPerfect: "PERFECT", pitGood: "GOOD", pitMiss: "FUMBLE",
@@ -374,8 +374,8 @@ const D = {
     noOvertaking: "ကျော်မတက်ရ (NO OVERTAKING)",
     spatial: "Spatial sound (နားကြပ်ဖြင့်)", helmetView: "Helmet / visor view (ဦးထုပ် မြင်ကွင်း)",
     cameraShake: "Camera shake (တုန်ခါမှု)", coachVolume: "Coach အသံ volume",
-    voiceNote: "Coach + engineer က queue တစ်ခုတည်းဖြင့် ပြောသည် (priority + cooldown၊ engine အသံ လျှော့ပေး)။ ဒီ device မှာ Myanmar voice မရှိရင် English voice + Myanmar စာသား toast ပြမည်။",
-    voiceNoteMy: "ဒီ device မှာ Myanmar voice ရှိသည် — coach က မြန်မာလို ပြောမည်။",
+    voiceNote: "Coach + engineer က queue တစ်ခုတည်းဖြင့် ပြောသည် (priority + cooldown၊ engine အသံ လျှော့ပေး)။ English mode တွင် en-US voice သုံးသည်။ ဒီ device မှာ Myanmar voice မရှိရင် Myanmar mode တွင် မြန်မာ စာသား toast သာ ပြပြီး အသံ မထွက်ပါ (ဗမာစာကို အခြား voice ဖြင့် ဖတ်ရင် ပျက်သည်) — အသံကြားချင်ရင် English mode ပြောင်းပါ။",
+    voiceNoteMy: "ဒီ device မှာ Myanmar voice ရှိသည် — Myanmar mode တွင် မြန်မာလို ပြောပြီး English mode တွင် en-US voice သုံးသည်။",
     immersion: "Immersion (နစ်မြုပ်မှု)",
     pitGame: "Pit stop — အစိမ်းရောင်ထဲ tap လုပ်!", pitGameNote: "Needle အစိမ်းရောင် zone ထဲ ရောက်ရင် tap (သို့ Space) နှိပ်။ Perfect/good = stop မြန်၊ miss = fumble အချိန်ပို။ Arcade mini-game။",
     pitPerfect: "PERFECT", pitGood: "GOOD", pitMiss: "FUMBLE",
@@ -3458,28 +3458,60 @@ export function DriveMode({
           <span className="tnum hud-optional text-sm text-[var(--dim)]">
             S1 {fmtTime(car.sectors[0] ?? null)} · S2 {fmtTime(car.sectors[1] ?? null)} · S3 {fmtTime(car.sectors[2] ?? null)}
           </span>
-          <span className="tnum hud-minor"><span className="eyebrow hud-label mr-2">{t.tyreWear}</span><span className="font-bold" style={{ color: car.tyreWear > 70 ? "var(--accent)" : undefined }}>{Math.round(car.tyreWear)}%</span></span>
+          {/* DRS + tyre core chip: ALWAYS visible, including phone
+              landscape. It deliberately uses none of the hud-minor /
+              hud-drs-off classes — the landscape strip CSS hides
+              those, which is why DRS (when closed) and every tyre
+              figure vanished in landscape. flex 0 0 auto + nowrap +
+              early position in the strip = never cropped; the scoped
+              style below also drops the shift lights on narrow
+              portrait so the chip + SOUND button always fit. */}
+          <style>{`@media (orientation: landscape) and (max-height: 500px), (max-width: 560px) { .drive-hud .hud-core { display: inline-flex !important; flex: 0 0 auto !important; } } @media (orientation: portrait) and (max-width: 560px) { .drive-hud .hud-shift { display: none !important; } .drive-hud .hud-core { padding: 2px 6px !important; font-size: 11px !important; gap: 4px !important; } }`}</style>
+          <span
+            className="tnum hud-core"
+            role="status"
+            aria-label={`${t.drs} ${!eraPerfOf(design.era).drs ? "—" : car.drsOpen ? "OPEN" : "OFF"} · ${t.compound} ${COMPOUND_LETTER[car.compound]} · ${t.tyreWear} ${Math.round(car.tyreWear)}% · ${t.tyreTemp} ${Math.round(car.tyreTemp)}°C`}
+            title={`${t.drs}: ${!eraPerfOf(design.era).drs ? "—" : car.drsOpen ? "OPEN" : "OFF"} · ${t.compound}: ${car.compound} · ${t.tyreWear}: ${Math.round(car.tyreWear)}% · ${t.tyreTemp}: ${Math.round(car.tyreTemp)}°C (${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt})`}
+            style={{
+              display: "inline-flex", alignItems: "center", gap: 6, flex: "0 0 auto",
+              whiteSpace: "nowrap", border: "1px solid var(--border)", borderRadius: 999,
+              padding: "2px 8px", fontSize: 12, lineHeight: 1.25, background: "var(--panel-2)",
+            }}
+          >
+            <span className="font-bold" style={{ color: car.drsOpen ? "var(--good)" : "var(--dim)" }}>
+              {t.drs} {!eraPerfOf(design.era).drs ? "—" : car.drsOpen ? "OPEN" : "OFF"}
+            </span>
+            <span aria-hidden="true" style={{ color: "var(--faint)" }}>|</span>
+            <span
+              className="font-bold"
+              style={{
+                color: COMPOUND_COLOR[car.compound], border: `1.5px solid ${COMPOUND_COLOR[car.compound]}`,
+                borderRadius: "50%", width: 17, height: 17, lineHeight: "14px", textAlign: "center",
+                display: "inline-block", fontSize: 11, flex: "0 0 auto",
+              }}
+            >
+              {COMPOUND_LETTER[car.compound]}
+            </span>
+            <span className="font-bold" style={{ color: car.tyreWear > 70 ? "var(--accent)" : undefined }}>
+              {Math.round(car.tyreWear)}%
+            </span>
+            <span className="font-bold" style={{ color: car.tyreTemp < 82 ? "#7aa7c7" : car.tyreTemp > 114 ? "var(--accent)" : "var(--good)" }}>
+              {Math.round(car.tyreTemp)}°C
+            </span>
+          </span>
           <span className="tnum hud-minor"><span className="eyebrow hud-label mr-2">{t.fuel}</span><span className="font-bold" style={{ color: car.fuel < 15 ? "var(--accent)" : undefined }}>{Math.round(car.fuel)}%</span></span>
-          <span className={`tnum font-bold${car.drsOpen ? "" : " hud-drs-off"}`} style={{ color: car.drsOpen ? "var(--good)" : "var(--faint)" }}>{t.drs}{car.drsOpen ? " OPEN" : ""}</span>
           <span className="hud-shift flex items-center gap-1" aria-label="Shift lights">
             {Array.from({ length: 10 }, (_, i) => {
               const on = rpm > 6500 + i * 620;
               return <span key={i} style={{ width: 10, height: 10, borderRadius: "50%", background: on ? (i < 5 ? "#2fbf71" : i < 8 ? "#ffd12e" : "#e10600") : "#2c2c35", display: "inline-block" }} />;
             })}
           </span>
-          <span className="tnum hud-minor"><span className="eyebrow hud-label mr-2">{t.compound}</span><span className="font-bold" style={{ color: COMPOUND_COLOR[car.compound] }}>{COMPOUND_LETTER[car.compound]}</span></span>
-          <span className="tnum hud-minor" title={`${t.tyreTemp}: ${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}`}>
-            <span className="eyebrow mr-2">{t.tyreTemp}</span>
-            <span className="font-bold" style={{ color: car.tyreTemp < 82 ? "#7aa7c7" : car.tyreTemp > 114 ? "var(--accent)" : "var(--good)" }}>
-              {Math.round(car.tyreTemp)}°C
-            </span>
-            <span className="tnum hud-optional text-sm" title={lang === "my" ? "Tyre အပူချိန် FL FR RL RR" : "Tyre temps FL FR RL RR"}>
-              {["FL", "FR", "RL", "RR"].map((c, i) => {
-                const off = (i < 2 ? car.brakePressure * 7 : pedalRef.current.throttle * 4) + (i % 2 === 0 ? -car.steer : car.steer) * 3.5;
-                const temp = Math.round(car.tyreTemp + off);
-                return <span key={c} className="ml-2" style={{ color: temp < 82 ? "#7aa7c7" : temp > 114 ? "var(--accent)" : "var(--good)" }}>{c} {temp}°</span>;
-              })}
-            </span>
+          <span className="tnum hud-optional text-sm" title={lang === "my" ? "Tyre အပူချိန် FL FR RL RR" : "Tyre temps FL FR RL RR"}>
+            {["FL", "FR", "RL", "RR"].map((c, i) => {
+              const off = (i < 2 ? car.brakePressure * 7 : pedalRef.current.throttle * 4) + (i % 2 === 0 ? -car.steer : car.steer) * 3.5;
+              const temp = Math.round(car.tyreTemp + off);
+              return <span key={c} className="ml-2" style={{ color: temp < 82 ? "#7aa7c7" : temp > 114 ? "var(--accent)" : "var(--good)" }}>{c} {temp}°</span>;
+            })}
           </span>
           <span className="tnum hud-optional" title={t.elevationNote}>
             <span className="eyebrow mr-2">{t.elevation}</span>

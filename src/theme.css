@@ -479,3 +479,145 @@ select.u-select { max-width: 100%; }
   .tabbar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
   .text-tab { flex: 0 0 auto; padding: 8px 10px; font-size: 16px; }
 }
+
+/* ---- Data tables on phones (2026-12-25 audit: columns crushed /
+   missing, no sign the table scrolls). Every table wrapper scrolls
+   sideways with edge shadows + a visible scrollbar, the table keeps
+   its natural width instead of crushing columns, and the first
+   column sticks so driver/team stays visible while scrolling.
+   .table-scroll is the owned-tab class; the :has() selector gives
+   the same treatment to table wrappers in other tabs. ---- */
+.table-scroll,
+div.overflow-x-auto:has(> table) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  background:
+    linear-gradient(to right, var(--bg) 30%, transparent) left center / 36px 100% no-repeat local,
+    linear-gradient(to left, var(--bg) 30%, transparent) right center / 36px 100% no-repeat local,
+    radial-gradient(farthest-side at left center, rgba(242, 240, 234, 0.22), transparent) left center / 14px 100% no-repeat scroll,
+    radial-gradient(farthest-side at right center, rgba(242, 240, 234, 0.22), transparent) right center / 14px 100% no-repeat scroll;
+}
+.table-scroll::-webkit-scrollbar,
+div.overflow-x-auto:has(> table)::-webkit-scrollbar { height: 6px; }
+.table-scroll::-webkit-scrollbar-thumb,
+div.overflow-x-auto:has(> table)::-webkit-scrollbar-thumb { background: var(--border); }
+.table-scroll > table,
+div.overflow-x-auto:has(> table) > table {
+  width: max-content;
+  min-width: 100%;
+}
+.table-scroll th,
+div.overflow-x-auto:has(> table) th { white-space: nowrap; }
+.table-scroll td { white-space: nowrap; }
+.table-scroll th:first-child,
+.table-scroll td:first-child,
+div.overflow-x-auto:has(> table) th:first-child,
+div.overflow-x-auto:has(> table) td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg);
+  box-shadow: inset -1px 0 0 var(--border), 6px 0 8px -6px rgba(0, 0, 0, 0.65);
+}
+.table-scroll thead th:first-child,
+div.overflow-x-auto:has(> table) thead th:first-child { z-index: 2; }
+.table-scroll tbody tr:hover td:first-child,
+div.overflow-x-auto:has(> table) tbody tr:hover td:first-child { background: var(--panel); }
+/* Visible "swipe sideways" hint, phones only (desktop fits). */
+.scroll-hint {
+  display: none;
+  font-size: 12px;
+  color: var(--dim);
+  margin: 0 0 4px;
+  text-align: right;
+}
+@media (max-width: 639px) {
+  .scroll-hint { display: block; }
+}
+
+/* ---- Collapsible analysis/settings sections (2026-12-25 audit:
+   Analysis was 13,155px on a phone). Native <details>: summary is
+   the section title, key sections default open, the rest one tap. */
+.collapsible-section {
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+.collapsible-section > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  list-style: none;
+  padding: 8px 2px;
+  min-height: 44px;
+}
+.collapsible-section > summary::-webkit-details-marker { display: none; }
+.collapsible-section > summary::after {
+  content: "▸";
+  margin-left: auto;
+  color: var(--dim);
+  font-size: 18px;
+  line-height: 1;
+  transition: transform 0.15s ease;
+}
+.collapsible-section[open] > summary::after { transform: rotate(90deg); }
+.collapsible-section .collapsible-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.collapsible-section[open] .collapsible-hint { display: none; }
+.collapsible-section > .collapsible-body { padding-bottom: 8px; }
+@media (prefers-reduced-motion: reduce) {
+  .collapsible-section > summary::after { transition: none; }
+}
+
+/* ---- Settings sliders: compact 2-column grid (2026-12-25 audit:
+   each slider was a full-width row with a 208px label, wasting most
+   of the phone screen). Label + value on one line, slider under. -- */
+.settings-slider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+}
+.settings-slider {
+  border-top: 1px solid var(--border);
+  padding: 8px 0 4px;
+  min-width: 0;
+}
+.settings-slider .settings-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-slider label {
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.25;
+}
+.settings-slider input[type="range"].scrub {
+  width: 100%;
+  height: 36px;
+}
+@media (max-width: 380px) {
+  .settings-slider-grid { gap: 0 12px; }
+  .settings-slider label { font-size: 13px; }
+}
+
+/* Data-load error banner (429 / timeout / offline) with Retry. */
+.data-error {
+  border: 1px solid var(--accent);
+  background: var(--panel);
+  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
