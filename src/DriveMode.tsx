@@ -1106,16 +1106,27 @@ export function DriveMode({
   mirrorRef.current = mirrorOn;
   coachRef.current.on = coachOn;
   coachRef.current.voice = coachVoice;
+  // Coach toggle speaks an audible test inside the tap (2026-12-27,
+  // Ko Han: coach phone doesn't work): a silent unlock proved
+  // nothing. Duck hook is set first so the engine dips under the
+  // test; if nothing actually starts, toast says so plainly.
+  const coachTest = () => {
+    voiceQueue.setDuckHook((on) => engineRef.current?.setDuck(on));
+    voiceQueue.speakTest(feelRef.current.coachVolume, (ok) => {
+      if (!ok) showSoundToast(lang === "my"
+        ? "Coach အသံ မကြားရပါ — media volume တင်ပြီး Test coach voice ထပ်နှိပ်ပါ။"
+        : "No coach sound heard — raise media volume, then tap Test coach voice.");
+    });
+  };
   const setCoachOn = (v: boolean) => {
     setCoachOnState(v);
     if (!v) { setCoachMsg(""); voiceQueue.cancelAll(); }
+    else if (coachRef.current.voice) coachTest();
     saveSettings({ coach: v });
   };
   const setCoachVoice = (v: boolean) => {
     setCoachVoiceState(v);
-    // Turning voice on is a tap gesture — prime speechSynthesis now,
-    // or the first coach line (from a timer) is dropped on phones.
-    if (v) voiceQueue.unlock();
+    if (v) coachTest();
     else voiceQueue.cancelAll();
     saveSettings({ coachVoice: v });
   };
@@ -1124,12 +1135,14 @@ export function DriveMode({
   const feelRef = useRef(feel);
   feelRef.current = feel;
   const batterySaverEffRef = useRef(false);
+  const fpsCapEffRef = useRef<30 | 60>(60);
   const updateFeel = (patch: Partial<F1Settings>) => setFeelState(saveSettings(patch));
   // Resolved thermal/perf settings (phone defaults: battery saver
   // on, 30 fps cap \u2014 see settings.ts).
   const batterySaverEff = effectiveBatterySaver(feel);
   const fpsCapEff = effectiveFpsCap(feel);
   batterySaverEffRef.current = batterySaverEff;
+  fpsCapEffRef.current = fpsCapEff;
   // Photo mode: pause + orbit camera + hidden HUD + PNG save
   const [photoMode, setPhotoModeState] = useState(false);
   const photoModeRef = useRef(false);
@@ -1340,9 +1353,12 @@ export function DriveMode({
     const onTilt = (e: DeviceOrientationEvent) => {
       const angle = (screen.orientation?.angle ?? 0);
       const raw = angle === 90 ? (e.beta ?? 0) : angle === -90 || angle === 270 ? -(e.beta ?? 0) : (e.gamma ?? 0);
-      if (tiltRef.current.zero === null) tiltRef.current.zero = raw;
+      if (tiltRef.current.zero === null) { tiltRef.current.zero = raw; tiltRef.current.steer = 0; }
       const delta = raw - tiltRef.current.zero;
-      tiltRef.current.steer = Math.max(-1, Math.min(1, delta / 24));
+      // 32deg to full lock (was 24: twitchy) + low-pass so hand
+      // tremor / sensor noise does not snake the car (2026-12-27).
+      const target = Math.max(-1, Math.min(1, delta / 32));
+      tiltRef.current.steer += (target - tiltRef.current.steer) * 0.35;
     };
     window.addEventListener("deviceorientation", onTilt);
     return () => window.removeEventListener("deviceorientation", onTilt);
@@ -1371,31 +1387,39 @@ export function DriveMode({
       const now = Date.now();
       if (coachMsg && now > st.hideAt) setCoachMsg("");
       const speed = Math.hypot(car.vx, car.vy);
-      const say = (key: string, en: string, my: string, cooldownMs: number, priority: VoicePriority = 1) => {
+      // Toast keeps the full advice; SPOKEN line is <=5 words, no
+      // symbols/numbers (2026-12-27: long lines were unclear on
+      // laptop and buried on phone). Cooldown is consumed only
+      // when the voice queue accepts the line (or voice is off and
+      // the toast stands alone) — a rejected line retries next
+      // check instead of going silent for its whole cooldown.
+      const say = (key: string, en: string, my: string, cooldownMs: number,
+        priority: VoicePriority = 1, spokenEn?: string, spokenMy?: string) => {
         if (now - (st.last[key] ?? 0) < cooldownMs) return false;
-        st.last[key] = now;
         st.hideAt = now + 3200;
         setCoachMsg(lang === "my" ? my : en);
         if (st.voice) {
-          voiceQueue.say({
-            en, my, lang, priority,
+          const accepted = voiceQueue.say({
+            en: spokenEn ?? en, my: spokenMy ?? my, lang, priority,
             volume: feelRef.current.coachVolume,
             key: `coach-${key}`, cooldownMs,
           });
+          if (!accepted) return false;
         }
+        st.last[key] = now;
         return true;
       };
       if (speed > 8 && !st.last.welcome) {
-        if (say("welcome", "Coach on — brake straight, turn, throttle out.", "နည်းပြ ဖွင့်ပြီ — ဖြောင့်ဖြောင့် brake၊ ကွေ့၊ throttle ပေး။", 999999999)) return;
+        if (say("welcome", "Coach on — brake straight, turn, throttle out.", "နည်းပြ ဖွင့်ပြီ — ဖြောင့်ဖြောင့် brake၊ ကွေ့၊ throttle ပေး။", 999999999, 1, "Coach on.", "နည်းပြ ဖွင့်ပြီ။")) return;
       }
       if (car.offTrack && speed > 6) {
-        if (say("off", "Off track — lift off, rejoin slowly.", "Track ပြင်ပ — throttle လျှော့၊ ဖြည်းဖြည်း ပြန်ဝင်။", 9000, 2)) return;
+        if (say("off", "Off track — lift off, rejoin slowly.", "Track ပြင်ပ — throttle လျှော့၊ ဖြည်းဖြည်း ပြန်ဝင်။", 9000, 2, "Off track. Lift off.", "Track ပြင်ပ။ Throttle လျှော့။")) return;
       }
       if (car.gripState === "under" && speed > 14) {
-        if (say("under", "Understeer — ease steering, brake earlier.", "Understeer — steering လျှော့၊ စောစော brake နင်း။", 12000, 2)) return;
+        if (say("under", "Understeer — ease steering, brake earlier.", "Understeer — steering လျှော့၊ စောစော brake နင်း။", 12000, 2, "Understeer. Less steering.", "Understeer။ Steering လျှော့။")) return;
       }
       if (car.gripState === "over" && speed > 9) {
-        if (say("over", "Oversteer — ease throttle, steer into it gently.", "Oversteer — throttle လျှော့၊ steering ဖြည်းဖြည်း ပြန်လှည့်။", 12000, 2)) return;
+        if (say("over", "Oversteer — ease throttle, steer into it gently.", "Oversteer — throttle လျှော့၊ steering ဖြည်းဖြည်း ပြန်လှည့်။", 12000, 2, "Oversteer. Less power.", "Oversteer။ Throttle လျှော့။")) return;
       }
       // Braking point: pace target ~2.4s ahead much slower than now.
       if (speed > 34 && !car.offTrack) {
@@ -1407,26 +1431,26 @@ export function DriveMode({
         }
         if (minAhead < speed * 0.58) {
           const targetKmh = Math.round(minAhead * 3.6);
-          if (say("brake", `Braking point — aim ~${targetKmh} km/h. Brake straight, then turn.`, `Braking point — ${targetKmh} km/h ခန့်အထိ လျှော့၊ ဖြောင့်ဖြောင့် brake ပြီးမှ ကွေ့။`, 11000)) return;
+          if (say("brake", `Braking point — aim ~${targetKmh} km/h. Brake straight, then turn.`, `Braking point — ${targetKmh} km/h ခန့်အထိ လျှော့၊ ဖြောင့်ဖြောင့် brake ပြီးမှ ကွေ့။`, 11000, 1, "Brake now.", "အခု brake နင်း။")) return;
         }
       }
       if (car.drsOpen && speed > 40) {
-        if (say("drs", "DRS open — use the straight.", "DRS ပွင့်ပြီ — straight ကို အသုံးချ။", 20000)) return;
+        if (say("drs", "DRS open — use the straight.", "DRS ပွင့်ပြီ — straight ကို အသုံးချ။", 20000, 1, "DRS open.", "DRS ပွင့်ပြီ။")) return;
       }
       if (car.tyreWear > 68) {
-        if (say("tyres", `Tyre wear ${Math.round(car.tyreWear)}% — pit window is open, fresh tyres will be much faster.`, `Tyre wear ${Math.round(car.tyreWear)}% — pit ဝင်ရန် အချိန်ကောင်းပြီ၊ tyre အသစ်က ပိုမြန်မည်။`, 30000)) return;
+        if (say("tyres", `Tyre wear ${Math.round(car.tyreWear)}% — pit window is open, fresh tyres will be much faster.`, `Tyre wear ${Math.round(car.tyreWear)}% — pit ဝင်ရန် အချိန်ကောင်းပြီ၊ tyre အသစ်က ပိုမြန်မည်။`, 30000, 1, "Tyres worn. Box soon.", "Tyre စားပြီ။ Pit ဝင်။")) return;
       }
       if (car.fuel < 18 && car.fuel > 0) {
-        if (say("fuel", `Fuel ${Math.round(car.fuel)}% — plan a pit stop soon.`, `ဆီ ${Math.round(car.fuel)}% — မကြာမီ pit ဝင်ရန် စီစဉ်ထား။`, 30000)) return;
+        if (say("fuel", `Fuel ${Math.round(car.fuel)}% — plan a pit stop soon.`, `ဆီ ${Math.round(car.fuel)}% — မကြာမီ pit ဝင်ရန် စီစဉ်ထား။`, 30000, 1, "Fuel low. Box soon.", "ဆီ နည်းပြီ။ Pit ဝင်။")) return;
       }
       if (car.damage > 32) {
-        if (say("damage", `Damage ${Math.round(car.damage)}% — pit to repair the wing and regain grip.`, `ပျက်စီးမှု ${Math.round(car.damage)}% — wing ပြင်ရန် pit ဝင်၊ grip ပြန်ရမည်။`, 30000, 2)) return;
+        if (say("damage", `Damage ${Math.round(car.damage)}% — pit to repair the wing and regain grip.`, `ပျက်စီးမှု ${Math.round(car.damage)}% — wing ပြင်ရန် pit ဝင်၊ grip ပြန်ရမည်။`, 30000, 2, "Damage high. Box soon.", "Damage များပြီ။ Pit ဝင်။")) return;
       }
       if (car.lockup && speed > 20) {
-        if (say("lockup", "Lock-up — ease brake, then squeeze again.", "Lock-up — brake နည်းနည်း လျှော့ပြီး ပြန်ဖိ။", 14000, 2)) return;
+        if (say("lockup", "Lock-up — ease brake, then squeeze again.", "Lock-up — brake နည်းနည်း လျှော့ပြီး ပြန်ဖိ။", 14000, 2, "Lock up. Ease brake.", "Lock-up။ Brake လျှော့။")) return;
       }
       if (car.tyreTemp > 118 && speed > 20) {
-        if (say("tyreHot", `Tyres overheating at ${Math.round(car.tyreTemp)} degrees — back off for a corner or two.`, `Tyre အပူလွန်နေပြီ ${Math.round(car.tyreTemp)}°C — corner တစ်ခု နှစ်ခု လျှော့မောင်း။`, 26000)) return;
+        if (say("tyreHot", `Tyres overheating at ${Math.round(car.tyreTemp)} degrees — back off for a corner or two.`, `Tyre အပူလွန်နေပြီ ${Math.round(car.tyreTemp)}°C — corner တစ်ခု နှစ်ခု လျှော့မောင်း။`, 26000, 1, "Tyres hot. Back off.", "Tyre ပူပြီ။ လျှော့မောင်း။")) return;
       }
       // Gap call (weekend): nearest car ahead/behind, every ~35 s.
       {
@@ -1436,9 +1460,9 @@ export function DriveMode({
           const behind = aiRef.current.filter((a) => a.dist < wk2.playerDist).sort((a, b) => b.dist - a.dist)[0];
           const gapS = (m: number) => Math.max(0.1, m / Math.max(18, speed)).toFixed(1);
           if (ahead && ahead.dist - wk2.playerDist < 130) {
-            if (say("gapAhead", `Gap ahead: ${ahead.code}, ${gapS(ahead.dist - wk2.playerDist)} seconds. DRS train if you stay close.`, `ရှေ့ gap: ${ahead.code}၊ ${gapS(ahead.dist - wk2.playerDist)} စက္ကန့်။ အနီးကပ်နေရင် DRS train ရမည်။`, 35000, 0)) return;
+            if (say("gapAhead", `Gap ahead: ${ahead.code}, ${gapS(ahead.dist - wk2.playerDist)} seconds. DRS train if you stay close.`, `ရှေ့ gap: ${ahead.code}၊ ${gapS(ahead.dist - wk2.playerDist)} စက္ကန့်။ အနီးကပ်နေရင် DRS train ရမည်။`, 35000, 0, "Car ahead. Close gap.", "ရှေ့မှာ ကားရှိသည်။")) return;
           } else if (behind && wk2.playerDist - behind.dist < 90) {
-            if (say("gapBehind", `${behind.code} is ${gapS(wk2.playerDist - behind.dist)} seconds behind — defend the inside.`, `${behind.code} က ${gapS(wk2.playerDist - behind.dist)} စက္ကန့် နောက်မှာ — inside ကို ကာကွယ်။`, 35000, 0)) return;
+            if (say("gapBehind", `${behind.code} is ${gapS(wk2.playerDist - behind.dist)} seconds behind — defend the inside.`, `${behind.code} က ${gapS(wk2.playerDist - behind.dist)} စက္ကန့် နောက်မှာ — inside ကို ကာကွယ်။`, 35000, 0, "Car behind. Defend inside.", "နောက်မှာ ကားရှိသည်။")) return;
           }
         }
       }
@@ -1446,7 +1470,9 @@ export function DriveMode({
       if (car.lastLap !== null && car.bestLap !== null && speed > 25) {
         const diff = car.lastLap - car.bestLap;
         if (say("lapCall", diff <= 0.05 ? "That was your best lap — keep this rhythm." : `Last lap ${diff.toFixed(1)} seconds off your best — clean exits gain it back.`,
-          diff <= 0.05 ? "အဲဒါ best lap ပဲ — ဒီ rhythm ဆက်ထား။" : `နောက် lap က best ထက် ${diff.toFixed(1)} စက္ကန့် နှေးသည် — corner exit သန့်ရင် ပြန်ရမည်။`, 45000, 0)) return;
+          diff <= 0.05 ? "အဲဒါ best lap ပဲ — ဒီ rhythm ဆက်ထား။" : `နောက် lap က best ထက် ${diff.toFixed(1)} စက္ကန့် နှေးသည် — corner exit သန့်ရင် ပြန်ရမည်။`, 45000, 0,
+          diff <= 0.05 ? "Best lap. Keep rhythm." : "Clean exits gain time.",
+          diff <= 0.05 ? "Best lap ပဲ။" : "Exit သန့်အောင် မောင်း။")) return;
       }
     }, 500);
     return () => window.clearInterval(timer);
@@ -1492,7 +1518,11 @@ export function DriveMode({
     engine.setSpatial(feelRef.current.spatialSound);
     voiceQueue.setDuckHook((on) => engineRef.current?.setDuck(on));
     // Coach test phrase in same gesture: proves TTS audible on Android.
-    const ttsOk = testPhrase ? voiceQueue.speakTest(loadSettings().coachVolume) : voiceQueue.unlock();
+    const ttsOk = testPhrase
+      ? voiceQueue.speakTest(feelRef.current.coachVolume, (ok) => {
+          if (!ok) showSoundToast(lang === "my" ? "Coach အသံ မကြားရပါ — media volume တင်ပြီး Test coach voice နှိပ်ပါ။" : "No coach sound heard — raise media volume, then tap Test coach voice.");
+        })
+      : voiceQueue.unlock();
     if (testPhrase && !ttsOk) showSoundToast(lang === "my" ? "ဒီ browser မှာ coach အသံ (TTS) မရပါ — toast စာပဲ ပြမည်။ Chrome မှာ ဖွင့်ကြည့်ပါ။" : "Coach voice (TTS) unavailable in this browser — text toasts only. Try Chrome.");
     void engine.unlock().then((ok) => {
       setAudioReady(ok && soundOnRef.current);
@@ -1562,10 +1592,15 @@ export function DriveMode({
   const inputRef = useRef({ throttle: false, brake: false, reverse: false, left: false, right: false, analogSteer: 0, analogThrottle: 0, analogBrake: 0, padLeft: false, padRight: false, wheelSteer: 0, wheelHeld: false });
   const resetRef = useRef<() => void>(() => {});
   // On-screen steering wheel drag state: grab angle + accumulated
-  // wheel angle (deg, clamped +-135). The rotating SVG group is
+  // wheel angle (deg, clamped +-110). The rotating SVG group is
   // transformed directly via wheelSpinRef so the wheel tracks the
   // thumb at pointer rate, not at the 10-20 Hz HUD re-render rate.
-  const wheelDragRef = useRef<{ pointerId: number; lastAngle: number; angle: number } | null>(null);
+  const wheelDragRef = useRef<{ pointerId: number; lastAngle: number | null; angle: number } | null>(null);
+  // Multi-touch pads (2026-12-27): pointerIds held per pad, so a
+  // second thumb (or slide-transfer) releasing one pointer never
+  // drops an input another pointer still holds — that dropped
+  // steering mid-corner when GAS + steer thumbs overlapped pads.
+  const padPointersRef = useRef<Map<string, Set<number>>>(new Map());
   const wheelSpinRef = useRef<SVGGElement | null>(null);
   const resetCooldownRef = useRef(0);
   const camRef = useRef<{ cx: number; cy: number; w: number; t?: number } | null>(null);
@@ -1719,6 +1754,9 @@ export function DriveMode({
     let acc = 0;
     let hudAcc = 0;
     let stepCount = 0;
+    let frameId = 0;
+    let gamepadPolledFrame = -1;
+    let lastFrameAt = 0;
     let aiAcc = 0;
     const STEP = 1 / 120;
     const runPhysics = (dt: number) => {
@@ -1728,6 +1766,10 @@ export function DriveMode({
       if (car && !pausedRef.current) {
         const inp = inputRef.current;
         // Gamepad: left stick steer, RT/LT pedals, d-pad fallback.
+        // Polled once per rendered frame, not per 120 Hz physics
+        // step (heat + getGamepads() allocation churn).
+        if (gamepadPolledFrame !== frameId) {
+          gamepadPolledFrame = frameId;
         try {
           const gp = navigator.getGamepads?.().find((g) => g && g.connected);
           if (gp) {
@@ -1741,6 +1783,7 @@ export function DriveMode({
             inp.analogSteer = 0; inp.analogThrottle = 0; inp.analogBrake = 0; inp.padLeft = false; inp.padRight = false;
           }
         } catch { /* gamepad unavailable */ }
+        }
         let throttleIn = inp.throttle || inp.analogThrottle > 0.08;
         let brakeIn = inp.brake || inp.analogBrake > 0.08;
         const reverseIn = inp.reverse;
@@ -1910,6 +1953,7 @@ export function DriveMode({
         const corner = stepCornering(car, {
           steer: useAnalog ? analogSteer : digitalSteer,
           analog: useAnalog,
+          steerSource: inp.wheelHeld ? "wheel" : "analog",
           sensitivity: feelNow.steerSensitivity,
           throttle: pedalRef.current.throttle,
           brake: car.brakePressure,
@@ -2800,6 +2844,16 @@ export function DriveMode({
         );
         return;
       }
+      // Physics rAF cap 30/60 (2026-12-27 heat): on a 120 Hz panel
+      // the loop woke 120x/s to batch 120 Hz steps; now it wakes
+      // at the render cap and batches the same fixed steps, so
+      // handling is identical with half/quarter the wakeups.
+      if (last !== null && now - lastFrameAt < 1000 / fpsCapEffRef.current - 2) {
+        raf = requestAnimationFrame(step);
+        return;
+      }
+      lastFrameAt = now;
+      frameId += 1;
       const frameDt = last === null ? 0 : Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       acc += frameDt;
@@ -3234,8 +3288,24 @@ export function DriveMode({
     accent = false,
     small = false,
   ) => {
-    const press = (el: HTMLButtonElement) => { inputRef.current[key] = true; el.classList.add("drive-pad-on"); };
-    const release = (el: HTMLButtonElement) => { inputRef.current[key] = false; el.classList.remove("drive-pad-on"); };
+    const held = () => {
+      let set = padPointersRef.current.get(key);
+      if (!set) { set = new Set(); padPointersRef.current.set(key, set); }
+      return set;
+    };
+    const press = (el: HTMLButtonElement, pointerId: number) => {
+      held().add(pointerId);
+      inputRef.current[key] = true;
+      el.classList.add("drive-pad-on");
+    };
+    const release = (el: HTMLButtonElement, pointerId: number) => {
+      const set = held();
+      set.delete(pointerId);
+      if (set.size === 0) {
+        inputRef.current[key] = false;
+        el.classList.remove("drive-pad-on");
+      }
+    };
     return (
     <button
       type="button"
@@ -3249,12 +3319,12 @@ export function DriveMode({
       onPointerDown={(e) => {
         e.preventDefault();
         try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* noop */ }
-        press(e.currentTarget);
+        press(e.currentTarget, e.pointerId);
       }}
-      onPointerEnter={(e) => { if (e.buttons > 0) press(e.currentTarget); }}
-      onPointerLeave={(e) => release(e.currentTarget)}
-      onPointerUp={(e) => { e.preventDefault(); release(e.currentTarget); }}
-      onPointerCancel={(e) => release(e.currentTarget)}
+      onPointerEnter={(e) => { if (e.buttons > 0) press(e.currentTarget, e.pointerId); }}
+      onPointerLeave={(e) => release(e.currentTarget, e.pointerId)}
+      onPointerUp={(e) => { e.preventDefault(); release(e.currentTarget, e.pointerId); }}
+      onPointerCancel={(e) => release(e.currentTarget, e.pointerId)}
       onContextMenu={(e) => e.preventDefault()}
     >
       {symbol}
@@ -3268,6 +3338,8 @@ export function DriveMode({
   const setSteerMode = (mode: "buttons" | "wheel") => {
     inputRef.current.left = false;
     inputRef.current.right = false;
+    padPointersRef.current.delete("left");
+    padPointersRef.current.delete("right");
     inputRef.current.wheelSteer = 0;
     inputRef.current.wheelHeld = false;
     wheelDragRef.current = null;
@@ -3282,12 +3354,14 @@ export function DriveMode({
         aria-label={`${t.steerMode}: ${t.steerWheel}`} onClick={() => setSteerMode("wheel")}>{t.steerWheel}</button>
     </span>
   );
-  // On-screen steering wheel: drag/rotate with the thumb, +-135deg
+  // On-screen steering wheel: drag/rotate with the thumb, +-110deg
   // of lock, springs back to centre on release. Angle is measured
   // around the wheel centre; grabs near the hub keep the last angle
   // (atan2 is unstable there). Pointer capture keeps the drag alive
   // outside the rim; pedals use other pointers at the same time.
-  const WHEEL_LOCK_DEG = 135;
+  // 110deg lock (was 135, 2026-12-27): full lock reachable in one
+  // thumb sweep without re-gripping mid-corner.
+  const WHEEL_LOCK_DEG = 110;
   const wheelAngleOf = (e: ReactPointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const dx = e.clientX - (r.left + r.width / 2);
@@ -3320,7 +3394,10 @@ export function DriveMode({
         e.preventDefault();
         try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
         const a = wheelAngleOf(e);
-        wheelDragRef.current = { pointerId: e.pointerId, lastAngle: a ?? 0, angle: inputRef.current.wheelSteer * WHEEL_LOCK_DEG };
+        // Hub grab: lastAngle stays null until the first valid
+        // rim angle, which then sets the reference with NO delta
+        // (was 0, so leaving the hub jumped the wheel).
+        wheelDragRef.current = { pointerId: e.pointerId, lastAngle: a, angle: inputRef.current.wheelSteer * WHEEL_LOCK_DEG };
         inputRef.current.wheelHeld = true;
       }}
       onPointerMove={(e) => {
@@ -3328,6 +3405,7 @@ export function DriveMode({
         if (!drag || drag.pointerId !== e.pointerId) return;
         const a = wheelAngleOf(e);
         if (a === null) return;
+        if (drag.lastAngle === null) { drag.lastAngle = a; return; }
         let d = a - drag.lastAngle;
         while (d > 180) d -= 360;
         while (d < -180) d += 360;
@@ -3557,8 +3635,8 @@ export function DriveMode({
         {/* HUD */}
         <div className="drive-hud mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 border-y py-1" style={{ borderColor: "var(--border)", background: "var(--panel)", display: photoMode ? "none" : undefined }}>
           <span className="tnum px-2">
-            <span className="text-2xl font-bold leading-none">{Math.round(loadSettings().units === "mph" ? speedKmh * 0.621371 : speedKmh)}</span>
-            <span className="ml-1 text-sm text-[var(--dim)]">{loadSettings().units === "mph" ? "mph" : "km/h"}</span>
+            <span className="text-2xl font-bold leading-none">{Math.round(feel.units === "mph" ? speedKmh * 0.621371 : speedKmh)}</span>
+            <span className="ml-1 text-sm text-[var(--dim)]">{feel.units === "mph" ? "mph" : "km/h"}</span>
           </span>
           <span className="tnum"><span className="eyebrow hud-label mr-1.5">{t.gear}</span><span className="text-lg font-bold leading-none" style={fwdKmh < -1 ? { color: "var(--accent)" } : undefined}>{fwdKmh < -1 ? "R" : speedKmh < 1 ? "N" : gear}</span></span>
           <span className="tnum hud-optional hidden sm:inline"><span className="eyebrow mr-2">{t.rpm}</span><span className="font-bold">{Math.round(rpm / 100) * 100}</span></span>
@@ -4818,6 +4896,11 @@ export function DriveMode({
                 aria-label={`${t.startSeq} ${feel.startSequence ? t.on : t.off}`}
                 onClick={() => updateFeel({ startSequence: !feel.startSequence })}>
                 {t.startSeq} — {feel.startSequence ? t.on : t.off}
+              </button>
+              <button type="button" className="text-link text-left font-bold"
+                aria-label="Test coach voice"
+                onClick={coachTest}>
+                {lang === "my" ? "Coach အသံ စမ်းရန် (Test coach voice)" : "Test coach voice"}
               </button>
               <span className="tnum text-sm" title={`${t.tyreTemp}: ${car.tyreTemp < 82 ? t.tyreCold : car.tyreTemp > 114 ? t.tyreHot : t.tyreOpt}`}>
                 <span className="eyebrow mr-2">{t.tyreTemp}</span>

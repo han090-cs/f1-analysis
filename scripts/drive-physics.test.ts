@@ -49,8 +49,12 @@ function holdSteer(v: number, steer: number, seconds: number, e = env({ gripG: g
 
 // --- Input shaping ---------------------------------------------------
 check("analog deadzone", shapeSteerInput(0.02, true) === 0, "2% wheel = 0");
-check("analog expo centre", shapeSteerInput(0.3, true) < 0.22,
-  `30% wheel -> ${shapeSteerInput(0.3, true).toFixed(3)}`);
+check("analog expo centre", shapeSteerInput(0.3, true) > 0.19 && shapeSteerInput(0.3, true) < 0.24,
+  `30% analog -> ${shapeSteerInput(0.3, true).toFixed(3)} (expo 1.18)`);
+check("wheel expo answers earlier than analog",
+  shapeSteerInput(0.3, true, "wheel") > shapeSteerInput(0.3, true)
+  && shapeSteerInput(0.6, true, "wheel") > 0.52,
+  `30% wheel -> ${shapeSteerInput(0.3, true, "wheel").toFixed(3)}, 60% wheel -> ${shapeSteerInput(0.6, true, "wheel").toFixed(3)} (expo 1.12)`);
 check("analog full", Math.abs(shapeSteerInput(1, true) - 1) < 1e-9, "full wheel = 1");
 check("speed lock trims at 300", speedLockFactor(300) > 0.75 && speedLockFactor(300) < 0.85,
   `300km/h lock x${speedLockFactor(300).toFixed(2)}, 60km/h x${speedLockFactor(60).toFixed(2)}`);
@@ -62,9 +66,52 @@ check("speed lock trims at 300", speedLockFactor(300) > 0.75 && speedLockFactor(
     stepCornering(car, { steer: 1, analog: false, sensitivity: 1.05, throttle: 0.6, brake: 0 },
       env({ gripG: gripAt(55) }), DT);
   const tapDeg = Math.abs(car.heading) * 180 / Math.PI;
-  check("120ms tap at 200km/h is a nudge", tapDeg < 2.2, `heading change ${tapDeg.toFixed(2)}deg, steer ${car.steer.toFixed(2)}`);
+  check("120ms tap at 200km/h is a nudge", tapDeg < 2.2 && car.steer > 0.35 && car.steer < 0.6, `heading change ${tapDeg.toFixed(2)}deg, steer ${car.steer.toFixed(2)}`);
   const held = holdSteer(55, 1, 1.2);
   check("held button reaches near-full lock", held.car.steer > 0.8, `steer ${held.car.steer.toFixed(2)} after 1.2s`);
+}
+// Turn-in response + release stability (2026-12-27 retune: button
+// slew 3.8, centring 3.6, yaw tau cap 0.14, frontCap 0.98).
+{
+  const turnIn = (kmh: number, analog: boolean, steer: number) => {
+    const v = kmh / 3.6; const car = fresh(v); const ys: number[] = [];
+    for (let t = 0; t < 2.5; t += DT) {
+      const s = speedOf(car) || 1; car.vx *= v / s; car.vy *= v / s;
+      stepCornering(car, { steer, analog, steerSource: analog ? "wheel" : undefined, sensitivity: 1.05, throttle: 0.4, brake: 0 },
+        env({ gripG: gripAt(v) }), DT);
+      ys.push(car.yawRate);
+    }
+    const settled = ys[ys.length - 1] ?? 0;
+    return { t50: ys.findIndex((y) => y >= settled * 0.5) * DT, t90: ys.findIndex((y) => y >= settled * 0.9) * DT, settled };
+  };
+  const btn120 = turnIn(120, false, 1), btn200 = turnIn(200, false, 1), whl120 = turnIn(120, true, 0.8);
+  check("button turn-in 120km/h responsive", btn120.t90 < 0.52 && btn120.t50 < 0.26,
+    `t50 ${(btn120.t50 * 1000).toFixed(0)}ms t90 ${(btn120.t90 * 1000).toFixed(0)}ms (was 283/558ms)`);
+  check("button turn-in 200km/h responsive", btn200.t90 < 0.46,
+    `t50 ${(btn200.t50 * 1000).toFixed(0)}ms t90 ${(btn200.t90 * 1000).toFixed(0)}ms (was 275/575ms)`);
+  check("wheel turn-in 120km/h responsive", whl120.t90 < 0.4,
+    `t50 ${(whl120.t50 * 1000).toFixed(0)}ms t90 ${(whl120.t90 * 1000).toFixed(0)}ms (was 192/467ms)`);
+  // Hold full lock mid-corner, then release: yaw must decay without
+  // sign reversal (no snake) and slip must settle near zero.
+  const v = 33; const car = fresh(v);
+  for (let t = 0; t < 1.2; t += DT) {
+    const s = speedOf(car) || 1; car.vx *= v / s; car.vy *= v / s;
+    stepCornering(car, { steer: 1, analog: false, sensitivity: 1.05, throttle: 0.4, brake: 0 },
+      env({ gripG: gripAt(v) }), DT);
+  }
+  let prev = car.yawRate, reversals = 0;
+  for (let t = 0; t < 1.5; t += DT) {
+    const s = speedOf(car) || 1; car.vx *= v / s; car.vy *= v / s;
+    stepCornering(car, { steer: 0, analog: false, sensitivity: 1.05, throttle: 0.4, brake: 0 },
+      env({ gripG: gripAt(v) }), DT);
+    if (Math.sign(car.yawRate) !== Math.sign(prev) && Math.abs(prev) > 0.01) reversals += 1;
+    prev = car.yawRate;
+  }
+  check("release mid-corner does not snake", reversals === 0 && Math.abs(car.slip) < 0.02,
+    `yaw reversals ${reversals}, final slip ${(Math.abs(car.slip) * 180 / Math.PI).toFixed(1)}deg`);
+  const mid = holdSteer(33, 1, 2.5);
+  check("mid-corner full lock not permanently understeering", mid.last.understeer < 0.05,
+    `understeer ${mid.last.understeer.toFixed(2)} radius ${mid.radius.toFixed(0)}m`);
 }
 
 // --- Steady corners across the speed range ---------------------------

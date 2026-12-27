@@ -377,7 +377,7 @@ function carCanvas(key: string, w: number, h: number, draw: (ctx: CanvasRenderin
     c.width = w; c.height = h;
     draw(c.getContext("2d") as CanvasRenderingContext2D);
     tex = new THREE.CanvasTexture(c);
-    tex.anisotropy = 8;
+    tex.anisotropy = 4;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
@@ -1059,7 +1059,7 @@ function buildCar(
     const dctx = canvas.getContext("2d") as CanvasRenderingContext2D;
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
+    tex.anisotropy = 4;
     tex.generateMipmaps = true;
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
@@ -1688,7 +1688,7 @@ function canvasTexture(draw: (ctx: CanvasRenderingContext2D, s: number) => void,
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -1763,7 +1763,7 @@ function textPanel(text: string, bg: string, fg: string, w: number, h: number): 
   ctx.fillText(text, c.width / 2, c.height / 2 + fontPx * 0.04);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
+  tex.anisotropy = 4;
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -2386,13 +2386,15 @@ export function Drive3D(props: Props) {
     const shadowsOn = quality0 !== "low" && (!batterySaver || qualityRaw === "high");
     const shadowMapPx = quality0 === "high" && !batterySaver && !isPhone ? 2048
       : quality0 === "medium" && !isPhone ? 1024 : 512;
-    // 2026-12-26 (Ko Han: graphics not good): phone/battery-saver
-    // ratio 1.35 -> 1.5 for real sharpness on a ~2.4x-DPR panel.
-    // Paid for by the cheaper paint shader + capped anisotropy
-    // below; the thermal ladder still steps 1.5 -> 1.33 -> 1.18 ->
-    // 1.0 under sustained low fps, and the 30 fps cap is unchanged.
+    // 2026-12-27 (Ko Han: still not good + heats): saver/phone
+    // ratio back to 1.35 WITH MSAA kept — 1.5 bought little
+    // sharpness over 1.35+MSAA and cost ~23% more fill every
+    // frame. Explicit High non-saver keeps 1.6. Thermal ladder
+    // floor is 1.18 (never the old blurry 0.85-1.0 steps); deeper
+    // levels cut shadows/emit/mirror instead of resolution.
+    // Asphalt/kerb canvas textures stay 512 (already were).
     let pixelRatioCap = batterySaver || isPhone
-      ? (quality0 === "low" ? 1.25 : quality0 === "high" && !batterySaver ? 1.6 : 1.5)
+      ? (quality0 === "low" ? 1.18 : quality0 === "high" && !batterySaver ? 1.6 : 1.35)
       : quality0 === "low" ? 1 : quality0 === "medium" ? 1.25 : quality0 === "high" ? 2 : 1.6;
     const pixelRatioBase = pixelRatioCap;
     const pixelRatioCeil = isPhone || batterySaver ? pixelRatioBase : 1.85;
@@ -2644,11 +2646,13 @@ export function Drive3D(props: Props) {
       for (let i = 0; i <= 4; i++) { ctx.beginPath(); ctx.moveTo((i * s) / 4, 0); ctx.lineTo((i * s) / 4, s); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, (i * s) / 4); ctx.lineTo(s, (i * s) / 4); ctx.stroke(); }
       for (let i = 0; i < 26; i++) { const x = rand() * s; const g = ctx.createLinearGradient(0, 0, 0, s); g.addColorStop(0, "rgba(70,64,52,0.20)"); g.addColorStop(1, "rgba(70,64,52,0)"); ctx.fillStyle = g; ctx.fillRect(x, 0, 3 + rand() * 7, s * (0.3 + rand() * 0.7)); }
     }, 1, 512);
-    // Track surfaces are seen at a grazing angle from cockpit/chase:
-    // full anisotropy keeps kerb/asphalt detail from smearing away.
+    // Track surfaces are seen at a grazing angle from cockpit/chase;
+    // anisotropy 4 keeps kerb/asphalt detail from smearing away.
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     for (const t of [grassTex, asphaltTex, paintedRunoffTex, kerbTex, gravelTex, envConcreteTex]) {
-      t.anisotropy = Math.min(isPhone || batterySaver ? 8 : 16, maxAniso);
+      // Anisotropy 4 (2026-12-27 heat): 8/16 cost fill rate at
+      // grazing angles for detail MSAA already resolves.
+      t.anisotropy = Math.min(4, maxAniso);
     }
     const xs = pts.map((p) => p[0]);
     const ys = pts.map((p) => p[1]);
@@ -3455,7 +3459,7 @@ export function Drive3D(props: Props) {
     }
     const bannerTex = new THREE.CanvasTexture(bannerCanvas);
     bannerTex.colorSpace = THREE.SRGBColorSpace;
-    bannerTex.anisotropy = 8;
+    bannerTex.anisotropy = 4;
     const bannerBacking = new THREE.Mesh(
       new THREE.BoxGeometry(0.18, 1.5, 16),
       new THREE.MeshStandardMaterial({ color: "#101014", roughness: 0.55 }),
@@ -3500,7 +3504,7 @@ export function Drive3D(props: Props) {
       bctx.restore();
       const legBannerTex = new THREE.CanvasTexture(legBannerCanvas);
       legBannerTex.colorSpace = THREE.SRGBColorSpace;
-      legBannerTex.anisotropy = 8;
+      legBannerTex.anisotropy = 4;
       const legBannerMat = new THREE.MeshStandardMaterial({ map: legBannerTex, roughness: 0.6, side: THREE.DoubleSide });
       for (const side of [-15.4, 15.4]) {
         const legBanner = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 4.6), legBannerMat);
@@ -5384,13 +5388,16 @@ export function Drive3D(props: Props) {
     // well under the cap steps ratio/shadows/density down; it never
     // steps back up on a phone or in battery saver (heat soak).
     let thermalLevel = 0;
+    let activeRenderS = 0;
+    let timeThermalApplied = false;
     let emitScale = 1;
     let mirrorEvery = 1; // 1 = every frame, 2 = half rate, 0 = off
     let lastThermalStepAt = 0;
     const applyThermal = (level: number) => {
       thermalLevel = level;
-      const ratios = [pixelRatioBase, Math.max(1.05, pixelRatioBase - 0.17),
-        Math.max(0.9, pixelRatioBase - 0.32), Math.max(0.75, pixelRatioBase - 0.5)];
+      const ratioFloor = Math.min(1.18, pixelRatioBase);
+      const ratios = [pixelRatioBase, Math.max(ratioFloor, pixelRatioBase - 0.17),
+        Math.max(ratioFloor, pixelRatioBase - 0.32), ratioFloor];
       pixelRatioCap = Math.min(pixelRatioCeil, ratios[level] ?? pixelRatioBase);
       renderer.setPixelRatio(Math.min(pixelRatioCap, window.devicePixelRatio || 1));
       resize();
@@ -5433,6 +5440,19 @@ export function Drive3D(props: Props) {
       const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
       last = now;
       frameCount += 1;
+      // Time-based thermal level 1 after 4 min of active rendering
+      // on phone/saver (2026-12-27): heat soak is time-driven even
+      // when fps holds, so particle emit + mirror rate step down
+      // BEFORE the phone throttles — ratio/shadows untouched here;
+      // the fps ladder below can still step further if needed.
+      if ((isPhone || batterySaver) && !st0.photoMode) {
+        activeRenderS += dt;
+        if (!timeThermalApplied && activeRenderS > 240 && thermalLevel === 0) {
+          timeThermalApplied = true;
+          emitScale = Math.min(emitScale, 0.75);
+          mirrorEvery = Math.max(mirrorEvery, 2);
+        }
+      }
       const st = st0;
       const tod = st.timeOfDay ?? "day";
       const skyKey = `${tod}-${st.rain}`;

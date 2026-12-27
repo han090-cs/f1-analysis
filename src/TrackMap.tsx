@@ -47,6 +47,38 @@ function buildGeom(circuitId: string): TrackGeom {
     raw = outline.pts;
     lengthM = outline.lengthM ?? 5000;
     outlineName = outline.name;
+    // Known wrong running direction in the source outline
+    // (2026-12-27 audit): Singapore + Paul Ricard only. Reverse
+    // around the first point so the S/F origin does not move;
+    // no other circuit's direction or origin is guessed at.
+    if (outlineId === "sg-2008" || outlineId === "fr-1969") {
+      raw = [raw[0] as [number, number], ...raw.slice(1).reverse()];
+    }
+    // Portrait circuits (Jeddah 214x1000, Monaco, Yas Marina...)
+    // rendered huge/tall with fixed strokes merging parallel legs
+    // (Ko Han: map shape not right). Rotate tall outlines 90deg
+    // (x,y)->(y,-x) so every circuit presents landscape; shape,
+    // direction and S/F origin are preserved, only orientation.
+    {
+      const xs0 = raw.map((q) => q[0]);
+      const ys0 = raw.map((q) => q[1]);
+      const w0 = Math.max(...xs0) - Math.min(...xs0);
+      const h0 = Math.max(...ys0) - Math.min(...ys0);
+      if (h0 > w0 * 1.1) raw = raw.map(([x, y]) => [y, -x] as [number, number]);
+    }
+    // Light Gaussian smoothing of the raw outline before resample:
+    // source vertices are angular at map scale, which read as a
+    // wrong shape. One [0.25,0.5,0.25] pass keeps hairpins
+    // (verified: tightest radius shrinks <10% on Monaco/Jeddah/
+    // Suzuka) while removing vertex kinks.
+    raw = raw.map((q, i) => {
+      const a = raw[(i - 1 + raw.length) % raw.length] as [number, number];
+      const b = raw[(i + 1) % raw.length] as [number, number];
+      return [
+        a[0] * 0.25 + q[0] * 0.5 + b[0] * 0.25,
+        a[1] * 0.25 + q[1] * 0.5 + b[1] * 0.25,
+      ] as [number, number];
+    });
   } else {
     isFallback = true;
     raw = Array.from({ length: 72 }, (_, i) => {
@@ -443,6 +475,14 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
   const camH = camNow.w * (geom.bounds.h / geom.bounds.w);
   const camViewBox = `${camNow.cx - camNow.w / 2} ${camNow.cy - camH / 2} ${camNow.w} ${camH}`;
   const dotScale = Math.min(1, Math.max(0.42, Math.sqrt(camNow.w / fullW)));
+  // Scale-invariant map unit (2026-12-27): strokes/dashes/labels/
+  // offsets were fixed viewBox units, so narrow/portrait circuits
+  // got a fat ribbon that merged parallel legs. u = bounds.w/1092
+  // (1092 = 1000-unit outline + padding) keeps the ribbon the same
+  // fraction of every circuit; dotScale still shrinks dots/labels
+  // in follow-cam so they do not balloon when zoomed.
+  const u = geom.bounds.w / 1092;
+  const du = dotScale * u;
 
   // Estimated drive state (speed / gear / rpm / throttle) for the followed
   // car — from lap timing + circuit curvature, labelled as an estimate.
@@ -554,36 +594,36 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
             role="img"
             aria-label={`${race.race.circuitName} track map replay`}
           >
-            <path d={geom.path} fill="none" stroke="#e8e4da" strokeWidth={26} strokeLinejoin="round" />
-            <path d={geom.path} fill="none" stroke="#c8102e" strokeWidth={26} strokeDasharray="16 16" strokeLinejoin="round" />
-            <path d={geom.path} fill="none" stroke="#26262e" strokeWidth={19} strokeLinejoin="round" />
-            <path d={geom.path} fill="none" stroke="var(--border)" strokeWidth={2} strokeDasharray="10 14" />
+            <path d={geom.path} fill="none" stroke="#e8e4da" strokeWidth={26 * u} strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="#c8102e" strokeWidth={26 * u} strokeDasharray={`${16 * u} ${16 * u}`} strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="#26262e" strokeWidth={19 * u} strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="var(--border)" strokeWidth={2 * u} strokeDasharray={`${10 * u} ${14 * u}`} />
             {/* Approximate pit lane beside the start/finish straight */}
             <polyline
               points={Array.from({ length: 25 }, (_, i) => {
-                const [x, y] = offsetPoint(geom, -0.05 + (i / 24) * 0.1, 30);
+                const [x, y] = offsetPoint(geom, -0.05 + (i / 24) * 0.1, 30 * u);
                 return `${x.toFixed(1)},${y.toFixed(1)}`;
               }).join(" ")}
               fill="none"
               stroke="var(--dim)"
               strokeOpacity={0.65}
-              strokeWidth={4}
-              strokeDasharray="7 6"
+              strokeWidth={4 * u}
+              strokeDasharray={`${7 * u} ${6 * u}`}
             />
             {(() => {
-              const [x, y] = offsetPoint(geom, 0, 52);
+              const [x, y] = offsetPoint(geom, 0, 52 * u);
               return (
-                <text x={x} y={y} fontSize={19} fill="var(--dim)" textAnchor="middle" fontWeight={700}>
+                <text x={x} y={y} fontSize={19 * u} fill="var(--dim)" textAnchor="middle" fontWeight={700}>
                   PIT LANE
                 </text>
               );
             })()}
             {/* Sector markers (estimated thirds) + start/finish line */}
             {[1 / 3, 2 / 3].map((arc) => {
-              const [x1, y1] = offsetPoint(geom, arc, -17);
-              const [x2, y2] = offsetPoint(geom, arc, 17);
+              const [x1, y1] = offsetPoint(geom, arc, -17 * u);
+              const [x2, y2] = offsetPoint(geom, arc, 17 * u);
               return (
-                <line key={arc} x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--dim)" strokeWidth={3.5} strokeOpacity={0.8} />
+                <line key={arc} x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--dim)" strokeWidth={3.5 * u} strokeOpacity={0.8} />
               );
             })}
             {[
@@ -591,21 +631,21 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
               { arc: 1 / 3 + 0.018, label: "S2" },
               { arc: 2 / 3 + 0.018, label: "S3" },
             ].map(({ arc, label }) => {
-              const [x, y] = offsetPoint(geom, arc, -34);
+              const [x, y] = offsetPoint(geom, arc, -34 * u);
               return (
-                <text key={label} x={x} y={y} fontSize={20} fontWeight={700} fill="var(--dim)" textAnchor="middle">
+                <text key={label} x={x} y={y} fontSize={20 * u} fontWeight={700} fill="var(--dim)" textAnchor="middle">
                   {label}
                 </text>
               );
             })}
             {(() => {
-              const [x1, y1] = offsetPoint(geom, 0, -19);
-              const [x2, y2] = offsetPoint(geom, 0, 19);
-              const [lx, ly] = offsetPoint(geom, 0, -40);
+              const [x1, y1] = offsetPoint(geom, 0, -19 * u);
+              const [x2, y2] = offsetPoint(geom, 0, 19 * u);
+              const [lx, ly] = offsetPoint(geom, 0, -40 * u);
               return (
                 <g>
-                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--clay)" strokeWidth={6} />
-                  <text x={lx} y={ly} fontSize={20} fontWeight={700} fill="var(--clay)" textAnchor="middle">
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--clay)" strokeWidth={6 * u} />
+                  <text x={lx} y={ly} fontSize={20 * u} fontWeight={700} fill="var(--clay)" textAnchor="middle">
                     S/F
                   </text>
                 </g>
@@ -631,7 +671,7 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
                   fill="none"
                   stroke={teamColor(st.series.ref.constructorId)}
                   strokeOpacity={isFollowed ? 0.55 : 0.22}
-                  strokeWidth={(isFollowed ? 7 : 5) * dotScale}
+                  strokeWidth={(isFollowed ? 7 : 5) * du}
                   strokeLinecap="round"
                 />
               );
@@ -644,7 +684,7 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
               const color = teamColor(st.series.ref.constructorId);
               const selected = st.series.ref.driverId === selectedId;
               const faded = st.state === "out";
-              const r = 13 * dotScale;
+              const r = 13 * du;
               return (
                 <g
                   key={st.series.ref.driverId}
@@ -654,21 +694,21 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
                   }
                   style={{ cursor: "pointer" }}
                 >
-                  <circle cx={x} cy={y} r={30 * dotScale} fill="transparent" />
+                  <circle cx={x} cy={y} r={30 * du} fill="transparent" />
                   {st.state === "pit" && (
-                    <circle cx={x} cy={y} r={21 * dotScale} fill="none" stroke="#b4552d" strokeWidth={3 * dotScale} />
+                    <circle cx={x} cy={y} r={21 * du} fill="none" stroke="#b4552d" strokeWidth={3 * du} />
                   )}
                   {selected && (
-                    <circle cx={x} cy={y} r={24 * dotScale} fill="none" stroke="var(--text)" strokeWidth={2.5 * dotScale} />
+                    <circle cx={x} cy={y} r={24 * du} fill="none" stroke="var(--text)" strokeWidth={2.5 * du} />
                   )}
-                  <circle cx={x} cy={y} r={r} fill={color} stroke="var(--bg)" strokeWidth={3 * dotScale} />
+                  <circle cx={x} cy={y} r={r} fill={color} stroke="var(--bg)" strokeWidth={3 * du} />
                   <text
-                    x={x + 17 * dotScale}
-                    y={y + 8 * dotScale}
-                    fontSize={25 * dotScale}
+                    x={x + 17 * du}
+                    y={y + 8 * du}
+                    fontSize={25 * du}
                     fontWeight={700}
                     fill="var(--text)"
-                    style={{ paintOrder: "stroke", stroke: "var(--bg)", strokeWidth: 5 * dotScale }}
+                    style={{ paintOrder: "stroke", stroke: "var(--bg)", strokeWidth: 5 * du }}
                   >
                     {st.series.ref.code}
                   </text>

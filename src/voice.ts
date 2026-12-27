@@ -79,7 +79,10 @@ function nameBonus(voice: SpeechSynthesisVoice): number {
   if (/premium|enhanced/.test(name)) bonus += 8;
   if (name.includes("online")) bonus += 6;
   if (voice.default) bonus += 3;
-  if (voice.localService) bonus += 2;
+  // Local (on-device) voices start instantly and work offline;
+  // network voices on phones often start late or never
+  // (2026-12-27: coach not heard / unclear) — strong bonus.
+  if (voice.localService) bonus += 12;
   return bonus;
 }
 
@@ -182,12 +185,13 @@ class VoiceQueue {
         u.volume = 0;
         u.rate = 1;
         u.pitch = 1;
+        // Unlocked only when the engine actually starts/ends the
+        // utterance (2026-12-27): assuming success here left the
+        // coach believing speech worked while phones stayed silent.
+        u.onstart = () => { this.unlocked = true; };
         u.onend = () => { this.unlocked = true; };
-        u.onerror = () => { /* stay locked; next tap retries */ };
+        u.onerror = () => { this.unlocked = false; };
         s.speak(u);
-        // Some engines never fire onend for a silent utterance; the
-        // speak() call inside the gesture is what unlocks them.
-        this.unlocked = true;
       }
       return true;
     } catch {
@@ -195,33 +199,62 @@ class VoiceQueue {
     }
   }
 
-  /** Audible test phrase, MUST be called synchronously in tap handler.
-   *  Android Chrome drops timer utterances and silent unlocks can
-   *  leave engine paused; speaking real words in gesture proves it.
+  /** Audible test phrase, called from a tap handler (coach toggle
+   *  / Test coach voice button). Android Chrome drops timer
+   *  utterances and silent unlocks can leave the engine paused;
+   *  speaking real words proves it. Cancel first, then wait a
+   *  70 ms settle (Chrome swallows speak() in the cancel tick),
+   *  and confirm via onstart: `onResult(false)` fires on error or
+   *  when nothing starts, so the caller can toast "no sound".
    *  Returns false only when speechSynthesis itself is unavailable. */
-  speakTest(volume = 1): boolean {
+  speakTest(volume = 1, onResult?: (ok: boolean) => void): boolean {
     const s = synth();
-    if (!s) return false;
+    if (!s) { onResult?.(false); return false; }
     try {
+      this.generation += 1;
+      const gen = this.generation;
+      this.queue = [];
+      this.speaking = null;
+      this.clearTimers();
       s.cancel();
       s.resume();
-      refreshVoices();
-      const u = new SpeechSynthesisUtterance("Coach ready. Sound on.");
-      u.lang = "en-US";
-      const voice = pickEnglishVoice();
-      if (voice) u.voice = voice;
-      u.volume = Math.max(0.8, Math.min(1, volume));
-      u.rate = 1; u.pitch = 1;
-      u.onend = () => { this.unlocked = true; };
-      u.onerror = () => { this.unlocked = false; };
-      this.duck?.(true);
-      const prevEnd = u.onend;
-      u.onend = (e) => { this.duck?.(false); prevEnd?.call(u, e); };
-      s.speak(u);
-      this.unlocked = true;
       this.lastCancelAt = Date.now();
+      refreshVoices();
+      this.duck?.(true);
+      let settled = false;
+      const done = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (gen === this.generation) this.duck?.(false);
+        onResult?.(ok);
+      };
+      this.later(() => {
+        if (gen !== this.generation) { done(false); return; }
+        const u = new SpeechSynthesisUtterance("Coach on.");
+        u.lang = "en-US";
+        const voice = pickEnglishVoice();
+        if (voice) u.voice = voice;
+        u.volume = Math.max(0.85, Math.min(1, volume));
+        u.rate = 0.92; u.pitch = 1;
+        u.onstart = () => { this.unlocked = true; done(true); this.duck?.(true); };
+        u.onend = () => { this.unlocked = true; this.duck?.(false); done(true); };
+        u.onerror = () => { this.unlocked = false; done(false); };
+        try { s.resume(); s.speak(u); } catch { done(false); return; }
+        // Watchdog: nothing started -> resume once, then give up
+        // loudly (toast) instead of pretending the coach works.
+        this.later(() => {
+          if (settled || gen !== this.generation) return;
+          try { s.resume(); } catch { /* noop */ }
+          this.later(() => {
+            if (settled || gen !== this.generation) return;
+            this.unlocked = false;
+            try { s.cancel(); } catch { /* noop */ }
+            done(false);
+          }, 1600);
+        }, 1600);
+      }, 70);
       return true;
-    } catch { return false; }
+    } catch { onResult?.(false); return false; }
   }
 
   /** Engine-sound ducking hook (called on speech start/end). */
@@ -240,6 +273,10 @@ class VoiceQueue {
     this.generation += 1;
     this.queue = [];
     this.speaking = null;
+    // Reset cooldowns + duck (2026-12-27): toggling the coach back
+    // on must not inherit a silent cooldown window from before.
+    this.lastKeyAt.clear();
+    this.lastStartedAt = 0;
     this.clearTimers();
     this.lastCancelAt = Date.now();
     try { synth()?.cancel(); } catch { /* noop */ }
@@ -277,7 +314,6 @@ class VoiceQueue {
     if (!this.speaking && line.priority === 0 && now - this.lastStartedAt < 5500) {
       return false;
     }
-    this.lastKeyAt.set(line.key, now);
     const item: QueuedLine = { ...line };
     if (line.priority === 3 && this.speaking) {
       // Interrupt: cancel current, drop queued low/normal lines.
@@ -301,8 +337,13 @@ class VoiceQueue {
       }
       this.queue.push(item);
       this.queue.sort((a, b) => b.priority - a.priority);
+      // Cooldown consumed only on acceptance (2026-12-27): a line
+      // rejected by a full queue must be retryable, not silenced
+      // for its whole cooldown.
+      this.lastKeyAt.set(line.key, now);
       return true;
     }
+    this.lastKeyAt.set(line.key, now);
     this.speak(item);
     return true;
   }
@@ -361,12 +402,14 @@ class VoiceQueue {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = useMy ? "my-MM" : "en-US";
     u.voice = voice;
-    u.rate = 0.98;
+    // Slower + louder floor (2026-12-27, Ko Han: laptop unclear,
+    // phone not heard): 0.92 rate, volume floor 0.85 (0 = silent).
+    u.rate = 0.92;
     u.pitch = 1.0;
-    // Audible floor: a low coach-volume slider must not bury the
-    // coach under the engine on a phone speaker (0 stays silent).
-    u.volume = item.volume <= 0 ? 0 : Math.max(0.65, Math.min(1, item.volume));
+    u.volume = item.volume <= 0 ? 0 : Math.max(0.85, Math.min(1, item.volume));
     this.duck?.(true);
+    let started = false;
+    u.onstart = () => { started = true; this.unlocked = true; };
     u.onend = finish;
     u.onerror = (e) => {
       // Blocked by autoplay policy: forget the unlock so the next
@@ -381,12 +424,34 @@ class VoiceQueue {
       finish();
       return;
     }
+    // Watchdog (2026-12-27): Chrome/Android can leave an utterance
+    // pending forever (paused synth, network voice). If nothing
+    // started, resume once; if still stuck, cancel it and advance
+    // the queue instead of the coach dying silently for the session.
+    this.later(() => {
+      if (gen !== this.generation || this.speaking !== item || started) return;
+      try { s.resume(); } catch { /* noop */ }
+      this.later(() => {
+        if (gen !== this.generation || this.speaking !== item || started) return;
+        this.unlocked = false;
+        this.lastCancelAt = Date.now();
+        try { s.cancel(); } catch { /* noop */ }
+        finish();
+      }, 1800);
+    }, 1800);
     // Safety: some browsers never fire onend for a cancelled/empty
-    // utterance — unblock the queue after a generous estimate.
+    // utterance — unblock the queue after a generous estimate, and
+    // cancel a line that runs far past its estimate (stuck synth).
     const estMs = Math.min(16000, 2000 + text.length * 95);
     this.later(() => {
-      if (gen === this.generation && this.speaking === item && !s.speaking) finish();
-    }, estMs);
+      if (gen !== this.generation || this.speaking !== item) return;
+      if (!s.speaking) finish();
+      else {
+        this.lastCancelAt = Date.now();
+        try { s.cancel(); } catch { /* noop */ }
+        finish();
+      }
+    }, estMs + 4000);
   }
 }
 

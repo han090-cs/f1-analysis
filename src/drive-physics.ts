@@ -19,7 +19,7 @@
 // Model, in order:
 //  1. Steering input shaping: analog (wheel/gamepad/tilt) gets a small
 //     deadzone + expo curve for centre precision; digital buttons get
-//     a rate-limited ramp (~0.35 s to full lock, faster to centre) so
+//     a rate-limited ramp (~0.27 s to full lock, gentler centring) so
 //     a tap is a nudge and a hold is a corner. Speed-sensitive lock
 //     trims full lock by ~20% at 300 km/h on top of the grip yaw cap.
 //  2. Grip budget: yaw is capped by lateral g (gripG, which already
@@ -53,6 +53,10 @@ export interface CorneringInput {
   steer: number;
   /** True for proportional sources (wheel/gamepad/tilt). */
   analog: boolean;
+  /** Analog source tag: the on-screen wheel gets a gentler expo
+   *  (1.12) than gamepad/tilt (1.18) — thumb travel is short, so
+   *  the wheel must answer earlier in its travel. */
+  steerSource?: "wheel" | "analog";
   /** User steering sensitivity 0.6..1.6. */
   sensitivity: number;
   /** Throttle pedal 0..1 (previous physics step). */
@@ -99,15 +103,22 @@ export function speedLockFactor(speedKmh: number): number {
 }
 
 /** Shape raw steering demand before the ramp: deadzone + expo for
- *  analog sources, identity for digital (the ramp shapes those). */
-export function shapeSteerInput(raw: number, analog: boolean): number {
+ *  analog sources, identity for digital (the ramp shapes those).
+ *  Expo 1.12 wheel / 1.18 gamepad+tilt (2026-12-27, Ko Han:
+ *  cornering still bad): the old 1.3 left the first half of wheel
+ *  travel nearly dead, so turn-in felt late then sudden. */
+export function shapeSteerInput(
+  raw: number,
+  analog: boolean,
+  source: "wheel" | "analog" = "analog",
+): number {
   const x = clamp(raw, -1, 1);
   if (!analog) return x;
   const dz = 0.035;
   const a = Math.abs(x);
   if (a <= dz) return 0;
   const scaled = (a - dz) / (1 - dz);
-  return Math.sign(x) * Math.pow(scaled, 1.3);
+  return Math.sign(x) * Math.pow(scaled, source === "wheel" ? 1.12 : 1.18);
 }
 
 export function stepCornering(
@@ -123,7 +134,7 @@ export function stepCornering(
   const speedKmh = vAbs * 3.6;
 
   // --- 1. Steering demand + ramp -----------------------------------
-  const shaped = shapeSteerInput(input.steer, input.analog);
+  const shaped = shapeSteerInput(input.steer, input.analog, input.steerSource);
   const steerTarget = clamp(
     shaped * input.sensitivity * speedLockFactor(speedKmh),
     -1.15,
@@ -132,12 +143,18 @@ export function stepCornering(
   const centring =
     Math.abs(steerTarget) < Math.abs(car.steer) ||
     Math.sign(steerTarget) !== Math.sign(car.steer);
-  // Exponential approach capped by a slew rate: buttons take ~0.35 s
-  // to full lock (a 120 ms tap is ~1/3 lock), the wheel tracks the
-  // thumb closely, and centring is always the fastest direction so
-  // slides can be caught.
-  const rate = centring ? 11 : input.analog ? 14 : 7.5;
-  const slew = (centring ? 4.2 : input.analog ? 6.5 : 3.0) * dt;
+  // Exponential approach capped by a slew rate (2026-12-27 retune,
+  // Ko Han: cornering still bad — turn-in t90 was ~560 ms): buttons
+  // slew 3.0 -> 3.8/s so a hold reaches lock in ~0.27 s and the car
+  // answers while the corner is still there; centring 4.2 -> 3.6/s
+  // so releasing mid-corner unwinds progressively instead of
+  // snapping straight (snake). A 120 ms tap is still a nudge.
+  // Digital approach rate 7.5 -> 9.5 too: the slew shapes the
+  // first half of travel, the rate shapes arrival at lock, and
+  // 7.5 left the last third crawling (turn-in t90 517 -> 483 ms
+  // at 120 km/h in the simulated corner test).
+  const rate = centring ? 11 : input.analog ? 14 : 9.5;
+  const slew = (centring ? 3.6 : input.analog ? 6.5 : 3.8) * dt;
   const delta = clamp(
     (steerTarget - car.steer) * (1 - Math.exp(-dt * rate)),
     -slew,
@@ -148,7 +165,11 @@ export function stepCornering(
   // --- 2. Axle grip budgets (friction circle) ----------------------
   const wearFactor = 1 - env.tyreWear * 0.0015;
   const surfaceFactor = (env.rain ? 0.9 : 1) * (env.offTrack ? 0.72 : 1);
-  const frontCap = 0.94 * Math.min(1.1, env.wingGrip) * wearFactor * surfaceFactor;
+  // frontCap 0.94 -> 0.98 (2026-12-27): full lock sat permanently
+  // ~0.07 into understeer, so mid-corner the car pushed wide even
+  // at the right speed; the front budget now just contains a
+  // committed hold, and only excess lock/brake saturates it.
+  const frontCap = 0.98 * Math.min(1.1, env.wingGrip) * wearFactor * surfaceFactor;
   const rearCap = 0.96 * wearFactor * surfaceFactor;
   // Longitudinal usage per axle. Front-biased balance spends more of
   // the front budget under braking; throttle spends the rear budget,
@@ -213,7 +234,10 @@ export function stepCornering(
         Math.sign(fwdSpeed);
     }
   }
-  const tau = env.offTrack ? 0.22 : clamp(0.19 - env.gripG * 0.018, 0.09, 0.19);
+  // Yaw inertia tau cap 0.19 -> 0.14 s (2026-12-27): at low/mid
+  // grip the nose took ~0.5 s to reach the demanded yaw, reading
+  // as understeer on turn-in; 0.14 keeps it progressive, not darting.
+  const tau = env.offTrack ? 0.22 : clamp(0.14 - env.gripG * 0.018, 0.08, 0.14);
   car.yawRate += (desiredYaw - car.yawRate) * (1 - Math.exp(-dt / tau));
   car.heading += car.yawRate * dt;
 
