@@ -4,6 +4,7 @@
 // slowdown) — not real telemetry or a real car simulation.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { CIRCUITS } from "./circuits-data";
+import { orientedOutlinePts } from "./circuit-geom";
 import { EngineSound, gearAndRpm, type EraSoundProfile } from "./audio";
 import { CIRCUIT_OUTLINE, type Lang, type RaceData } from "./lib";
 import type { CarEra, DriverDesign, DriverPattern, Quality, TimeOfDay } from "./Drive3D";
@@ -726,7 +727,7 @@ const ROAD_HALF = 7.5; // metres
 function buildGeom(outlineId: string): Geom | null {
   const outline = CIRCUITS[outlineId];
   if (!outline) return null;
-  const raw = outline.pts;
+  const raw = orientedOutlinePts(outlineId) ?? outline.pts;
   const segLen: number[] = [];
   let totalRaw = 0;
   for (let i = 0; i < raw.length; i++) {
@@ -874,7 +875,10 @@ function LapTrace({ analysis, label, thisLap, bestLabel }: {
 
 interface CarState {
   x: number; y: number; heading: number; vx: number; vy: number;
-  steer: number; yawRate: number; arc: number; nearest: number; offTrack: boolean;
+  steer: number; yawRate: number; arc: number;
+  steerAngle?: number; // road-wheel angle from physics (visual)
+  longAccel?: number; // previous-step longitudinal accel (load transfer)
+  nearest: number; offTrack: boolean;
   lapStart: number | null; sectorStart: number | null; sector: number;
   lastLap: number | null; bestLap: number | null;
   sectors: (number | null)[]; lapCount: number;
@@ -1273,8 +1277,12 @@ export function DriveMode({
         : /box|pit|lap|position|green|rain|drying|formation|grid|podium|chequered/i.test(en) ? 2
         : 1
       );
+      const short = (x: string) => {
+        const first = x.split(/(?<=[.!?])\s/)[0] ?? x;
+        return first.length > 70 ? `${first.slice(0, 67)}...` : first;
+      };
       voiceQueue.say({
-        en, my, lang, priority: pri,
+        en: short(en), my: short(my), lang, priority: pri,
         volume: feelRef.current.coachVolume,
         key: `radio-${en.slice(0, 28)}`,
         cooldownMs: pri >= 3 ? 2500 : 7000,
@@ -1403,6 +1411,7 @@ export function DriveMode({
             en: spokenEn ?? en, my: spokenMy ?? my, lang, priority,
             volume: feelRef.current.coachVolume,
             key: `coach-${key}`, cooldownMs,
+            onError: () => { delete st.last[key]; },
           });
           if (!accepted) return false;
         }
@@ -1949,9 +1958,12 @@ export function DriveMode({
         const digitalSteer = (inp.left || inp.padLeft ? -1 : 0) + (inp.right || inp.padRight ? 1 : 0);
         const analogSteer = inp.wheelHeld ? inp.wheelSteer
           : Math.abs(inp.analogSteer) > Math.abs(tiltSteer) ? inp.analogSteer : tiltSteer;
-        const useAnalog = digitalSteer === 0 && analogSteer !== 0;
+        // Blend sources instead of digital-wins switching (touching
+        // a button while holding the wheel used to jump the demand).
+        const blendedSteer = Math.max(-1, Math.min(1, digitalSteer + analogSteer));
+        const useAnalog = analogSteer !== 0;
         const corner = stepCornering(car, {
-          steer: useAnalog ? analogSteer : digitalSteer,
+          steer: blendedSteer,
           analog: useAnalog,
           steerSource: inp.wheelHeld ? "wheel" : "analog",
           sensitivity: feelNow.steerSensitivity,
@@ -1965,8 +1977,10 @@ export function DriveMode({
           offTrack: car.offTrack,
           lockup: car.lockup,
           wingGrip,
+          longAccel: car.longAccel ?? 0,
         }, dt);
         car.gripState = corner.gripState;
+        car.steerAngle = corner.steerAngle;
         // Pit-lane arcade assist: steer toward the lane path ahead
         // (labelled in HUD/radio). Player keeps throttle/brake.
         if (inWeekend && (wk.pitPhase === "entry" || wk.pitPhase === "lane" || wk.pitPhase === "exit")) {
@@ -1986,6 +2000,7 @@ export function DriveMode({
         // Lateral velocity was aligned inside stepCornering; here we
         // only decompose for the longitudinal forces below.
         let fwd = car.vx * nfx + car.vy * nfy;
+        const fwdBeforeLong = fwd;
         const lat = -car.vx * nfy + car.vy * nfx;
         // Longitudinal forces
         const inDrs = geom.drsZone[car.nearest] ?? false;
@@ -2081,9 +2096,11 @@ export function DriveMode({
           + Math.max(0, Math.abs(car.slip) - 0.18) * pedalRef.current.throttle * 1.6)
           * (1 + (1 - eraPerf.grip) * 0.9) / (1 + car.aeroG * 0.55)); // classic tyres spin up easier; aero load plants the rears
         if (pedalRef.current.throttle > 0.01) {
-          fwd += 17.5 * eraPerf.accel * fuelFactor * (1 + wk.slipstream * 0.22) * pedalRef.current.throttle
+          const engineAccel = Math.min(car.gripG * 9.81 * 1.1,
+            17.5 * eraPerf.accel * fuelFactor * (1 + wk.slipstream * 0.22) * pedalRef.current.throttle
             * (1 - 0.34 * car.wheelspin)
-            * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.62) * dt;
+            * Math.pow(Math.max(0, 1 - fwd / topSpeed), 0.62));
+          fwd += engineAccel * dt;
         }
         // Brake pressure ramps (analog pedals set it directly); balance
         // shifts stopping power vs front lock-up (lock = steer dies).
@@ -2112,7 +2129,7 @@ export function DriveMode({
           if (lockup && !car.lockup) buzzRef.current([30, 24, 30, 24, 30], true);
           car.lockup = lockup;
           if (lockup) car.gripState = "under";
-          if (fwd > 0.5) fwd -= (7 + 16.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * (0.72 + 0.28 * eraPerf.grip) * (0.8 + 0.17 * Math.min(3.6, car.gripG)) * dt; // era brakes + aero load shortens high-speed stops
+          if (fwd > 0.5) fwd -= Math.min(car.gripG * 1.35 * 9.81, (7 + 16.5 * car.brakePressure) * balanceFactor * (lockup ? 0.68 : 1) * (0.72 + 0.28 * eraPerf.grip) * (0.8 + 0.17 * Math.min(3.6, car.gripG))) * dt; // era brakes + aero load shortens high-speed stops
           else if ((brakeIn || reverseIn) && !held) fwd = Math.max(-8.5, fwd - 13 * dt); // reverse gear, cap ~31 km/h; strong enough to pull out of gravel/desert
         }
         // Drag + rolling resistance (+ off-track drag)
@@ -2125,6 +2142,7 @@ export function DriveMode({
         if (inWeekend && wk.phase === "race" && (wk.flag === "safety" || wk.flag === "yellow" || inLimiterZone || queueActive || wk.pitPhase === "entry" || wk.pitPhase === "lane") && fwd > topSpeed) {
           fwd = Math.max(topSpeed, fwd - 16 * dt);
         }
+        car.longAccel = (fwd - fwdBeforeLong) / dt;
         car.vx = nfx * fwd - nfy * lat;
         car.vy = nfy * fwd + nfx * lat;
         car.x += car.vx * dt;

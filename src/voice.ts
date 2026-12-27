@@ -28,6 +28,22 @@ interface QueuedLine {
   priority: VoicePriority;
   volume: number;
   key: string;
+  enqueuedAt?: number;
+  /** Fired when the line could not be spoken (blocked/no voice/
+   *  stuck) so callers can roll back their own cooldown. */
+  onError?: (error: string) => void;
+}
+
+/** Make text speakable: symbols/units TTS mangles become words. */
+export function normalizeForSpeech(text: string): string {
+  return text
+    .replace(/km\/h/g, "kilometers per hour")
+    .replace(/\bP(\d+)\b/g, "P $1")
+    .replace(/\bms\b/g, "milliseconds")
+    .replace(/[—–]/g, ", ")
+    .replace(/\([^)]*\)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 const synth = (): SpeechSynthesis | null => {
@@ -73,16 +89,22 @@ const normLang = (lang: string) => lang.toLowerCase().replace(/_/g, "-");
 function nameBonus(voice: SpeechSynthesisVoice): number {
   const name = voice.name.toLowerCase();
   let bonus = 0;
-  if (/natural|neural/.test(name)) bonus += 28;
-  if (name.includes("google")) bonus += 20;
-  if (name.includes("microsoft")) bonus += 14;
-  if (/premium|enhanced/.test(name)) bonus += 8;
-  if (name.includes("online")) bonus += 6;
-  if (voice.default) bonus += 3;
   // Local (on-device) voices start instantly and work offline;
-  // network voices on phones often start late or never
-  // (2026-12-27: coach not heard / unclear) — strong bonus.
-  if (voice.localService) bonus += 12;
+  // network voices on phones start late/never and Chrome cuts
+  // them ~15 s (2026-12-27 audit: network voice was winning on
+  // both phone and laptop — silent on one, garbled on the other).
+  if (voice.localService) bonus += 45;
+  else bonus -= 35;
+  if (name.includes("online")) bonus -= 20;
+  if (/natural|neural/.test(name) && voice.localService) bonus += 18;
+  if (name.includes("google")) bonus += 10;
+  if (name.includes("microsoft")) bonus += 10;
+  if (/premium|enhanced/.test(name)) bonus += 8;
+  if (voice.default) bonus += 3;
+  // Robotic formant synths are the "unintelligible on laptop"
+  // voice (Ubuntu eSpeak) — never pick one while anything else
+  // exists.
+  if (/espeak|festival|mbrola|compact/.test(name)) bonus -= 80;
   return bonus;
 }
 
@@ -109,7 +131,8 @@ function pickByScore(
  *  when the device has no English voice at all. */
 export function pickEnglishVoice(): SpeechSynthesisVoice | null {
   return pickByScore(refreshVoices(), (lang) =>
-    lang === "en-us" ? 100 : lang.startsWith("en-") ? 55 : lang === "en" ? 50 : null);
+    lang === "en-us" ? 100 : lang.startsWith("en-") ? 55 : lang === "en" ? 50 : null)
+    ?? pickByScore(refreshVoices().filter((v) => !v.lang && /english/i.test(v.name)), () => 40);
 }
 
 /** Best Myanmar voice (my-MM first), or null when none is installed. */
@@ -177,22 +200,6 @@ class VoiceQueue {
     try {
       s.resume(); // Chrome can leave synth stuck in "paused"
       refreshVoices(); // warms the async list + installs voiceschanged
-      if (!this.unlocked) {
-        const u = new SpeechSynthesisUtterance(".");
-        u.lang = "en-US";
-        const voice = pickEnglishVoice();
-        if (voice) u.voice = voice;
-        u.volume = 0;
-        u.rate = 1;
-        u.pitch = 1;
-        // Unlocked only when the engine actually starts/ends the
-        // utterance (2026-12-27): assuming success here left the
-        // coach believing speech worked while phones stayed silent.
-        u.onstart = () => { this.unlocked = true; };
-        u.onend = () => { this.unlocked = true; };
-        u.onerror = () => { this.unlocked = false; };
-        s.speak(u);
-      }
       return true;
     } catch {
       return false;
@@ -216,9 +223,12 @@ class VoiceQueue {
       this.queue = [];
       this.speaking = null;
       this.clearTimers();
-      s.cancel();
+      // Synchronous inside the tap handler (2026-12-27 audit: the
+      // old 70 ms timer broke the gesture rule and the engine was
+      // already revving when the utterance arrived). Cancel only
+      // when something is actually queued, then speak NOW.
+      if (s.speaking || s.pending) s.cancel();
       s.resume();
-      this.lastCancelAt = Date.now();
       refreshVoices();
       this.duck?.(true);
       let settled = false;
@@ -228,31 +238,26 @@ class VoiceQueue {
         if (gen === this.generation) this.duck?.(false);
         onResult?.(ok);
       };
+      const u = new SpeechSynthesisUtterance("Coach on.");
+      const voice = pickEnglishVoice();
+      if (voice) { u.voice = voice; u.lang = normLang(voice.lang) || "en-US"; }
+      else u.lang = "en-US";
+      u.volume = Math.max(0.5, Math.min(0.95, volume));
+      u.rate = 0.92; u.pitch = 1;
+      u.onstart = () => { this.unlocked = true; done(true); this.duck?.(true); };
+      u.onend = () => { this.unlocked = true; this.duck?.(false); done(true); };
+      u.onerror = () => { this.unlocked = false; done(false); };
+      s.speak(u);
       this.later(() => {
-        if (gen !== this.generation) { done(false); return; }
-        const u = new SpeechSynthesisUtterance("Coach on.");
-        u.lang = "en-US";
-        const voice = pickEnglishVoice();
-        if (voice) u.voice = voice;
-        u.volume = Math.max(0.85, Math.min(1, volume));
-        u.rate = 0.92; u.pitch = 1;
-        u.onstart = () => { this.unlocked = true; done(true); this.duck?.(true); };
-        u.onend = () => { this.unlocked = true; this.duck?.(false); done(true); };
-        u.onerror = () => { this.unlocked = false; done(false); };
-        try { s.resume(); s.speak(u); } catch { done(false); return; }
-        // Watchdog: nothing started -> resume once, then give up
-        // loudly (toast) instead of pretending the coach works.
+        if (settled || gen !== this.generation) return;
+        try { s.resume(); } catch { /* noop */ }
         this.later(() => {
           if (settled || gen !== this.generation) return;
-          try { s.resume(); } catch { /* noop */ }
-          this.later(() => {
-            if (settled || gen !== this.generation) return;
-            this.unlocked = false;
-            try { s.cancel(); } catch { /* noop */ }
-            done(false);
-          }, 1600);
+          this.unlocked = false;
+          try { s.cancel(); } catch { /* noop */ }
+          done(false);
         }, 1600);
-      }, 70);
+      }, 1600);
       return true;
     } catch { onResult?.(false); return false; }
   }
@@ -314,7 +319,7 @@ class VoiceQueue {
     if (!this.speaking && line.priority === 0 && now - this.lastStartedAt < 5500) {
       return false;
     }
-    const item: QueuedLine = { ...line };
+    const item: QueuedLine = { ...line, enqueuedAt: now };
     if (line.priority === 3 && this.speaking) {
       // Interrupt: cancel current, drop queued low/normal lines.
       // Chrome can swallow an utterance spoken in the same tick as
@@ -354,11 +359,23 @@ class VoiceQueue {
     const gen = this.generation;
     this.speaking = item;
     this.lastStartedAt = Date.now();
-    const finish = () => {
+    const finish = (error?: string) => {
       if (gen !== this.generation || this.speaking !== item) return;
       this.speaking = null;
-      this.duck?.(false);
-      const next = this.queue.shift();
+      if (error) {
+        // Roll back cooldown: a blocked line must be retryable,
+        // not silenced for its whole cooldown (welcome tip had a
+        // near-infinite cooldown — one block killed the coach).
+        this.lastKeyAt.delete(item.key);
+        item.onError?.(error);
+      }
+      // Drop stale queued advice instead of speaking it late.
+      let next = this.queue.shift();
+      while (next && Date.now() - (next.enqueuedAt ?? 0) > 4500 && next.priority <= 2) {
+        this.lastKeyAt.delete(next.key);
+        next = this.queue.shift();
+      }
+      if (!next) this.duck?.(false);
       if (next) this.speak(next);
     };
     // Chrome quirk: speak() in the same tick as cancel() can be
@@ -394,28 +411,29 @@ class VoiceQueue {
     }
     if (!voice) {
       // No voice for this language: toast-only, never garbled speech.
-      finish();
+      finish("no-voice");
       return;
     }
     const useMy = spokenLang(item.lang) === "my";
-    const text = useMy ? item.my : item.en;
+    const text = normalizeForSpeech(useMy ? item.my : item.en);
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = useMy ? "my-MM" : "en-US";
     u.voice = voice;
+    // Lang must match the chosen voice or some engines re-select
+    // or garble (en-GB voice + forced en-US).
+    u.lang = normLang(voice.lang) || (useMy ? "my-MM" : "en-US");
     // Slower + louder floor (2026-12-27, Ko Han: laptop unclear,
     // phone not heard): 0.92 rate, volume floor 0.85 (0 = silent).
     u.rate = 0.92;
     u.pitch = 1.0;
-    u.volume = item.volume <= 0 ? 0 : Math.max(0.85, Math.min(1, item.volume));
+    u.volume = item.volume <= 0 ? 0 : Math.max(0.5, Math.min(0.95, item.volume));
     this.duck?.(true);
     let started = false;
     u.onstart = () => { started = true; this.unlocked = true; };
-    u.onend = finish;
+    u.onend = () => finish();
     u.onerror = (e) => {
-      // Blocked by autoplay policy: forget the unlock so the next
-      // tap on SOUND re-primes speech inside a gesture.
-      if ((e as SpeechSynthesisErrorEvent).error === "not-allowed") this.unlocked = false;
-      finish();
+      const err = (e as SpeechSynthesisErrorEvent).error ?? "error";
+      if (err === "not-allowed") this.unlocked = false;
+      finish(err);
     };
     try {
       s.resume(); // unstick Chrome's paused synth before speaking
@@ -436,13 +454,13 @@ class VoiceQueue {
         this.unlocked = false;
         this.lastCancelAt = Date.now();
         try { s.cancel(); } catch { /* noop */ }
-        finish();
+        finish("stuck");
       }, 1800);
     }, 1800);
     // Safety: some browsers never fire onend for a cancelled/empty
     // utterance — unblock the queue after a generous estimate, and
     // cancel a line that runs far past its estimate (stuck synth).
-    const estMs = Math.min(16000, 2000 + text.length * 95);
+    const estMs = Math.min(12000, 1200 + text.length * 80);
     this.later(() => {
       if (gen !== this.generation || this.speaking !== item) return;
       if (!s.speaking) finish();

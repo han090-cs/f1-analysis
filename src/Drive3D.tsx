@@ -48,6 +48,7 @@ export interface Drive3DCar {
   vx: number;
   vy: number;
   steer?: number;
+  steerAngle?: number; // actual road-wheel angle from physics
   offTrack?: boolean;
   drsOpen?: boolean;
   compound?: string;
@@ -2601,6 +2602,27 @@ export function Drive3D(props: Props) {
       ctx.lineWidth = 1.4; ctx.strokeStyle = "rgba(15,15,18,0.5)";
       for (let i = 0; i < 14; i++) { let x = rand() * s, y = rand() * s; ctx.beginPath(); ctx.moveTo(x, y); for (let k = 0; k < 6; k++) { x += (rand() - 0.3) * 36; y += (rand() - 0.5) * 22; ctx.lineTo(x, y); } ctx.stroke(); }
     }, 1, 512);
+    // Asphalt normal map (2026-12-27, realistic-graphics layers
+    // reference): procedural aggregate height -> tangent-space
+    // normals. One 256px texture, no extra pass — phone-safe
+    // subset of PBR (SSR/GI/volumetric/bloom post chains are not:
+    // they cost full-screen passes and heat the phone).
+    const asphaltNormalTex = canvasTexture((ctx, s) => {
+      const img = ctx.createImageData(s, s);
+      const h = new Float32Array(s * s);
+      for (let i = 0; i < s * s; i++) h[i] = rand();
+      for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+        const dx = (h[y * s + ((x + 1) % s)] ?? 0) - (h[y * s + ((x - 1 + s) % s)] ?? 0);
+        const dy = (h[((y + 1) % s) * s + x] ?? 0) - (h[((y - 1 + s) % s) * s + x] ?? 0);
+        const o = (y * s + x) * 4;
+        img.data[o] = 128 - dx * 90;
+        img.data[o + 1] = 128 - dy * 90;
+        img.data[o + 2] = 235;
+        img.data[o + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+    }, 1, 256);
+    asphaltNormalTex.colorSpace = THREE.NoColorSpace;
     // Ribbon stack note: only the outer ~12% of the painted-runoff
     // canvas (top + bottom strips) is visible beyond the kerb, and
     // only the outer ~6% of the kerb canvas beyond the asphalt — so
@@ -2983,7 +3005,7 @@ export function Drive3D(props: Props) {
     const kerb = new THREE.Mesh(ribbonGeometry(pts, 8.55, 0.012, 0, 0.26, heights), new THREE.MeshStandardMaterial({ map: kerbTex, bumpMap: kerbTex, bumpScale: 0.08, roughness: 0.85, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
     kerb.receiveShadow = true;
     scene.add(kerb);
-    const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, bumpMap: asphaltTex, bumpScale: 0.12, roughness: 0.96, metalness: 0.02 });
+    const asphaltMat = new THREE.MeshStandardMaterial({ map: asphaltTex, normalMap: asphaltNormalTex, normalScale: new THREE.Vector2(0.4, 0.4), roughness: 0.94, metalness: 0.02 });
     const asphalt = new THREE.Mesh(ribbonGeometry(pts, 7.5, 0.03, 0, 0.13, heights), asphaltMat);
     asphalt.receiveShadow = true;
     scene.add(asphalt);
@@ -5556,7 +5578,7 @@ export function Drive3D(props: Props) {
         const rHeading = renderPose.heading;
         player.group.position.set(rx, carY + 0.05, ry);
         orientCar(player.group, rHeading, pitch, -(car.steer ?? 0) * Math.min(0.05, speed * 0.0006));
-        const roadWheel = -(car.steer ?? 0) * 0.42 / (1 + speed * 0.016);
+        const roadWheel = -(car.steerAngle ?? (car.steer ?? 0) * 0.42 / (1 + speed * 0.016));
         for (const w of player.frontWheels) w.rotation.y = roadWheel;
         for (const w of player.extraFront) w.rotation.y = roadWheel;
         for (const w of player.allWheels) w.rotation.y += (speed * dt) / 0.36;
@@ -5731,7 +5753,7 @@ export function Drive3D(props: Props) {
         const tvCam = st.cameraMode === "tv";
         const back = (tvCam ? 15.5 : 5.7 + speed * 0.013) * (st.cameraDistance ?? 1);
         const up = (tvCam ? 6.8 : 1.95 + speed * 0.005) * (st.cameraHeight ?? 1);
-        const latOff = tvCam ? 0 : -steerNow * Math.min(0.8, speed * 0.012);
+        const latOff = tvCam ? 0 : -steerNow * Math.min(0.45, speed * 0.008);
         // Velocity feed-forward cancels chase lag (at 58 m/s a plain
         // lerp trails ~13 m extra and the car shrinks in frame).
         const desired = desiredVec.set(
@@ -5753,7 +5775,7 @@ export function Drive3D(props: Props) {
         }
         desired.y = Math.max(desired.y, elevAtXY(desired.x, desired.z) + up * 0.8);
         const lookAhead = tvCam ? 11 : 6.5 + speed * 0.07;
-        const lookLat = tvCam ? 0 : steerNow * Math.min(2.6, speed * 0.034);
+        const lookLat = tvCam ? 0 : steerNow * Math.min(1.3, speed * 0.02);
         const lookX = rx + fx * lookAhead - fy * lookLat;
         const lookZ = ry + fy * lookAhead + fx * lookLat;
         const desiredLook = desiredLookVec.set(lookX, elevAtXY(lookX, lookZ) + 0.85, lookZ);
@@ -5763,7 +5785,7 @@ export function Drive3D(props: Props) {
           camPos.copy(desired);
           lookTarget.copy(desiredLook);
         }
-        camPos.lerp(desired, 1 - Math.exp(-dt * (4.6 + speed * 0.032)));
+        camPos.lerp(desired, 1 - Math.exp(-dt * (8 + speed * 0.06)));
         camera.position.copy(camPos);
         camera.up.set(0, 1, 0);
         // Natural camera shake (adjustable, 0 = off): road texture at
@@ -5781,7 +5803,7 @@ export function Drive3D(props: Props) {
           camera.position.x += Math.sin(now / 47) * shakeAmp * 0.5;
           camera.position.z += Math.sin(now / 53) * shakeAmp * 0.4;
         }
-        lookTarget.lerp(desiredLook, 1 - Math.exp(-dt * 6.2));
+        lookTarget.lerp(desiredLook, 1 - Math.exp(-dt * 10));
         camera.lookAt(lookTarget);
         const aspect = host.clientWidth / Math.max(1, host.clientHeight);
         const baseFov = tvCam ? 44 : aspect > 1.9 ? 52 : aspect > 1.35 ? 56 : 64;

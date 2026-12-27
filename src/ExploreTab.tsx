@@ -219,7 +219,8 @@ export function ExploreTab({
     const minX = Math.min(...xs), minY = Math.min(...ys);
     const w = Math.max(...xs) - minX || 1, h = Math.max(...ys) - minY || 1;
     const sc = 260 / Math.max(w, h);
-    return outline.pts.map((p, i) => `${i === 0 ? "M" : "L"}${((p[0] - minX) * sc + 10).toFixed(1)},${((p[1] - minY) * sc + 10).toFixed(1)}`).join(" ") + " Z";
+    const ox = (280 - w * sc) / 2, oy = (280 - h * sc) / 2;
+    return outline.pts.map((p, i) => `${i === 0 ? "M" : "L"}${((p[0] - minX) * sc + ox).toFixed(1)},${((p[1] - minY) * sc + oy).toFixed(1)}`).join(" ") + " Z";
   }, [outline]);
 
   // ---- recap ----

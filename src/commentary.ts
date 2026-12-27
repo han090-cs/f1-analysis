@@ -7,7 +7,9 @@
 // it stays silent and the text ticker (which always shows) carries the
 // line — never Burmese text through a non-Myanmar voice.
 import type { DriverSeries, RaceData } from "./lib";
-import { hasMyanmarVoice, pickEnglishVoice, pickMyanmarVoice } from "./voice";
+import { voiceQueue } from "./voice";
+
+export { hasMyanmarVoice } from "./voice";
 
 export interface CommentaryEvent {
   lap: number;
@@ -92,41 +94,21 @@ export function buildCommentary(race: RaceData, series: Map<string, DriverSeries
   return events.sort((a, b) => a.lap - b.lap);
 }
 
-let commentaryToken = 0;
-
 /**
- * Speak one commentary line. English mode: English text, explicitly
- * selected en-US voice, lang="en-US". Myanmar mode: Myanmar text only
- * with a real my-* voice; without one, return false and let the text
- * ticker carry the line (no garbled/wrong-language speech). A new call
- * cancels the previous line; the short post-cancel delay stops Chrome
- * swallowing the replacement utterance, and the token stops a stale
- * delayed line speaking after a newer one.
+ * Speak one commentary line through the shared voice queue
+ * (2026-12-27: it used to bypass the queue, cancel whatever was
+ * speaking, and speak after a timer at rate 0.98 with no error
+ * handling). Myanmar mode without a my-* voice falls back to the
+ * English line, same as the coach; ticker always shows the text.
  */
 export function speakCommentary(textMy: string, textEn: string, preferMyanmar: boolean): boolean {
-  try {
-    const synth = window.speechSynthesis;
-    if (!synth) return false;
-    const voice = preferMyanmar ? pickMyanmarVoice() : pickEnglishVoice();
-    if (!voice) return false;
-    const utterance = new SpeechSynthesisUtterance(preferMyanmar ? textMy : textEn);
-    utterance.voice = voice;
-    utterance.lang = preferMyanmar ? "my-MM" : "en-US";
-    utterance.rate = 0.98;
-    utterance.pitch = 1.0;
-    const token = ++commentaryToken;
-    synth.cancel();
-    window.setTimeout(() => {
-      if (token !== commentaryToken) return;
-      try {
-        synth.resume();
-        synth.speak(utterance);
-      } catch { /* ticker already shows the line */ }
-    }, 70);
-    return true;
-  } catch {
-    return false;
-  }
+  return voiceQueue.say({
+    en: textEn,
+    my: textMy,
+    lang: preferMyanmar ? "my" : "en",
+    priority: 1,
+    volume: 0.9,
+    key: `commentary-${textEn.slice(0, 32)}`,
+    cooldownMs: 4000,
+  });
 }
-
-export { hasMyanmarVoice };

@@ -5,6 +5,7 @@
 // pitch follows the followed car's estimated speed.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CIRCUITS } from "./circuits-data";
+import { orientedOutlinePts } from "./circuit-geom";
 import { EngineSound, gearAndRpm } from "./audio";
 import { exportSvgPng } from "./charts";
 import {
@@ -17,6 +18,7 @@ import {
   type Strings,
 } from "./lib";
 import { buildCommentary, hasMyanmarVoice, speakCommentary } from "./commentary";
+import { voiceQueue } from "./voice";
 
 interface TrackGeom {
   /** Uniform arc-length samples, closed loop. */
@@ -32,6 +34,8 @@ interface TrackGeom {
   path: string;
   isFallback: boolean;
   outlineName: string | null;
+  /** Ribbon stroke width: adaptive so parallel legs never merge. */
+  ribbon: number;
 }
 
 const SAMPLES = 600;
@@ -43,42 +47,14 @@ function buildGeom(circuitId: string): TrackGeom {
   let lengthM = 5000;
   let isFallback = false;
   let outlineName: string | null = null;
-  if (outline) {
-    raw = outline.pts;
+  if (outline && outlineId) {
+    // North-up, real running direction, no smoothing/rotation
+    // (2026-12-27: the old [0.25,0.5,0.25] pass on irregularly
+    // spaced vertices dragged corners up to 180/1000 units, and
+    // blanket 90deg rotation put 22/40 circuits sideways).
+    raw = orientedOutlinePts(outlineId) ?? outline.pts;
     lengthM = outline.lengthM ?? 5000;
     outlineName = outline.name;
-    // Known wrong running direction in the source outline
-    // (2026-12-27 audit): Singapore + Paul Ricard only. Reverse
-    // around the first point so the S/F origin does not move;
-    // no other circuit's direction or origin is guessed at.
-    if (outlineId === "sg-2008" || outlineId === "fr-1969") {
-      raw = [raw[0] as [number, number], ...raw.slice(1).reverse()];
-    }
-    // Portrait circuits (Jeddah 214x1000, Monaco, Yas Marina...)
-    // rendered huge/tall with fixed strokes merging parallel legs
-    // (Ko Han: map shape not right). Rotate tall outlines 90deg
-    // (x,y)->(y,-x) so every circuit presents landscape; shape,
-    // direction and S/F origin are preserved, only orientation.
-    {
-      const xs0 = raw.map((q) => q[0]);
-      const ys0 = raw.map((q) => q[1]);
-      const w0 = Math.max(...xs0) - Math.min(...xs0);
-      const h0 = Math.max(...ys0) - Math.min(...ys0);
-      if (h0 > w0 * 1.1) raw = raw.map(([x, y]) => [y, -x] as [number, number]);
-    }
-    // Light Gaussian smoothing of the raw outline before resample:
-    // source vertices are angular at map scale, which read as a
-    // wrong shape. One [0.25,0.5,0.25] pass keeps hairpins
-    // (verified: tightest radius shrinks <10% on Monaco/Jeddah/
-    // Suzuka) while removing vertex kinks.
-    raw = raw.map((q, i) => {
-      const a = raw[(i - 1 + raw.length) % raw.length] as [number, number];
-      const b = raw[(i + 1) % raw.length] as [number, number];
-      return [
-        a[0] * 0.25 + q[0] * 0.5 + b[0] * 0.25,
-        a[1] * 0.25 + q[1] * 0.5 + b[1] * 0.25,
-      ] as [number, number];
-    });
   } else {
     isFallback = true;
     raw = Array.from({ length: 72 }, (_, i) => {
@@ -149,13 +125,26 @@ function buildGeom(circuitId: string): TrackGeom {
 
   const xs = pts.map((p) => p[0]);
   const ys = pts.map((p) => p[1]);
-  const pad = 46;
+  const pad = 70;
   const minX = Math.min(...xs) - pad;
   const minY = Math.min(...ys) - pad;
   const w = Math.max(...xs) - Math.min(...xs) + pad * 2;
   const h = Math.max(...ys) - Math.min(...ys) + pad * 2;
   const path =
     pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ") + " Z";
+  // Closest approach between legs that are far apart along the lap
+  // (Baku 6u, Jeddah 12u, Monaco 14u in a 1000-unit box): the
+  // ribbon must stay narrower than that or legs merge into a blob.
+  let minLegGap = Infinity;
+  for (let i = 0; i < SAMPLES; i += 4) {
+    const a = pts[i] as [number, number];
+    for (let j = i + 60; j < i + SAMPLES - 60; j += 4) {
+      const b = pts[j % SAMPLES] as [number, number];
+      const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (d < minLegGap) minLegGap = d;
+    }
+  }
+  const ribbon = Math.max(10, Math.min(26, minLegGap * 0.9));
   const centroid: [number, number] = [
     xs.reduce((a, v) => a + v, 0) / xs.length,
     ys.reduce((a, v) => a + v, 0) / ys.length,
@@ -171,6 +160,7 @@ function buildGeom(circuitId: string): TrackGeom {
     path,
     isFallback,
     outlineName,
+    ribbon,
   };
 }
 
@@ -481,7 +471,7 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
   // (1092 = 1000-unit outline + padding) keeps the ribbon the same
   // fraction of every circuit; dotScale still shrinks dots/labels
   // in follow-cam so they do not balloon when zoomed.
-  const u = geom.bounds.w / 1092;
+  const u = Math.max(geom.bounds.w, geom.bounds.h) / 1140;
   const du = dotScale * u;
 
   // Estimated drive state (speed / gear / rpm / throttle) for the followed
@@ -590,13 +580,15 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
           <svg
             ref={svgRef}
             viewBox={camViewBox}
+            preserveAspectRatio="xMidYMid meet"
             className="block w-full"
+            style={{ height: "min(78vw, 62dvh)" }}
             role="img"
             aria-label={`${race.race.circuitName} track map replay`}
           >
-            <path d={geom.path} fill="none" stroke="#e8e4da" strokeWidth={26 * u} strokeLinejoin="round" />
-            <path d={geom.path} fill="none" stroke="#c8102e" strokeWidth={26 * u} strokeDasharray={`${16 * u} ${16 * u}`} strokeLinejoin="round" />
-            <path d={geom.path} fill="none" stroke="#26262e" strokeWidth={19 * u} strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="#e8e4da" strokeWidth={geom.ribbon * u} strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="#c8102e" strokeWidth={geom.ribbon * u} strokeDasharray={`${16 * u} ${16 * u}`} strokeLinejoin="round" />
+            <path d={geom.path} fill="none" stroke="#26262e" strokeWidth={geom.ribbon * 0.73 * u} strokeLinejoin="round" />
             <path d={geom.path} fill="none" stroke="var(--border)" strokeWidth={2 * u} strokeDasharray={`${10 * u} ${14 * u}`} />
             {/* Approximate pit lane beside the start/finish straight */}
             <polyline
@@ -646,7 +638,7 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
                 <g>
                   <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--clay)" strokeWidth={6 * u} />
                   <text x={lx} y={ly} fontSize={20 * u} fontWeight={700} fill="var(--clay)" textAnchor="middle">
-                    S/F
+                    S/F ≈
                   </text>
                 </g>
               );
@@ -703,8 +695,9 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
                   )}
                   <circle cx={x} cy={y} r={r} fill={color} stroke="var(--bg)" strokeWidth={3 * du} />
                   <text
-                    x={x + 17 * du}
+                    x={x + (x > geom.centroid[0] ? -17 : 17) * du}
                     y={y + 8 * du}
+                    textAnchor={x > geom.centroid[0] ? "end" : "start"}
                     fontSize={25 * du}
                     fontWeight={700}
                     fill="var(--text)"
@@ -897,7 +890,7 @@ export function TrackMap({ race, series, t, soundOn, onSoundChange, favouriteId,
             className="text-link font-bold"
             aria-pressed={voiceOn}
             aria-label={lang === "my" ? "မြန်မာ အသံရှင်းလင်းချက်" : "Voice commentary"}
-            onClick={() => setVoiceOn(!voiceOn)}
+            onClick={() => { const v = !voiceOn; setVoiceOn(v); if (v) voiceQueue.speakTest(0.9); else voiceQueue.cancelAll(); }}
           >
             {lang === "my" ? "အသံ" : "Voice"} — {voiceOn ? t.soundOn : t.soundOff}
           </button>

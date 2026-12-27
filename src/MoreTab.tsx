@@ -210,8 +210,8 @@ export function MoreTab({ lang, setLang }: { lang: Lang; setLang: (l: Lang) => v
             <button type="button" className="driver-toggle" aria-pressed={settings.mirror === false} aria-label={`${t.mirror} ${t.off}`} onClick={() => update({ mirror: false })}>{t.off}</button>
           </div>
           {toggle(t.coach, settings.coach, (v) => update({ coach: v }))}
-          {toggle(t.coachVoice, settings.coachVoice, (v) => update({ coachVoice: v }))}
-          <button type="button" className="text-link font-bold" style={{minHeight:44}} onClick={() => { const ok = voiceQueue.speakTest(settings.coachVolume); if (!ok) window.alert(lang === "my" ? "ဒီ browser မှာ coach အသံ (TTS) မရပါ — Chrome မှာ ဖွင့်ကြည့်ပါ" : "Coach voice (TTS) unavailable in this browser — try Chrome"); }}>
+          {toggle(t.coachVoice, settings.coachVoice, (v) => { update({ coachVoice: v }); if (v) voiceQueue.speakTest(settings.coachVolume, (ok) => { if (!ok) window.alert(lang === "my" ? "Coach အသံ မကြားရပါ — media volume တင်ပြီး Test coach voice ထပ်နှိပ်ပါ" : "No coach sound heard — raise media volume, then tap Test coach voice"); }); else voiceQueue.cancelAll(); })}
+          <button type="button" className="text-link font-bold" style={{minHeight:44}} onClick={() => { const ok = voiceQueue.speakTest(settings.coachVolume, (heard) => { if (!heard) window.alert(lang === "my" ? "Coach အသံ မကြားရပါ — media volume တင်ပါ" : "No coach sound heard — raise media volume"); }); if (!ok) window.alert(lang === "my" ? "ဒီ browser မှာ coach အသံ (TTS) မရပါ — Chrome မှာ ဖွင့်ကြည့်ပါ" : "Coach voice (TTS) unavailable in this browser — try Chrome"); }}>
             {lang === "my" ? "♪ Coach အသံ စမ်းရန်" : "♪ Test coach voice"}
           </button>
           {choice(t.steerMode, settings.steerMode, [["buttons", t.steerButtons], ["wheel", t.steerWheel]], (v) => update({ steerMode: v }))}

@@ -112,11 +112,14 @@ export class EngineSound {
     this.applyLevel();
   }
 
-  /** Duck the engine under coach/engineer speech (factor 0.2). */
+  /** Duck the engine under coach/engineer speech. Factor 0.1
+   *  (-20 dB): engine presence sits in the speech band, 0.2 was
+   *  not enough to understand the coach (2026-12-27). Fast attack,
+   *  slow release so it does not swell between words. */
   setDuck(on: boolean): void {
-    this.duckFactor = on ? 0.2 : 1;
+    this.duckFactor = on ? 0.1 : 1;
     if (this.ctx && this.master && this.running) {
-      this.master.gain.setTargetAtTime(this.level * this.duckFactor, this.ctx.currentTime, 0.06);
+      this.master.gain.setTargetAtTime(this.level * this.duckFactor, this.ctx.currentTime, on ? 0.03 : 0.25);
     }
   }
 
